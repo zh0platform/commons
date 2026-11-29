@@ -8,7 +8,7 @@ TAGS := database,stack,keycloak
 RUNNER := go run ./internal/selftest/withdb
 COUNT ?= 20
 BASE ?= origin/main
-GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.9.0
+GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.10.0
 # The release binaries scripts/install-release.sh installs, pinned per platform: the canonical platform from uname, the
 # asset name for it and the asset's SHA-256. A bump changes a version and its values together, 7 days after the release.
 PLATFORM := $(shell uname -s | tr '[:upper:]' '[:lower:]')-$(shell uname -m | sed -e 's/^x86_64$$/amd64/' -e 's/^aarch64$$/arm64/')
