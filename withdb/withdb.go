@@ -76,6 +76,9 @@ const (
 	// provisionBound covers creating the logins, the template and the schema: under a second measured, a minute for a
 	// loaded host.
 	provisionBound = time.Minute
+	// formsBound covers opening every realm's login form once, Keycloak's first answers to
+	// them: 0.3 s measured for two realms on a warm machine (2026-11-29), a minute for a loaded host.
+	formsBound = time.Minute
 	// removeBound is the fresh bound of the removal, whatever ended the run: removing a project measured 2 to 3 s,
 	// with the browser stack's built images under 10 s; 2 minutes for a loaded daemon.
 	removeBound = 2 * time.Minute
@@ -241,8 +244,13 @@ func (s *stack) start() error {
 		if err != nil {
 			return s.setupError("reading a port", callBound, err)
 		}
-		s.commandEnv = append(s.commandEnv,
-			keycloakURL.in(s.product)+"=https://"+net.JoinHostPort(host, port), keycloakCA.in(s.product)+"="+server.CA)
+		address := "https://" + net.JoinHostPort(host, port)
+		formsCtx, cancelForms := context.WithTimeout(s.stop, formsBound)
+		defer cancelForms()
+		if err := openLoginForms(formsCtx, address, server.CA, s.product.Realms); err != nil {
+			return s.setupError("opening the realms' login forms", formsBound, err)
+		}
+		s.commandEnv = append(s.commandEnv, keycloakURL.in(s.product)+"="+address, keycloakCA.in(s.product)+"="+server.CA)
 	}
 	if s.product.Browser {
 		host, port, err := s.published(chromeService, chromePort)

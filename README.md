@@ -40,6 +40,11 @@ Compose file may give its `command` list as Chromium flags), all on ephemeral lo
 and the server-flag variable a product's own Compose file may set (`<prefix>PG_FLAGS`), are listed in the `withdb`
 documentation; they carry the product's prefix.
 
+With a realm folder, the runner opens the login form of each realm its JSON files import once before the command
+starts, through Keycloak's built-in `account-console` client, which a realm file must leave in place. Keycloak creates
+a realm's missing HMAC or AES key (a realm file that declares key providers without them) on its first use, without a
+lock, and parallel first sign-ins to that realm then lose all logins but one; after the opened form the keys exist.
+
 ## Development
 
 `make fix` formats and tidies; `make qa` runs every check: format, vet, lint, `go mod tidy -diff`, the check that no Go,
@@ -122,6 +127,9 @@ toolchain (Makefile and `.github/workflows/ci.yml`).
   the caller's header is not changed. The stand-in's private keys never leave it: the key set it generates holds public keys only.
   Tests: `standin/standin_test.go::TestTokenHeaderIsTheCallersHeader`,
   `standin/standin_test.go::TestStandInServesAnAccessTokenUser`
+- **ordering**: Realms. The command starts only after each imported realm answered its login form once, so parallel
+  first sign-ins to a realm, each in its own browser, all succeed, also when its file declares no HMAC or AES key
+  provider. Tests: `keycloak/keycloak_test.go::TestParallelFirstSignInsToARealm`
 - **cleanup**: Tests. A test database and a relay end with the test that made them: the database is dropped and every
   connection the relay accepted is closed, also one blocked writing to a server that stopped reading. Tests:
   `testdb/testdb_database_test.go::TestDatabaseAndRelayEndWithTheirTest`,

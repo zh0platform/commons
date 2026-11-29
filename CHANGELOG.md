@@ -3,6 +3,16 @@
 Versions follow semantic versioning. While the module is `v0`, a breaking change to an exported name is a new minor
 version, noted here for its users.
 
+## v0.4.2
+
+Fixed:
+
+- `withdb`: parallel first sign-ins to a freshly imported realm lost all logins but one (a redirect back to the form,
+  Keycloak logging `expired_code`) when the realm file declared key providers without an HMAC and an AES one: Keycloak
+  creates such a key on first use, without a lock. Before the command starts, the runner now opens each imported
+  realm's login form once, through Keycloak's built-in `account-console` client, which a realm file must leave in
+  place. No API change.
+
 ## v0.4.1
 
 - `withdb`: the Keycloak image is 26.8.2-3, which carries the JDK fix for Java4Shell (CVE-2026-114938, a pre-auth
