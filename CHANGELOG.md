@@ -3,6 +3,15 @@
 Versions follow semantic versioning. While the module is `v0`, a breaking change to an exported name is a new minor
 version, noted here for its users.
 
+## v0.4.3
+
+Fixed:
+
+- `nettest`: `ServerCertificate` issues certificates valid for 397 days, no longer ten years. Apple's TLS stacks (iOS,
+  macOS: dart:io, ASWebAuthenticationSession, `security verify-cert`) refuse a server certificate valid for more than
+  825 days, even from a trusted private authority; 397 days also stays inside the 398-day rule for public roots. The
+  authority from `NewAuthority` keeps its ten years. No API change.
+
 ## v0.4.2
 
 Fixed:
