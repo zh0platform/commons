@@ -8,10 +8,11 @@ name: Dependabot group merge
 # - green at its head commit: GitHub Actions' latest runs there all done as success, skipped or neutral, every named
 #   check among the successes;
 # - merged with --match-head-commit, so a commit pushed after the check is never merged.
-# A merge made with GITHUB_TOKEN starts no push run, so once it has merged anything the run starts the caller's CI
-# workflow on the default branch once by dispatch, also when it fails later, which tests everything merged together. The caller holds the schedule (at most
-# weekly, after Dependabot's pull requests have had their CI), the concurrency group and the permissions contents:
-# write, pull-requests: read, checks: read and actions: write.
+# A merge made with GITHUB_TOKEN starts no push run, so once it has merged anything the run starts each of the caller's
+# named workflows on the default branch once by dispatch, also when it fails later, which tests everything merged
+# together; a dispatch that fails fails the run. The caller holds the schedule (at most weekly, after Dependabot's pull
+# requests have had their CI), the concurrency group and the permissions contents: write, pull-requests: read, checks:
+# read and actions: write.
 on:
   workflow_call:
     inputs:
@@ -27,7 +28,9 @@ on:
         type: string
         required: true
       workflow:
-        description: The caller's CI workflow file, dispatched on the default branch after the last merge.
+        description: >-
+          The caller's workflow files to dispatch on the default branch after the last merge (its CI, and a deploy
+          where it has one), one per line.
         type: string
         required: true
 
@@ -61,11 +64,18 @@ jobs:
           [ -n "$numbers" ] || echo "no open Dependabot pull request (Dependabot may not have opened this week's yet)"
           refused=""
           merged=0
-          # Whatever ends the run, even a failed lookup after a merge, a merge is followed by one CI run on the branch.
+          # Whatever ends the run, even a failed lookup after a merge, a merge is followed by one run of each named
+          # workflow on the branch; a dispatch that fails makes the run fail.
           dispatch() {
+            local status=$?
             if [ "$merged" -gt 0 ]; then
-              gh workflow run "$WORKFLOW" --ref "$base" || echo "::error::$merged merged, but $WORKFLOW was not started: start it by hand"
+              while IFS= read -r file; do
+                [ -n "$file" ] || continue
+                gh workflow run "$file" --ref "$base" ||
+                  { echo "::error::$merged merged, but $file was not started: start it by hand"; status=1; }
+              done <<<"$WORKFLOW"
             fi
+            exit "$status"
           }
           trap dispatch EXIT
           for number in $numbers; do
@@ -98,10 +108,13 @@ jobs:
             if [ -n "$missing" ]; then
               skip "not green at $sha: ${missing#, }"; continue
             fi
+            # Right after a merge GitHub may refuse the next one with "Base branch was modified" until it has
+            # recomputed that pull request's mergeability (cli/cli#8092), so a refusal is tried once more after 10 s.
             # GITHUB_TOKEN never holds the workflows permission: GitHub refuses a merge that would write workflow
             # contents no branch has yet (an actions update behind the default branch on those files). Such a refusal
             # fails the run after the other pull requests had their turn.
-            if ! gh pr merge "$number" --merge --match-head-commit "$sha"; then
+            if ! gh pr merge "$number" --merge --match-head-commit "$sha" &&
+              ! { sleep 10 && gh pr merge "$number" --merge --match-head-commit "$sha"; }; then
               skip "the merge was refused (above)"; refused="$refused #$number"; continue
             fi
             echo "#$number ($branch): merged at $sha"
