@@ -82,7 +82,7 @@ tidy-check:
 	go mod tidy -diff
 
 # The module is shared by several products: no Go, YAML, shell, TOML or template file of it names one.
-NAMED := '*.go' '*.yaml' '*.yml' '*.sh' '*.toml' '*.tmpl'
+NAMED := '*.go' '*.yaml' '*.yml' '*.sh' '*.toml' '*.tmpl' '*.tsv' '*.list'
 names:
 	@! git grep --untracked -il -e bff -e membership -e agent -- $(NAMED) || { echo "names: the files above name a product; describe it in a testdb.Product instead"; exit 1; }
 

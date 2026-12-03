@@ -187,7 +187,7 @@ check_file() {
 
 # The probe: a throw-away repository where one commit modifies a file and adds another, and a merge commit adds a third
 # of its own, each line holding a fresh github-pat token and an inline allow comment; the real history scan must report
-# all three, each as rule, file:line and the commit that added it (G-34's test, README "Guarantees"), and nothing it
+# all three, each as rule, file:line and the commit that added it, and nothing it
 # writes, on either stream, may hold a planted token or the planted line's text. It runs with Git's repository
 # variables cleared and no global or system configuration, so inside a pre-commit hook it never touches the commit
 # being made, and it stops at the first failed step: it runs as a condition, where set -e does not apply. Exit 2 when
@@ -245,7 +245,7 @@ if [ $status -eq 0 ]; then
 	probe && fired=0 || fired=$?
 	case $fired in
 	0) ;;
-	2) echo "probe leaked: the secret scan printed a planted token or the planted line (G-34)"; status=1 ;;
+	2) echo "probe leaked: the secret scan printed a planted token or the planted line"; status=1 ;;
 	*) echo "probe did not fire: the secret scan did not report the three planted github-pat tokens, each with its line and commit, through scripts/scan-secrets.sh"; status=1 ;;
 	esac
 fi
