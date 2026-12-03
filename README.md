@@ -79,7 +79,8 @@ runs `make qa` in it on `linux/arm64`, with the host's Docker socket:
   the commit, `tree: clean` or each dirty path with its status and blob, the command, the platform, the image and the
   built image, the Go version, start and duration, the exit status, go test's counts (packages ok and failed, failing
   tests) and the log's size and SHA-256. Its `result` is `pass` only for exit status 0 with packages tested, none
-  failed, on a clean tree; otherwise it names each reason. The hand-over cites the record; the command exits with
+  failed, on a clean tree that stayed as it was until qa ended (a commit, edit or rebase during the run keeps it from
+  `pass`); otherwise it names each reason. The hand-over cites the record; the command exits with
   qa's status.
 
 To run a product against a commons checkout before a release, set `GOWORK` as below: the record then names each other
@@ -179,8 +180,9 @@ toolchain (Makefile and `.github/workflows/ci.yml`).
   restore because it did not read its input; a program that fails fails the test, naming it. Tests:
   `testdb/testdb_database_test.go::TestServerProgramsAreJudgedByTheirExitStatus`
 - **error mapping**: Run records. A `qa-linux` record says `pass` only for exit status 0, with go test packages
-  passed and none failed, on a clean tree; a non-zero exit, a failure go test counted, no package tested or a dirty
-  tree (the repository's or a workspace module's) is recorded with its reason, never as a pass. Tests:
+  passed and none failed, on a clean tree; a non-zero exit, a failure go test counted, no package tested, a dirty
+  tree (the repository's or a workspace module's) or a tree that changed during the run is recorded with its reason,
+  never as a pass. Tests:
   `cmd/qa-linux/record_test.go::TestVerdictIsPassOnlyForACleanGreenRun`,
   `cmd/qa-linux/record_test.go::TestCountsReadGoTestsOwnLines`
 - **trust**: Secrets in commits. A push to main or a pull request fails at the Secrets workflow when a commit since

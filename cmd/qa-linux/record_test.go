@@ -22,24 +22,26 @@ func TestCountsReadGoTestsOwnLines(t *testing.T) {
 	}
 }
 
-// Only exit status 0, with packages tested, none failed and every tree clean (a workspace module's too), is a pass;
-// anything else says why it is not.
+// Only exit status 0, with packages tested, none failed and every tree clean (a workspace module's too) and unchanged
+// until the end, is a pass; anything else says why it is not.
 func TestVerdictIsPassOnlyForACleanGreenRun(t *testing.T) {
 	green := counts{passed: 3}
 	for name, c := range map[string]struct {
-		status int
-		counts counts
-		dirty  []string
-		want   string
+		status  int
+		counts  counts
+		dirty   []string
+		changed bool
+		want    string
 	}{
-		"green and clean":        {0, green, nil, "pass"},
-		"non-zero exit":          {2, green, nil, "fail: exit status 2"},
-		"dirty tree":             {0, green, []string{" M a.go"}, "not a pass: the tree was dirty"},
-		"failures under exit 0":  {0, counts{passed: 3, failed: 1}, nil, "fail: go test counted failures"},
-		"nothing tested":         {0, counts{}, nil, "fail: no go test package ran"},
-		"failed and dirty, both": {1, green, []string{"?? b.go"}, "fail: exit status 1; not a pass: the tree was dirty"},
+		"green and clean":        {0, green, nil, false, "pass"},
+		"non-zero exit":          {2, green, nil, false, "fail: exit status 2"},
+		"dirty tree":             {0, green, []string{" M a.go"}, false, "not a pass: the tree was dirty"},
+		"changed during the run": {0, green, nil, true, "not a pass: the tree changed during the run"},
+		"failures under exit 0":  {0, counts{passed: 3, failed: 1}, nil, false, "fail: go test counted failures"},
+		"nothing tested":         {0, counts{}, nil, false, "fail: no go test package ran"},
+		"failed and dirty, both": {1, green, []string{"?? b.go"}, false, "fail: exit status 1; not a pass: the tree was dirty"},
 	} {
-		r := record{status: c.status, counts: c.counts, trees: []tree{{}, {dirty: c.dirty}}}
+		r := record{status: c.status, counts: c.counts, trees: []tree{{}, {dirty: c.dirty}}, changed: c.changed}
 		if got := r.verdict(); got != c.want {
 			t.Errorf("%s: verdict = %q, want %q", name, got, c.want)
 		}

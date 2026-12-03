@@ -77,6 +77,7 @@ func countOf(log io.Reader) counts {
 // record is one run of qa in the container.
 type record struct {
 	trees          []tree // the repository's, then each other module of the Go workspace
+	changed        bool   // a tree's commit or dirty paths differed after qa from before it
 	command        string
 	image, imageID string
 	goVersion      string
@@ -87,8 +88,8 @@ type record struct {
 	log            string
 }
 
-// verdict is "pass" only for exit status 0 with packages tested, none failed, on a clean tree; otherwise each reason
-// it is not.
+// verdict is "pass" only for exit status 0 with packages tested, none failed, on a clean tree that stayed as it was;
+// otherwise each reason it is not.
 func (r record) verdict() string {
 	var reasons []string
 	switch {
@@ -104,6 +105,9 @@ func (r record) verdict() string {
 			reasons = append(reasons, "not a pass: the tree was dirty")
 			break
 		}
+	}
+	if r.changed {
+		reasons = append(reasons, "not a pass: the tree changed during the run")
 	}
 	if len(reasons) == 0 {
 		return "pass"
@@ -133,6 +137,9 @@ func (r record) write(path string) error {
 		for _, entry := range t.dirty {
 			fmt.Fprintf(&b, "dirty: %s\n", entry)
 		}
+	}
+	if r.changed {
+		b.WriteString("changed during the run: yes\n")
 	}
 	fmt.Fprintf(&b, "command: %s\nplatform: %s\nimage: %s\nqa image: %s\ngo: %s\nstarted: %s\nduration: %s\n",
 		r.command, platform, r.image, r.imageID, r.goVersion, r.started.Format(time.RFC3339), r.duration)

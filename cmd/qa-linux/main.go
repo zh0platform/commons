@@ -16,7 +16,8 @@
 //
 // The record, <UTC time>-<short commit>-qa-linux.txt in the records folder with the output beside it as .log, names
 // the commit, each dirty path with its content, the command, its exit status, go test's counts, the duration and the
-// image; its result is pass only for exit status 0, no failure counted, at least one package tested and a clean tree.
+// image; its result is pass only for exit status 0, no failure counted, at least one package tested and a clean tree
+// that stayed as it was until qa ended.
 // The command exits with qa's status, 1 when it could not run qa or write the record, 2 for a usage error.
 package main
 
@@ -31,6 +32,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -54,6 +56,7 @@ func main() {
 	records := flag.String("records", "", "the repository's ignored folder for run records, relative to its top")
 	flag.Parse()
 	if *image == "" || *records == "" || flag.NArg() > 0 {
+		fmt.Fprintln(os.Stderr, "qa-linux: give both -image (name:tag@sha256:<digest>) and -records, and no other argument")
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -140,13 +143,32 @@ func run(image, records string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	r := record{trees: trees, command: strings.Join(qaCommand, " "), image: image, imageID: imageID, goVersion: imageGo,
+	changed, err := changedSince(trees)
+	if err != nil {
+		return 0, err
+	}
+	r := record{trees: trees, changed: changed, command: strings.Join(qaCommand, " "), image: image, imageID: imageID, goVersion: imageGo,
 		started: started, duration: time.Since(started).Round(time.Second), status: status, log: logFile.Name()}
 	if err := r.write(base + ".txt"); err != nil {
 		return 0, err
 	}
 	fmt.Fprintf(os.Stderr, "qa-linux: %s: %s\n", r.verdict(), base+".txt")
 	return status, nil
+}
+
+// changedSince tells whether any tree's commit or dirty paths differ now from its snapshot before qa: qa then tested
+// a mix of both, which no record may call a pass.
+func changedSince(before []tree) (bool, error) {
+	for _, t := range before {
+		now, err := snapshot(t.dir)
+		if err != nil {
+			return false, err
+		}
+		if now.commit != t.commit || !slices.Equal(now.dirty, t.dirty) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // dockerRun is the docker run command line of the qa container: the socket, the host paths it needs at their own
