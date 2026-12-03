@@ -113,7 +113,8 @@ allow-list fixtures under `test/allowlists/`), and `make shared-list` (part of `
 else, misses one, or is not sorted bytewise. A Go product reads the list and the files from the commons version its
 `go.mod` requires: its `make check-scripts` fails on any byte that differs, and `make sync-scripts` copies them (it
 removes nothing; a file the list no longer names is printed and left to a person). A change goes in that order: change
-commons, tag it, then bump the product and run `make sync-scripts` on the bump's branch. commons itself runs the
+commons and merge it; the product pins the merged main as a pseudo-version, runs `make sync-scripts` and runs green on
+it; then commons is tagged on that commit, and the product moves to the tag. commons itself runs the
 allow-list check and its proof, not the image scan.
 
 **Updates.** Dependabot proposes Go modules, the workflows' actions, the three Compose images and the Docker CLI image
