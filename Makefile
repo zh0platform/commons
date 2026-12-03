@@ -29,9 +29,9 @@ export GOFLAGS := -mod=readonly
 
 .NOTPARALLEL:
 .PHONY: qa fix unit stack keycloak tests flake mutate lint check-tools fmt-check vet tidy-check names vuln hooks \
-	install-betterleaks betterleaks-version allowlists allowlists-proof ci-form secrets-staged secrets-history
+	install-betterleaks betterleaks-version allowlists allowlists-proof shared-list ci-form secrets-staged secrets-history
 
-qa: check-tools fmt-check vet lint tidy-check names vuln allowlists allowlists-proof ci-form tests stack
+qa: check-tools fmt-check vet lint tidy-check names vuln allowlists allowlists-proof shared-list ci-form tests stack
 
 fix: check-tools
 	$(LINT) fmt
@@ -121,6 +121,15 @@ allowlists-proof:
 		if [ -z "$$cause" ] || [ $$status -ne 1 ] || ! printf '%s\n' "$$out" | grep -qF "$$cause"; then \
 			printf '%s\n' "$$out"; echo "the allow-list check did not flag $$fixture with its expected cause"; exit 1; fi; \
 	done
+
+# The canonical files products copy (README, "Shared scanning form"): scripts/shared.list names exactly this set,
+# sorted bytewise, one plain path a line.
+SHARED := scripts/check-allowlists.sh scripts/findings.tmpl scripts/install-release.sh scripts/scan-image.sh \
+	scripts/scan-secrets.sh scripts/shared.list
+shared-list:
+	@{ printf '%s\n' $(SHARED); git ls-files test/allowlists; } | LC_ALL=C sort | diff - scripts/shared.list \
+		&& ! grep -vqxE '[A-Za-z0-9._/-]+' scripts/shared.list \
+		|| { echo "shared-list: scripts/shared.list must name exactly the canonical files, sorted, plain paths"; exit 1; }
 
 # The scripts of the scope action and the Dependabot group merge as GitHub runs them (bash -e), against a stubbed gh.
 ci-form:

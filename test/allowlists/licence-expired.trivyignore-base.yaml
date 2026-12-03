@@ -1,0 +1,5 @@
+# expect: expired on 2020-01-01
+licenses:
+  - id: GPL-2.0-only
+    statement: "base image packages, unmodified, not linked"
+    expired_at: 2020-01-01

@@ -1,0 +1,6 @@
+# expect: vulnerabilities: section not allowed in a base list
+licenses: []
+vulnerabilities:
+  - id: CVE-2022-37434
+    statement: "a vulnerability belongs in the product list"
+    expired_at: 2099-01-01

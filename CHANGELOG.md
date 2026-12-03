@@ -5,6 +5,14 @@ version, noted here for its users.
 
 ## Unreleased
 
+Additive (the shared scanning form, bff US-29):
+
+- `scripts/shared.list` names the canonical scanning files products copy; `make shared-list` (part of `make qa`)
+  checks it names exactly them, sorted. README, "Shared scanning form".
+- The canonical scripts take bff's versions: `scan-image.sh` and the ZAP allow-list fixtures join; every failed
+  download is retried (`--retry-all-errors`); the allow-list probe no longer hangs when SIGPIPE is ignored.
+- `make names` also reads `.tsv` and `.list` files.
+
 Documentation only:
 
 - docs/ci.md: another organization allows the scope action by its full path,

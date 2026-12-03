@@ -2,11 +2,13 @@
 # Checks the allow lists, the only places a scanner finding may be silenced (README, "Allow lists"): Betterleaks',
 # Trivy's and, where the repository has a ZAP scan, ZAP's with the scan's plan.
 #
-#   check-allowlists.sh           the repository's .betterleaks.toml and .trivyignore.yaml, test/zap/allowlist.tsv and
+#   check-allowlists.sh           the repository's .betterleaks.toml, .trivyignore.yaml and, where it exists,
+#                                 .trivyignore-base.yaml, test/zap/allowlist.tsv and
 #                                 test/zap/plan.yaml where the ZAP scan is, the absence of every other ignore file, and
 #                                 the probe: the secret scan must still report a planted token
 #   check-allowlists.sh FILE...   only the layout, fields and dates of the given files (*.toml as Betterleaks,
-#                                 *plan.yaml as the ZAP plan, other *.yaml as Trivy, *.tsv as ZAP), for the fixtures
+#                                 *plan.yaml as the ZAP plan, *trivyignore-base.yaml as Trivy's base list, other *.yaml
+#                                 as Trivy's product list, *.tsv as ZAP), for the fixtures
 #                                 that prove this check
 #
 # Each file must be in its canonical layout, line by line; anything else fails, because a shell check cannot parse
@@ -86,33 +88,49 @@ check_betterleaks() {
 	' "$1"
 }
 
-# .trivyignore.yaml: "vulnerabilities: []", or "vulnerabilities:" and entries of id, statement and expired_at.
+# Trivy's lists: sections of entries of id, statement and expired_at, an empty section written "<key>: []", each section
+# once. A product list (.trivyignore.yaml) has vulnerabilities and may have licenses, the Go modules' licences beyond
+# the base six of scripts/scan-image.sh, never a copyleft one. A base list (.trivyignore-base.yaml) has only licenses:
+# those of the base image's own OS packages, copyleft included, which the image is allowed to carry.
 check_trivy() {
-	awk -v today="$today" "$awk_dates"'
+	awk -v today="$today" -v kind="$2" "$awk_dates"'
 	function close_entry() {
 		if (state == "id") problem(start, id ": missing field statement")
 		else if (state == "statement") problem(start, id ": missing field expired_at")
 		state = ""
 	}
+	function close_section() {
+		close_entry()
+		if (section != "" && !entries) problem(opened, "not the canonical layout: an empty list is written " section ": []")
+		section = ""
+	}
+	BEGIN { allowed = kind == "base" ? " licenses " : " vulnerabilities licenses " }
 	/^[ \t]*(#.*)?$/ { next }
-	top == "" && $0 == "vulnerabilities: []" { top = "empty"; next }
-	top == "" && $0 == "vulnerabilities:" { top = "list"; next }
-	top != "list" { problem(NR, "not the canonical layout"); next }
-	/^  - id: [A-Z]+-[A-Za-z0-9._-]+$/ {
-		close_entry(); id = "entry at line " NR; start = NR; entries++
-		if (seen[substr($0, 9)]++) problem(NR, id ": duplicate ID")
-		state = "id"; next
+	/^[a-z]+:( \[\])?$/ {
+		close_section(); key = $1; sub(/:$/, "", key)
+		if (index(allowed, " " key " ") == 0) problem(NR, key ": section not allowed in a " kind " list (" (kind == "base" ? "only licenses" : "only vulnerabilities and licenses") ")")
+		if (count[key]++) problem(NR, key ": section repeated")
+		if ($2 != "[]") { section = key; opened = NR; entries = 0 }
+		next
+	}
+	section == "" { problem(NR, "not the canonical layout"); next }
+	/^  - id: / {
+		close_entry(); value = substr($0, 9); id = "entry at line " NR; start = NR; entries++; state = "id"
+		if (section == "licenses" ? value !~ /^[A-Za-z0-9][A-Za-z0-9.+-]*$/ : value !~ /^[A-Z]+-[A-Za-z0-9._-]+$/) problem(NR, id ": malformed " section " id")
+		else if (seen[section, value]++) problem(NR, id ": duplicate ID")
+		if (section == "licenses" && kind == "product" && tolower(value) ~ /^(a?gpl|lgpl|sspl)/) problem(NR, id ": copyleft licence " value " (a product list may not allow it)")
+		next
 	}
 	state == "id" && /^    statement: "[^"\\]*[^"\\[:space:]][^"\\]*"$/ { state = "statement"; next }
 	state == "statement" && /^    expired_at: [^ ]+$/ { check_date(NR, id, substr($0, 17)); state = ""; next }
 	state != "" && /^    statement:/ { problem(NR, id ": malformed statement"); next }
 	state != "" && /^    expired_at:/ { problem(NR, id ": malformed expired_at"); next }
-	/^  - id:/ { problem(NR, "malformed id"); next }
 	{ problem(NR, "not the canonical layout") }
 	END {
-		if (top == "") problem(NR, "not the canonical layout: no vulnerabilities key")
-		else if (top == "list" && !entries) problem(NR, "not the canonical layout: an empty list is written vulnerabilities: []")
-		close_entry(); exit bad
+		close_section()
+		want = kind == "base" ? "licenses" : "vulnerabilities"
+		if (!count[want]) problem(NR, "not the canonical layout: no " want " key")
+		exit bad
 	}
 	' "$1"
 }
@@ -179,7 +197,8 @@ check_file() {
 	case $1 in
 	*.toml) check_betterleaks "$1" ;;
 	*plan.yaml) check_zap_plan "$1" ;;
-	*.yaml) check_trivy "$1" ;;
+	*trivyignore-base.yaml) check_trivy "$1" base ;;
+	*.yaml) check_trivy "$1" product ;;
 	*.tsv) check_zap_list "$1" ;;
 	*) echo "$1: neither a Betterleaks (.toml), Trivy (.yaml), ZAP plan (plan.yaml) nor ZAP (.tsv) allow list"; return 1 ;;
 	esac
@@ -235,6 +254,7 @@ for ignore in .betterleaksignore .gitleaksignore .trivyignore; do
 	if [ -e "$ignore" ]; then echo "$ignore: ignore file present; the only allow lists are .betterleaks.toml and .trivyignore.yaml"; status=1; fi
 done
 lists=".betterleaks.toml .trivyignore.yaml"
+if [ -e .trivyignore-base.yaml ]; then lists="$lists .trivyignore-base.yaml"; fi
 # The ZAP list and plan are checked wherever the ZAP scan (test/zap or its workflow) is, so deleting either fails
 # instead of passing unchecked; a repository without a ZAP scan has neither.
 if [ -d test/zap ] || [ -e .github/workflows/zap.yml ] || [ -e .github/workflows/zap.yaml ]; then lists="$lists test/zap/allowlist.tsv test/zap/plan.yaml"; fi

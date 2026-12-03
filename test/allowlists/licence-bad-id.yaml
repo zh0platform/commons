@@ -1,0 +1,6 @@
+# expect: malformed licenses id
+vulnerabilities: []
+licenses:
+  - id: MIT OR *
+    statement: "a licence ID holds no blank or wildcard"
+    expired_at: 2099-01-01
