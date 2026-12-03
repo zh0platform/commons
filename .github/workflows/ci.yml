@@ -39,6 +39,10 @@ jobs:
           checks: |
             qa (ubuntu-24.04)
             qa (ubuntu-24.04-arm)
+          # No job reads it: it runs the action's pull-request path on every pull request, so a pull request that
+          # changes no Go file shows "go: unchanged" in the scope job.
+          paths: |
+            go=.*\.go|go\.(mod|sum)
 
   qa:
     needs: scope

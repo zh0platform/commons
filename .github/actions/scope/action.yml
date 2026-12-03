@@ -29,7 +29,9 @@ inputs:
 
 outputs:
   skip:
-    description: "'true' when the pushed tree was tested green as a pull request's head; otherwise 'false'."
+    description: >-
+      'true' when the pushed tree was tested green as a pull request's head; otherwise 'false', or empty on a pull
+      request. Test it with != 'true'.
     value: ${{ steps.scope.outputs.skip }}
   unchanged:
     description: >-

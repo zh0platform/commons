@@ -57,7 +57,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t required < <(grep -v '^[[:space:]]*$' <<<"$CHECKS")
+          required=()
+          while IFS= read -r check; do [ -z "${check//[[:space:]]/}" ] || required+=("$check"); done <<<"$CHECKS"
           [ "${#required[@]}" -gt 0 ] || { echo "checks names no check run: nothing is merged" >&2; exit 1; }
           base=$(gh api "repos/$GH_REPO" --jq .default_branch)
           numbers=$(gh pr list --app dependabot --base "$base" --state open --limit 100 --json number --jq '.[].number')
@@ -79,11 +80,10 @@ jobs:
           }
           trap dispatch EXIT
           for number in $numbers; do
-            pr=$(gh api "repos/$GH_REPO/pulls/$number")
-            branch=$(jq -r .head.ref <<<"$pr")
-            sha=$(jq -r .head.sha <<<"$pr")
+            pr=$(gh api "repos/$GH_REPO/pulls/$number" --jq '[.user.login, .head.repo.full_name, .head.ref, .head.sha] | @tsv')
+            IFS=$'\t' read -r author repo branch sha <<<"$pr"
             skip() { echo "#$number ($branch): $1"; }
-            if [ "$(jq -r .user.login <<<"$pr")" != "$BOT" ] || [ "$(jq -r .head.repo.full_name <<<"$pr")" != "$GH_REPO" ]; then
+            if [ "$author" != "$BOT" ] || [ "$repo" != "$GH_REPO" ]; then
               skip "not Dependabot's own pull request"; continue
             fi
             if ! [[ "$branch" =~ $GROUP_BRANCH ]]; then

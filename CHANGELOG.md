@@ -3,6 +3,16 @@
 Versions follow semantic versioning. While the module is `v0`, a breaking change to an exported name is a new minor
 version, noted here for its users.
 
+## Unreleased
+
+No change in behavior; callers keep their v0.6.1 pin.
+
+- `make ci-form` (part of `make qa`, replacing `make scope-action`) runs the scripts of `scope` and
+  `dependabot-group-merge.yml` as GitHub does, under `bash -eo pipefail`, against a stubbed `gh`: the pull request and
+  push cases of scope and the merge cases.
+- `dependabot-group-merge.yml` reads a pull request through gh's `--jq` and needs neither jq nor bash 4.
+- `scope`: the `skip` description says it is empty on a pull request.
+
 ## v0.6.1
 
 Fixed in the CI form, same inputs and outputs:
