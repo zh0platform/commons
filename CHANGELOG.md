@@ -5,13 +5,19 @@ version, noted here for its users.
 
 ## Unreleased
 
-Additive (the shared scanning form, bff US-29):
+Additive (the shared scanning form):
 
 - `scripts/shared.list` names the canonical scanning files products copy; `make shared-list` (part of `make qa`)
   checks it names exactly them, sorted. README, "Shared scanning form".
 - The canonical scripts take bff's versions: `scan-image.sh` and the ZAP allow-list fixtures join; every failed
   download is retried (`--retry-all-errors`); the allow-list probe no longer hangs when SIGPIPE is ignored.
 - `make names` also reads `.tsv` and `.list` files.
+- Trivy's allow lists gain a `licenses:` section: `.trivyignore.yaml` may name licences of Go modules beyond the six
+  `scan-image.sh` allows (MIT, BSD-2-Clause, BSD-3-Clause, Apache-2.0, ISC, MPL-2.0), never a copyleft one;
+  `.trivyignore-base.yaml` names only the licences of the base image's own OS packages. `check-allowlists.sh` checks
+  both, section by section.
+- `scan-image.sh` adds two licence passes: the image's OS packages against the base list, the Go modules `go.mod`
+  requires against the product list. Each fails when Trivy finds no package or one without a licence.
 
 Documentation only:
 
