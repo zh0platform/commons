@@ -12,9 +12,37 @@ Additive, no breaking change:
   sets are unchanged), and the reusable workflow `.github/workflows/dependabot-group-merge.yml`, one run that merges
   every green Dependabot group pull request and then starts CI on the default branch once. This repository's own CI
   uses the action.
+- `cmd/qa-linux`: runs a repository's `make qa` in a local linux/arm64 container of its Go image, the arm64 run before a
+  push that lets pull requests run qa on x64 only, and writes a run record (README,
+  "The Linux run before a push"). Its services start as sibling containers through the host's Docker socket.
+- `withdb`: `PublishedHostVariable` (`WITHDB_PUBLISHED_HOST`) and `Published`. With the variable set, the runner hands
+  the command its addresses at that host instead of the loopback; a product's code that reads a published port itself
+  passes it through `Published`. Unset, nothing changes.
 
 Adoption, per repository on GitHub Free: its ci.yml, dependabot.yml and dependabot-merge.yml take the form of
 docs/ci.md, pinning the action and the workflow by full commit SHA with this version as the comment.
+
+Adoption of cmd/qa-linux, per product (bff first; the agent and Membership core in their own stories):
+
+1. `go.mod` requires `github.com/zh0platform/commons v0.5.0`.
+2. A Makefile target, with the Go image pinned by digest at `go.mod`'s Go minor version and the product's ignored
+   evidence folder:
+
+   ```make
+   QA_LINUX_IMAGE := $(shell sed -n 's/^FROM .*\(golang:[^ ]*@sha256:[0-9a-f]*\) AS build$$/\1/p' Dockerfile)
+   qa-linux:
+   	go run github.com/zh0platform/commons/cmd/qa-linux -image '$(QA_LINUX_IMAGE)' -records <ignored folder>
+   ```
+
+   A product without a Dockerfile build stage on `golang` names the image itself (`golang:<version>-<os>@sha256:…`).
+3. Code that reads a published port with `docker compose port` (a test helper of its own stack) wraps the answer in
+   `withdb.Published`; addresses from the runner need nothing. A bind mount in its own Compose files takes its source
+   from the checkout or the temporary folder (`t.TempDir()`), both mounted at their host paths.
+4. One green `make qa-linux` on the product's head, its record cited at hand-over, then its pull requests drop qa on
+   arm64 (the CI change goes through the story that owns the product's workflows).
+
+The agent: its runner and helpers follow steps 1-4; a helper of its own that dials a published port is step 3.
+Membership core: also builds its service image in e2e; that build goes through the same socket and needs nothing more.
 
 ## v0.4.3
 

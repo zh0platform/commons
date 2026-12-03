@@ -55,3 +55,20 @@ updates:
         applies-to: security-updates
         update-types: [minor, patch]
         exclude-patterns: [keycloak/keycloak]
+  # The Docker CLI image of cmd/qa-linux; its Go image is the calling repository's.
+  - package-ecosystem: docker
+    directory: /cmd/qa-linux
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Berlin
+    cooldown:
+      default-days: 7
+    groups:
+      minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+      security-minor-and-patch:
+        applies-to: security-updates
+        update-types: [minor, patch]

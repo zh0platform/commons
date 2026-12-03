@@ -98,3 +98,18 @@ func TestInheritedDropsRunnerSettingsComposeAndRefusedVariables(t *testing.T) {
 		t.Error("inherited(product) lost SHOPTEST_PG_FLAGS, a setting the runner does not manage")
 	}
 }
+
+// A process in a container beside the stack reaches a published port at the host the variable names, on the same
+// port; without the variable, at the loopback address Docker published it on.
+func TestPublishedAddressFollowsTheNamedHost(t *testing.T) {
+	for _, c := range []struct{ host, address, want string }{
+		{"", "127.0.0.1:5432", "127.0.0.1:5432"},
+		{"host.docker.internal", "127.0.0.1:5432", "host.docker.internal:5432"},
+		{"host.docker.internal", "[::1]:8443", "host.docker.internal:8443"},
+	} {
+		t.Setenv(withdb.PublishedHostVariable, c.host)
+		if got := withdb.Published(c.address); got != c.want {
+			t.Errorf("with %s=%q, Published(%q) = %q, want %q", withdb.PublishedHostVariable, c.host, c.address, got, c.want)
+		}
+	}
+}
