@@ -1,6 +1,6 @@
 #!/bin/sh
 # Scans the image archives make image wrote, bin/image-<arch>.tar, one per shipped platform, for critical
-# vulnerabilities with a fix.
+# vulnerabilities with a fix, and for licences outside the allow lists (README, "Allow lists").
 #
 #   scan-image.sh PLATFORM...     the shipped platforms, for example linux/amd64 linux/arm64
 #
@@ -10,6 +10,12 @@
 # TRIVY_CACHE/scan.lock (flock; required on Linux) on a descriptor Trivy inherits, so a Trivy that outlives a killed
 # job keeps it until it exits; a Trivy error other than a finding removes the database (TRIVY_CACHE/db, never the lock)
 # and scans once more. Exit 1 on a finding or on any failure.
+#
+# The licences: the base six below are allowed everywhere. Each archive's OS packages may also carry those of
+# .trivyignore-base.yaml, the base image's own; the Go modules of go.mod, where it exists, those in the licenses section
+# of .trivyignore.yaml. Trivy reads neither file by itself. Both passes need no database and take no lock; each also
+# checks that Trivy saw what it judges (OS packages, each with a licence; every module go.mod requires, with a licence),
+# so an empty module cache (GOPATH) or an unreadable archive fails instead of passing.
 set -eu
 
 trivy=${TRIVY:?TRIVY must name the pinned trivy binary}
@@ -25,6 +31,7 @@ timeout=2m
 # configured capacity is not readable from a job; three jobs ran at once on 2026-11-24).
 wait=300
 findings=3 locked_out=4
+base_licences=MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,MPL-2.0
 
 fail() {
 	echo "image scan: $*" >&2
@@ -46,6 +53,48 @@ scan_once_more() {
 	echo "image scan: Trivy failed (exit $status); removing its database and scanning once more" >&2
 	rm -rf "$cache/db"
 	scan "$1"
+}
+
+# One licence pass: Trivy's JSON with the whole inventory (the allow list removes findings, not the inventory's licences).
+licences() {
+	"$trivy" "$@" --scanners license --list-all-pkgs --format json --ignored-licenses "$base_licences" --config "" \
+		--disable-telemetry --skip-version-check --no-progress --quiet --cache-dir "$licence_cache" --cache-backend memory \
+		--timeout "$timeout"
+}
+
+# Judges one pass's JSON on stdin: KIND os (OS packages) or go (go.mod's modules), and the target's name.
+judge() {
+	python3 -I -c '
+import json, re, sys
+kind, target = sys.argv[1], sys.argv[2]
+results = json.load(sys.stdin).get("Results") or []
+findings = [f for r in results for f in (r.get("Licenses") or [])]
+for f in findings:
+    print("%s: %s" % (f.get("PkgName"), f.get("Name")))
+licensed = {p["Name"] for r in results for p in (r.get("Packages") or []) if p.get("Licenses")}
+seen = {p["Name"] for r in results for p in (r.get("Packages") or [])}
+problem = ""
+if kind == "os":
+    missing = sorted(seen - licensed)
+    if not seen:
+        problem = "Trivy found no OS package in %s" % target
+    elif missing:
+        problem = "OS packages without a licence in %s: %s" % (target, " ".join(missing))
+else:
+    text = open(target).read()
+    required = set(re.findall(r"^require (\S+) \S+", text, re.M))
+    for block in re.findall(r"^require \(\n(.*?)^\)", text, re.M | re.S):
+        required |= {line.split()[0] for line in block.splitlines() if line.split() and not line.split()[0].startswith("//")}
+    missing = sorted(required - licensed)
+    if missing:
+        problem = "modules of %s without a licence in Trivy'"'"'s list (an incomplete module cache, or no recognised licence): %s" % (target, " ".join(missing))
+sys.stdout.flush()
+if problem:
+    print("image scan: " + problem, file=sys.stderr)
+if findings:
+    print("image scan: licences outside the allow list in " + target, file=sys.stderr)
+sys.exit(1 if problem or findings else 0)
+' "$@"
 }
 
 [ $# -gt 0 ] || fail "usage: scan-image.sh PLATFORM..."
@@ -88,4 +137,24 @@ for platform in "$@"; do
 	*) fail "Trivy failed twice on $archive (exit $status)" ;;
 	esac
 done
-[ -z "$found" ] || fail "critical vulnerabilities with a fix in$found (listed above)"
+
+licence_cache=$(mktemp -d)
+trap 'rm -rf "$licence_cache"' EXIT
+base_list=.trivyignore-base.yaml product_list=.trivyignore.yaml
+[ -f "$base_list" ] || base_list=/dev/null
+[ -f "$product_list" ] || product_list=/dev/null
+unlicensed=""
+for platform in "$@"; do
+	archive=$(archive_of "$platform")
+	echo "licences of $archive ($platform)"
+	report=$(licences image --input "$archive" --pkg-types os --ignorefile "$base_list") || fail "Trivy failed on the licences of $archive"
+	printf '%s' "$report" | judge os "$archive" || unlicensed="$unlicensed $archive"
+done
+if [ -f go.mod ]; then
+	echo "licences of go.mod"
+	report=$(licences fs go.mod --pkg-types library --ignorefile "$product_list") || fail "Trivy failed on the licences of go.mod"
+	printf '%s' "$report" | judge go go.mod || unlicensed="$unlicensed go.mod"
+fi
+[ -z "$found" ] || echo "image scan: critical vulnerabilities with a fix in$found (listed above)" >&2
+[ -z "$unlicensed" ] || echo "image scan: licences failed in$unlicensed (listed above)" >&2
+[ -z "$found$unlicensed" ] || exit 1
