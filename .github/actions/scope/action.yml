@@ -1,0 +1,98 @@
+name: Scope
+description: >-
+  What a CI run must repeat. On a push to the default branch, skip is true when the pushed tree is exactly a merged pull
+  request's head with every named check green there. On a pull request, unchanged lists each named path set no changed
+  file matches. Never fails: an answer it cannot get runs everything.
+
+# The job that uses it needs the permissions contents: read, pull-requests: read and checks: read. A consumer tests
+# skip != 'true' and !contains(unchanged, ',<name>,'), so an empty output (a failed or skipped scope job, as on a
+# manual dispatch) runs the job. A pull request's jobs must check out its head commit
+# (github.event.pull_request.head.sha), not GitHub's merge commit: skip compares the pushed tree with that head's.
+inputs:
+  checks:
+    description: >-
+      The check runs that must be green at the merged pull request's head for skip, one exact name per line, as GitHub
+      shows them ("qa (ubuntu-24.04)"). Only this repository's GitHub Actions runs count, each name's latest run.
+    required: true
+  paths:
+    description: >-
+      Path sets for a pull request, one per line as <name>=<regular expression>: the name is lower case letters, digits
+      and dashes, the expression an extended regular expression a whole changed path must match (a renamed file counts
+      under both names). A set no changed file matches is listed in unchanged.
+    required: false
+    default: ""
+  token:
+    description: The token for GitHub's API.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  skip:
+    description: "'true' when the pushed tree was tested green as a pull request's head; otherwise 'false'."
+    value: ${{ steps.scope.outputs.skip }}
+  unchanged:
+    description: >-
+      On a pull request, the names of the path sets no changed file matches, each between commas (",image,model,");
+      otherwise empty.
+    value: ${{ steps.scope.outputs.unchanged }}
+
+runs:
+  using: composite
+  steps:
+    - id: scope
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        GH_REPO: ${{ github.repository }}
+        SHA: ${{ github.sha }}
+        EVENT: ${{ github.event_name }}
+        REF: ${{ github.ref }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        PR: ${{ github.event.pull_request.number }}
+        CHECKS: ${{ inputs.checks }}
+        PATHS: ${{ inputs.paths }}
+      run: |
+        set -uo pipefail
+        verdict() { echo "$2"; echo "$1" >>"$GITHUB_OUTPUT"; exit 0; }
+        if [ "$EVENT" = pull_request ]; then
+          files=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)') ||
+            verdict unchanged= "the file list failed: every path set counts as changed"
+          unchanged=","
+          while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            name=${line%%=*} pattern=${line#*=}
+            [[ "$name" =~ ^[a-z0-9-]+$ && "$line" == *=* ]] || { echo "::warning::paths: '$line' is not <name>=<expression>; it counts as changed"; continue; }
+            grep -qxE -- "$pattern" <<<"$files"
+            case $? in
+              0) echo "$name: changed" ;;
+              1) echo "$name: unchanged"; unchanged="$unchanged$name," ;;
+              *) echo "::warning::paths: $name's expression is not valid; it counts as changed" ;;
+            esac
+          done <<<"$PATHS"
+          [ "$unchanged" != "," ] || unchanged=
+          verdict "unchanged=$unchanged" "unchanged path sets: ${unchanged:-none}"
+        fi
+        if [ "$EVENT" != push ] || [ "$REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+          verdict skip=false "not a push to $DEFAULT_BRANCH: everything runs"
+        fi
+        head=$(gh api "repos/$GH_REPO/commits/$SHA/pulls" \
+          --jq "[.[] | select(.merged_at != null and .base.ref == \"$DEFAULT_BRANCH\")][0].head.sha // empty") ||
+          verdict skip=false "the pull request lookup failed: everything runs"
+        [ -n "$head" ] || verdict skip=false "no merged pull request has $SHA: everything runs"
+        if ! pushed=$(gh api "repos/$GH_REPO/git/commits/$SHA" --jq .tree.sha) ||
+          ! tested=$(gh api "repos/$GH_REPO/git/commits/$head" --jq .tree.sha); then
+          verdict skip=false "a tree lookup failed: everything runs"
+        fi
+        [ "$pushed" = "$tested" ] || verdict skip=false "the pushed tree differs from pull request head $head: everything runs"
+        # Only GitHub Actions' latest runs count: a check of another app or an older rerun may share a name.
+        green=$(gh api --paginate "repos/$GH_REPO/commits/$head/check-runs?filter=latest&per_page=100" \
+          --jq '.check_runs[] | select(.app.slug == "github-actions" and .conclusion == "success") | .name') ||
+          verdict skip=false "the check lookup failed: everything runs"
+        checked=0
+        while IFS= read -r check; do
+          [ -n "$check" ] || continue
+          grep -qxF -- "$check" <<<"$green" || verdict skip=false "$check is not green at $head: everything runs"
+          checked=$((checked + 1))
+        done <<<"$CHECKS"
+        [ "$checked" -gt 0 ] || verdict skip=false "no check is named: everything runs"
+        verdict skip=true "the pushed tree is pull request head $head, tested green: the named checks are not repeated"

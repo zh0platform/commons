@@ -1,0 +1,186 @@
+# The CI form
+
+How a repository's GitHub Actions CI is laid out when its minutes are scarce (a private repository on GitHub Free):
+fixed job names, one run per pull request, a push to main that repeats nothing the pull request tested, and one weekly
+merge of Dependabot's group pull requests. Two shared pieces live here; a caller pins each by its full commit SHA with
+the release as a comment, so no tag is needed:
+
+- `.github/actions/scope`, a composite action: what a run must repeat (the action's own file says what it answers).
+- `.github/workflows/dependabot-group-merge.yml`, a reusable workflow: the weekly merge of green group pull requests.
+
+## Who may call them
+
+This repository is public. A workflow in a private or public repository may use an action or call a reusable workflow
+from a public repository (GitHub Docs, "Reusing workflow configurations", "Access to reusable workflows"), as far as the
+caller's Actions policy allows it:
+
+- A repository of the same organization whose policy is "Allow <organization>, and select non-<organization>, actions
+  and reusable workflows" may use both: actions and reusable workflows of its own organization are allowed (GitHub
+  Docs, "Disabling or limiting GitHub Actions for your organization").
+- A repository of another organization adds `zh0platform/commons/.github/actions/scope@*` and
+  `zh0platform/commons/.github/workflows/dependabot-group-merge.yml@*` to its allowed list, or allows all actions.
+- "Require actions to be pinned to a full-length commit SHA" holds for the action; the pin below satisfies it.
+
+## ci.yml
+
+The job names are fixed, so rulesets, the merge workflow and the run records name the same checks everywhere: `scope`,
+`qa`, `image` and `publish`; a repository adds jobs of its own (a conformance run, a model check) beside them and names
+them in `checks`.
+
+```yaml
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A new push to a pull request cancels its superseded run; every run on main has a group of its own and finishes.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  scope:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-slim
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    outputs:
+      skip: ${{ steps.scope.outputs.skip }}
+      unchanged: ${{ steps.scope.outputs.unchanged }}
+    steps:
+      - id: scope
+        uses: zh0platform/commons/.github/actions/scope@<full commit SHA> # v<release>
+        with:
+          checks: |
+            qa (ubuntu-24.04)
+          paths: |
+            image=Dockerfile|go\.(mod|sum)
+
+  qa:
+    needs: scope
+    # !cancelled(): scope is skipped on a dispatch, which runs everything.
+    if: ${{ !cancelled() && needs.scope.outputs.skip != 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # x64 only on a person's pull request: arm64 is the local run before the push (cmd/qa-linux); Dependabot's
+        # pull requests and main run both.
+        runner: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]' && '["ubuntu-24.04"]' || '["ubuntu-24.04","ubuntu-24.04-arm"]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      # The head commit, not GitHub's merge commit: scope compares main's pushed tree with the head's.
+      - uses: actions/checkout@<full commit SHA> # v<release>
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@<full commit SHA> # v<release>
+        with:
+          go-version-file: go.mod
+      - run: TMPDIR="$RUNNER_TEMP" make qa
+
+  image:
+    needs: scope
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !contains(needs.scope.outputs.unchanged, ',image,')) }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@<full commit SHA> # v<release>
+        with:
+          persist-credentials: false
+      - run: TMPDIR="$RUNNER_TEMP" make image
+
+  # Every need succeeded, or qa was skipped because scope found it green on the pull request whose tree this is.
+  publish:
+    needs: [scope, qa, image]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && needs.image.result == 'success'
+      && (needs.qa.result == 'success' || needs.scope.outputs.skip == 'true')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@<full commit SHA> # v<release>
+        with:
+          persist-credentials: false
+      - run: make publish
+```
+
+A consumer tests `!= 'true'` and `!contains(…)`, never `== 'false'`: an empty output, from a scope job that failed or
+was skipped, then runs the job.
+
+## dependabot.yml
+
+One grouped minor and patch pull request per ecosystem each Monday, a release only after 7 days; security updates in a
+group of their own, opened at once. Majors form no group, so they come as single pull requests for a person.
+
+```yaml
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+      timezone: Etc/UTC
+    cooldown:
+      default-days: 7
+    groups:
+      minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+      security-minor-and-patch:
+        applies-to: security-updates
+        update-types: [minor, patch]
+  # github-actions and docker the same way, one group per shipped image.
+```
+
+## dependabot-merge.yml
+
+Two hours after Dependabot opens the week's pull requests, so their CI has finished; a dispatch merges an urgent
+security update at once.
+
+```yaml
+name: Dependabot merge
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: dependabot-merge
+
+jobs:
+  merge:
+    permissions:
+      contents: write
+      pull-requests: read
+      checks: read
+      actions: write
+    uses: zh0platform/commons/.github/workflows/dependabot-group-merge.yml@<full commit SHA> # v<release>
+    with:
+      workflow: ci.yml
+      checks: |
+        qa (ubuntu-24.04)
+        qa (ubuntu-24.04-arm)
+      group-branch: ^dependabot/(go_modules|github_actions|docker)/(minor-and-patch|group-security-[a-z_]+)-[0-9a-f]+$
+```
+
+The group branch expression is the caller's: Dependabot names a group branch `dependabot/<ecosystem>/<group>-<hash>`
+(with the directory between them when it is not `/`) and a grouped security update
+`dependabot/<ecosystem>/group-security-<ecosystem>-<hash>`.

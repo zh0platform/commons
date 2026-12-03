@@ -1,6 +1,7 @@
 name: CI
 
-# Every push to main and every pull request runs every check: no path filter, so the required checks always report.
+# Every pull request runs qa on both runners at its head: no path filter, so the required checks always report. A
+# push to main whose tree is a merged pull request's head, tested green there, repeats nothing; any other push runs qa.
 on:
   push:
     branches: [main]
@@ -16,7 +17,32 @@ permissions:
   contents: read
 
 jobs:
+  # skip is true when the pushed tree is exactly a merged pull request's head with qa green there on both runners
+  # (.github/actions/scope, the form other repositories call); the job never fails, and an empty answer runs qa.
+  scope:
+    runs-on: ubuntu-slim
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    outputs:
+      skip: ${{ steps.scope.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/actions
+          persist-credentials: false
+      - id: scope
+        uses: ./.github/actions/scope
+        with:
+          checks: |
+            qa (ubuntu-24.04)
+            qa (ubuntu-24.04-arm)
+
   qa:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.skip != 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -27,8 +53,11 @@ jobs:
     # bound leaves room for the stack test's own 20 minutes on a slow machine (Makefile, stack).
     timeout-minutes: 30
     steps:
+      # A pull request is tested at its head, not GitHub's merge commit: scope compares main's pushed tree with the
+      # head's.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

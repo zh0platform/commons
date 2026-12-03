@@ -24,6 +24,11 @@ code stays in that project until a second one needs the same.
 | `keycloak` | where the run's Keycloak is, a client that trusts it, what a realm file declares, the sign-in through its form |
 | `totp` | RFC 6238 codes |
 
+The CI form other repositories follow on GitHub (fixed job names, a push to main that repeats nothing its pull request
+tested, one weekly merge of Dependabot's group pull requests), with its shared action `.github/actions/scope` and
+reusable workflow `.github/workflows/dependabot-group-merge.yml`: [docs/ci.md](docs/ci.md). Callers pin both by full
+commit SHA.
+
 ## Using it
 
 A product describes its database once, in a `testdb.Product` (its variable prefix, logins, statements, template,
