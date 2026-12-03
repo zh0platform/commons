@@ -25,7 +25,9 @@ caller's Actions policy allows it:
 
 The job names are fixed, so rulesets, the merge workflow and the run records name the same checks everywhere: `scope`,
 `qa`, `image` and `publish`; a repository adds jobs of its own (a conformance run, a model check) beside them and names
-them in `checks`.
+them in `checks`, or in `optional` when a pull request skips them by their paths. A check of an artifact ordinary code
+cannot affect (a TLA+ model) runs on a pull request that changes the artifact, and on main it is skipped like qa when
+the tree was tested as a pull request head; scope then accepts its skip at that head.
 
 ```yaml
 name: CI
@@ -62,8 +64,11 @@ jobs:
         with:
           checks: |
             qa (ubuntu-24.04)
+          optional: |
+            model
           paths: |
             image=Dockerfile|go\.(mod|sum)
+            model=spec/.*\.(tla|cfg)
 
   qa:
     needs: scope
@@ -72,9 +77,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # x64 only on a person's pull request: arm64 is the local run before the push (cmd/qa-linux); Dependabot's
-        # pull requests and main run both.
-        runner: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]' && '["ubuntu-24.04"]' || '["ubuntu-24.04","ubuntu-24.04-arm"]') }}
+        # x64 only on a person's pull request (arm64 is the local run before the push, cmd/qa-linux). arm64 only on the
+        # Dependabot merge workflow's dispatch (actor github-actions[bot]), whose pull requests ran both: the cheaper
+        # rate and the architecture the products ship. Dependabot's pull requests and every other run on main run both.
+        runner: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]' && '["ubuntu-24.04"]' || github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && '["ubuntu-24.04-arm"]' || '["ubuntu-24.04","ubuntu-24.04-arm"]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -87,6 +93,19 @@ jobs:
         with:
           go-version-file: go.mod
       - run: TMPDIR="$RUNNER_TEMP" make qa
+
+  # On a pull request only when the model changes; on main skipped like qa when scope found the tree tested.
+  model:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.skip != 'true' && (github.event_name != 'pull_request' || !contains(needs.scope.outputs.unchanged, ',model,')) }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@<full commit SHA> # v<release>
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: make model
 
   image:
     needs: scope

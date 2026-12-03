@@ -55,7 +55,7 @@ run() {
   shift
   : >"$work/output"
   : >"$work/calls"
-  env GH_REPO=owner/repo SHA=pushed DEFAULT_BRANCH=main PR=1 CHECKS="qa (x64)" PATHS= BOT='dependabot[bot]' \
+  env GH_REPO=owner/repo SHA=pushed DEFAULT_BRANCH=main PR=1 CHECKS="qa (x64)" OPTIONAL= PATHS= BOT='dependabot[bot]' \
     GROUP_BRANCH='^dependabot/go_modules/minor-and-patch-[0-9a-f]+$' WORKFLOW=ci.yml STUB_DIR="$work" STUB_HEAD=head \
     STUB_TESTED=tree STUB_RUNS=$'qa (x64)\tcompleted\tsuccess' STUB_COUNT=2 STUB_FILES= STUB_NUMBERS=7 \
     STUB_AUTHOR='dependabot[bot]' STUB_BRANCH=dependabot/go_modules/minor-and-patch-0a1b STUB_FOREIGN= STUB_MERGES=0 \
@@ -97,6 +97,11 @@ scope "another tree than the merged head's" "skip=false" "${push[@]}" STUB_TESTE
 scope "no merged pull request" "skip=false" "${push[@]}" STUB_HEAD=
 scope "a failed pull request lookup" "skip=false" "${push[@]}" STUB_HEAD=fail
 scope "a push to another branch" "skip=false" EVENT=push REF=refs/heads/topic
+green=$'qa (x64)\tcompleted\tsuccess'
+scope "an optional check skipped" "skip=true" "${push[@]}" OPTIONAL=model STUB_RUNS="$green"$'\nmodel\tcompleted\tskipped'
+scope "an optional check failed" "skip=false" "${push[@]}" OPTIONAL=model STUB_RUNS="$green"$'\nmodel\tcompleted\tfailure'
+scope "an optional check missing" "skip=false" "${push[@]}" OPTIONAL=model
+scope "a named check skipped" "skip=false" "${push[@]}" STUB_RUNS=$'qa (x64)\tcompleted\tskipped'
 
 # merge <case> <wanted status> <wanted merges and dispatches, one line each> <VARIABLE=value>...
 merge() {
