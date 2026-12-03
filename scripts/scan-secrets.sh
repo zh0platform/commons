@@ -1,12 +1,14 @@
 #!/bin/sh
 # Scans for secrets with the repository's Betterleaks configuration. Each finding prints as rule, file:line and commit
 # (scripts/findings.tmpl): never the value, the source line, the author or the commit message. This is the one place
-# the scan's options are spelled; the hook, the Secrets workflow and the allow-list check's probe all run it.
+# the scan's options are spelled; the hook, make qa and the allow-list check's probe all run it.
 #
-#   scan-secrets.sh staged             what is staged for the commit being made (the pre-commit hook)
+#   scan-secrets.sh staged             what is staged for the commit being made (the pre-commit hook); a finding has no
+#                                      commit yet
 #   scan-secrets.sh history SINCE [REPOSITORY]
 #                                      every commit in SINCE..HEAD, merge commits against their first parent, in the
-#                                      current directory's repository or (for the probe) the one named
+#                                      current directory's repository (make qa, from SCAN_SINCE) or (for the probe) the
+#                                      one named
 #
 # BETTERLEAKS names the pinned binary. The configuration and the template are this repository's, by absolute path,
 # wherever the scan runs. Exit 1 on a finding, on a scan error, on an unusable SINCE and on a shallow clone.

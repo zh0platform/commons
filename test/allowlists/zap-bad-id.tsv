@@ -1,0 +1,2 @@
+# expect: entry at line 2: ID not ZAP-<number>
+ZAP1	40012	^https://app\.test/api/plain/.*$	2099-01-01	reason

@@ -10,12 +10,17 @@
 #          verify the asset with `COSIGN verify-blob` against that Sigstore bundle, certificate identity and OIDC
 #          issuer; COSIGN is an absolute path, so no other cosign on PATH is used
 #
+# RELEASE_CACHE, when set, names a download cache shared by every checkout and job on the host: assets are kept under
+# their SHA-256. A cached asset whose digest matches is used without a download or a signature check (it passed both
+# when it arrived); anything else is downloaded into a temporary file there and renamed over the asset's name only
+# after every check passed, so nothing unverified is ever found under that name. Without it, nothing is cached.
+#
 # Needs curl, tar, and sha256sum or shasum. Network errors and HTTP 408, 429 and 5xx are retried three times; a wrong
 # digest, a failed signature, a missing member or any other HTTP error is not. On any failure DEST/NAME is unchanged.
 set -eu
 
-# Bounds per download: one attempt 120 s, all retries together 240 s. All four tools took 27 s on the Mac; the image
-# job, which fetches cosign (146 MB), Trivy and its bundle, took 2 minutes in all on both CI legs (2026-11-23).
+# Bounds per download: one attempt 120 s, all retries together 240 s. On the Ampere (2026-11-24, cold) cosign (146 MB),
+# Trivy and its bundle, with both image scans, took 14 s; the slowest download seen (Trivy's database on the Mac) 25 s.
 max_time=120
 retry_max_time=240
 
@@ -23,7 +28,8 @@ if [ $# -ne 4 ] && [ $# -ne 5 ] && [ $# -ne 9 ]; then
 	echo "usage: install-release.sh NAME DEST URL SHA256 [MEMBER [BUNDLE_URL IDENTITY ISSUER COSIGN]]" >&2
 	exit 2
 fi
-name=$1 dest=$2 url=$3 want=$4 member=${5:-}
+name=$1 dest=$2 url=$3 want=$4 member=${5:-} cosign=""
+cache=${RELEASE_CACHE:-}
 
 fail() {
 	echo "$name: $*" >&2
@@ -44,40 +50,64 @@ fi
 if [ $# -eq 9 ]; then
 	cosign=$9
 	case $cosign in /*) ;; *) fail "the cosign path must be absolute, not $cosign" ;; esac
-	[ -x "$cosign" ] || fail "cosign not found at $cosign: run make install-cosign"
+	[ -f "$cosign" ] && [ -x "$cosign" ] || fail "cosign not found at $cosign: run make install-cosign"
 fi
 
 mkdir -p "$dest"
 work=$(mktemp -d "$dest/.$name.install.XXXXXX")
-trap 'rm -rf "$work"' EXIT
-asset=$work/asset binary=$work/binary bundle=$work/bundle
+download=""
+trap 'rm -rf "$work" ${download:+"$download"}' EXIT
+binary=$work/binary bundle=$work/bundle
 
 fetch() {
 	curl --fail --silent --show-error --location --connect-timeout 20 --max-time "$max_time" \
 		--retry 3 --retry-connrefused --retry-max-time "$retry_max_time" -o "$2" "$1" || fail "download failed: $1"
 }
 
-fetch "$url" "$asset"
-got=$(digest "$asset")
-[ "$got" = "$want" ] || fail "SHA-256 mismatch for ${url##*/}: recorded $want, computed $got"
+# Downloads the asset to $1 and checks its digest.
+fetch_verified() {
+	fetch "$url" "$1"
+	got=$(digest "$1")
+	[ "$got" = "$want" ] || fail "SHA-256 mismatch for ${url##*/}: recorded $want, computed $got"
+}
 
-verified=""
-if [ $# -eq 9 ]; then
-	identity=$7 issuer=$8
-	fetch "$6" "$bundle"
-	if ! output=$("$cosign" verify-blob "$asset" --bundle "$bundle" \
+# Checks the asset at $1 against its Sigstore bundle, when the caller asked for it.
+verified="" source=downloaded
+verify_signature() {
+	[ -n "$cosign" ] || return 0
+	fetch "$bundle_url" "$bundle"
+	if ! output=$("$cosign" verify-blob "$1" --bundle "$bundle" \
 		--certificate-identity "$identity" --certificate-oidc-issuer "$issuer" 2>&1); then
 		printf '%s\n' "$output" >&2
 		fail "signature verification failed for ${url##*/}"
 	fi
 	verified=", signed by $identity"
+}
+if [ $# -eq 9 ]; then bundle_url=$6 identity=$7 issuer=$8; fi
+
+if [ -n "$cache" ]; then
+	mkdir -p "$cache"
+	asset=$cache/$want
+	if [ -f "$asset" ] && [ "$(digest "$asset")" = "$want" ]; then
+		source="from the cache"
+	else
+		download=$(mktemp "$cache/.download.XXXXXX")
+		fetch_verified "$download"
+		verify_signature "$download"
+		mv -f "$download" "$asset"
+		download=""
+	fi
+else
+	asset=$work/asset
+	fetch_verified "$asset"
+	verify_signature "$asset"
 fi
 
 if [ -n "$member" ]; then
 	tar -xzOf "$asset" "$member" >"$binary" 2>/dev/null || fail "$member is not in ${url##*/}"
 else
-	mv -f "$asset" "$binary"
+	cp "$asset" "$binary"
 fi
 chmod 755 "$binary"
 mv -f "$binary" "$dest/$name"
-echo "$name: installed ${url##*/} into $dest (SHA-256 matched$verified)"
+echo "$name: installed ${url##*/} into $dest ($source, SHA-256 matched$verified)"

@@ -1,0 +1,13 @@
+# expect: job report: 0 times, want exactly once
+jobs:
+  - type: openapi
+    parameters:
+      apiFile: /zap/wrk/openapi.json
+      targetUrl: "${TARGET}"
+  - type: activeScan
+    parameters:
+      context: target
+      policy: API-Minimal
+      threadPerHost: 2
+  - type: passiveScan-wait
+  - type: activeScan

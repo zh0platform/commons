@@ -1,0 +1,18 @@
+# expect: under jobs, a line that is not a job entry
+jobs:
+  nested:
+  - type: openapi
+    parameters:
+      apiFile: /zap/wrk/openapi.json
+      targetUrl: "${TARGET}"
+  - type: activeScan
+    parameters:
+      context: target
+      policy: API-Minimal
+      threadPerHost: 2
+  - type: passiveScan-wait
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: /zap/wrk
+      reportFile: report

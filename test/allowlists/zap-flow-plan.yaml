@@ -1,0 +1,3 @@
+# expect: not the canonical plan layout
+jobs:
+  - {name: "#", type: alertFilter}

@@ -1,0 +1,19 @@
+# expect: job openapi outside the top-level jobs key
+other:
+  - type: openapi
+jobs:
+  - type: openapi
+    parameters:
+      apiFile: /zap/wrk/openapi.json
+      targetUrl: "${TARGET}"
+  - type: activeScan
+    parameters:
+      context: target
+      policy: API-Minimal
+      threadPerHost: 2
+  - type: passiveScan-wait
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: /zap/wrk
+      reportFile: report

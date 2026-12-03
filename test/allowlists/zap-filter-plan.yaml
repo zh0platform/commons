@@ -1,0 +1,3 @@
+# expect: a job other than openapi
+jobs:
+  - type: alertFilter

@@ -1,10 +1,13 @@
 #!/bin/sh
-# Checks the two allow lists, the only places a scanner finding may be silenced (README, "Allow lists").
+# Checks the allow lists, the only places a scanner finding may be silenced (README, "Allow lists"): Betterleaks',
+# Trivy's and, where the repository has a ZAP scan, ZAP's with the scan's plan.
 #
-#   check-allowlists.sh           the repository's .betterleaks.toml and .trivyignore.yaml, the absence of every other
-#                                 ignore file, and the probe: the secret scan must still report a planted token
-#   check-allowlists.sh FILE...   only the layout, fields and dates of the given files (*.toml as Betterleaks, *.yaml as
-#                                 Trivy), for the fixtures that prove this check
+#   check-allowlists.sh           the repository's .betterleaks.toml and .trivyignore.yaml, test/zap/allowlist.tsv and
+#                                 test/zap/plan.yaml where the ZAP scan is, the absence of every other ignore file, and
+#                                 the probe: the secret scan must still report a planted token
+#   check-allowlists.sh FILE...   only the layout, fields and dates of the given files (*.toml as Betterleaks,
+#                                 *plan.yaml as the ZAP plan, other *.yaml as Trivy, *.tsv as ZAP), for the fixtures
+#                                 that prove this check
 #
 # Each file must be in its canonical layout, line by line; anything else fails, because a shell check cannot parse
 # general TOML or YAML and must not pass what it does not understand. An entry is expired from 00:00 UTC on its date.
@@ -61,7 +64,7 @@ check_betterleaks() {
 		id = text; sub(/:.*/, "", id)
 		date = text; sub(/.*; expires=/, "", date)
 		reason = text; sub(/^[^:]*: /, "", reason); sub(/; expires=[^;]*$/, "", reason)
-		if (reason == "" || reason ~ /["\\]|expires=/) problem(NR, id ": the reason is empty or holds \", \\ or expires=")
+		if (reason !~ /[^[:space:]]/ || reason ~ /["\\]|expires=/) problem(NR, id ": the reason is empty or holds \", \\ or expires=")
 		if (seen[id]++) problem(NR, id ": duplicate ID")
 		check_date(NR, id, date); state = "description"; next
 	}
@@ -100,7 +103,7 @@ check_trivy() {
 		if (seen[substr($0, 9)]++) problem(NR, id ": duplicate ID")
 		state = "id"; next
 	}
-	state == "id" && /^    statement: "[^"\\]+"$/ { state = "statement"; next }
+	state == "id" && /^    statement: "[^"\\]*[^"\\[:space:]][^"\\]*"$/ { state = "statement"; next }
 	state == "statement" && /^    expired_at: [^ ]+$/ { check_date(NR, id, substr($0, 17)); state = ""; next }
 	state != "" && /^    statement:/ { problem(NR, id ": malformed statement"); next }
 	state != "" && /^    expired_at:/ { problem(NR, id ": malformed expired_at"); next }
@@ -114,27 +117,92 @@ check_trivy() {
 	' "$1"
 }
 
+# test/zap/allowlist.tsv: ID, rule, URL, expiry and reason, tab-separated. The URL is an anchored pattern of one https
+# host and a path of at least two segments, none of them . or .., optionally ending in /.*; it holds no quote, class,
+# group, alternation or other quantifier, so it cannot widen past that path.
+check_zap_list() {
+	awk -F '\t' -v today="$today" "$awk_dates"'
+	function url_ok(u,    path, n, i, segment) {
+		if (u !~ /^\^https:\/\/[A-Za-z0-9-]+(\\\.[A-Za-z0-9-]+)*(\/([A-Za-z0-9_~-]|\\\.)+)(\/([A-Za-z0-9_~-]|\\\.)+)+(\/\.\*)?\$$/) return 0
+		path = u; sub(/^\^https:\/\/[^\/]*\//, "", path); sub(/(\/\.\*)?\$$/, "", path)
+		n = split(path, segment, "/")
+		for (i = 1; i <= n; i++) if (segment[i] ~ /^(\\\.)+$/) return 0
+		return 1
+	}
+	BEGIN { split("ID rule URL expiry reason", field, " ") }
+	/^[ \t]*(#.*)?$/ { next }
+	{
+		id = $1 ~ /^ZAP-[0-9]+$/ ? $1 : "entry at line " NR
+		if (NF < 5) { problem(NR, id ": missing field " field[NF + 1]); next }
+		if (NF > 5) { problem(NR, id ": extra field (five tab-separated fields: ID, rule, URL, expiry, reason)"); next }
+		if ($1 !~ /^ZAP-[0-9]+$/) problem(NR, id ": ID not ZAP-<number>")
+		else if (seen[$1]++) problem(NR, id ": duplicate ID")
+		if ($2 !~ /^[0-9]+$/) problem(NR, id ": rule not a ZAP rule number")
+		if (!url_ok($3)) problem(NR, id ": URL not ^https://<host>/<segment>/<segment>[/.*]$ with each dot written \\. (no . or .. segment, no other regex)")
+		check_date(NR, id, $4)
+		if ($5 !~ /[^[:space:]]/) problem(NR, id ": blank reason")
+	}
+	END { exit bad }
+	' "$1"
+}
+
+# test/zap/plan.yaml in its canonical block layout: each line blank, a whole-line comment, or one bare key at an even
+# indent with a plain value (a word, a path, a number, "${NAME}" or ["${NAME}"]); a job's type only as
+# "  - type: <job>" under the one top-level jobs key, each of the four the scan needs exactly once. So no flow mapping, quoted key, explicit key, anchor, tag, escape or
+# inline comment can hide another job or an alert filter that changes what the report holds (the test judges the
+# report, test/zap).
+check_zap_plan() {
+	awk "$awk_dates"'
+	BEGIN { split("openapi activeScan passiveScan-wait report", needed, " ") }
+	/^[ \t]*(#.*)?$/ { next }
+	/^[^ ]/ { section = $0 }
+	/^(  )*(- )?jobs:/ { jobs++; if ($0 == "jobs:") toplevel = 1 }
+	section == "jobs:" && /^  [^ -]/ { problem(NR, "under jobs, a line that is not a job entry (\"  - type: <job>\"): jobs must be a list") }
+	/^(  )*(- )?type:/ {
+		if ($0 !~ /^  - type: (openapi|activeScan|passiveScan-wait|report)$/) problem(NR, "a job other than openapi, activeScan, passiveScan-wait or report, or not written \"  - type: <job>\"; an exception goes in test/zap/allowlist.tsv, never in a plan job")
+		else if (section != "jobs:") problem(NR, "job " $3 " outside the top-level jobs key")
+		else job[$3]++
+		next
+	}
+	!/^(  )*(- )?[A-Za-z][A-Za-z]*:( ([A-Za-z0-9_.\/-]+|"\$\{[A-Z]+\}"|\["\$\{[A-Z]+\}"\]))?$/ {
+		problem(NR, "not the canonical plan layout (one bare key, a plain value, block style, no inline comment)")
+	}
+	END {
+		if (jobs != 1 || !toplevel) problem(NR, "jobs key " jobs + 0 " times, want it once, bare, at the top level")
+		for (i = 1; i <= 4; i++) if (job[needed[i]] != 1) problem(NR, "job " needed[i] ": " job[needed[i]] + 0 " times, want exactly once (the scan needs openapi, activeScan, passiveScan-wait and report)")
+		exit bad
+	}
+	' "$1"
+}
+
 check_file() {
 	case $1 in
 	*.toml) check_betterleaks "$1" ;;
+	*plan.yaml) check_zap_plan "$1" ;;
 	*.yaml) check_trivy "$1" ;;
-	*) echo "$1: neither a Betterleaks (.toml) nor a Trivy (.yaml) allow list"; return 1 ;;
+	*.tsv) check_zap_list "$1" ;;
+	*) echo "$1: neither a Betterleaks (.toml), Trivy (.yaml), ZAP plan (plan.yaml) nor ZAP (.tsv) allow list"; return 1 ;;
 	esac
 }
 
 # The probe: a throw-away repository where one commit modifies a file and adds another, and a merge commit adds a third
-# of its own, each line holding a fresh github-pat token and an inline allow comment; the real range scan must report
-# all three. It runs with Git's repository variables cleared and no global or system configuration, so inside a
-# pre-commit hook it never touches the commit being made, and it stops at the first failed step: it runs under "!",
-# where set -e does not apply.
+# of its own, each line holding a fresh github-pat token and an inline allow comment; the real history scan must report
+# all three, each as rule, file:line and the commit that added it (G-34's test, README "Guarantees"), and nothing it
+# writes, on either stream, may hold a planted token or the planted line's text. It runs with Git's repository
+# variables cleared and no global or system configuration, so inside a pre-commit hook it never touches the commit
+# being made, and it stops at the first failed step: it runs as a condition, where set -e does not apply. Exit 2 when
+# the scan printed what it must not, 1 when it did not report the three findings.
 probe() (
 	repository_variables=$(git rev-parse --local-env-vars) && [ -n "$repository_variables" ] || return 1
 	unset $repository_variables || return 1
 	export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 	dir=$(mktemp -d) && [ -d "$dir" ] || return 1
 	trap 'rm -rf "$dir"' EXIT
-	token() { printf 'ghp_0123456789abcdef0123456789abcdef%s' "$(LC_ALL=C tr -dc 0-9a-f </dev/urandom | head -c 4)"; }
-	plant() { printf 'token = "%s" # gitleaks:allow betterleaks:allow\n' "$(token)" >>"$dir/$1"; }
+	tokens=""
+	plant() {
+		token=ghp_0123456789abcdef0123456789abcdef$(LC_ALL=C tr -dc 0-9a-f </dev/urandom | head -c 4) &&
+			tokens="$tokens $token" && printf 'token = "%s" # gitleaks:allow betterleaks:allow\n' "$token" >>"$dir/$1"
+	}
 	in_probe() { git -C "$dir" -c user.name=probe -c user.email=probe@example.invalid -c commit.gpgsign=false \
 		-c core.hooksPath=/dev/null "$@"; }
 	git -c init.defaultBranch=main init -q "$dir" && echo base >"$dir/modified.txt" &&
@@ -142,11 +210,16 @@ probe() (
 	base=$(in_probe rev-parse HEAD) || return 1
 	in_probe checkout -q -b side && echo side >"$dir/side.txt" && in_probe add -A && in_probe commit -q -m side &&
 		in_probe checkout -q main && plant modified.txt && plant added.txt && in_probe add -A && in_probe commit -q -m probe &&
-		in_probe merge -q --no-ff --no-commit side >/dev/null 2>&1 && plant merged.txt && in_probe add -A && in_probe commit -q -m merge ||
-		return 1
-	report=$(sh "$root/scripts/scan-secrets.sh" history "$base" "$dir" 2>/dev/null) && return 1
-	for file in added modified merged; do
-		printf '%s\n' "$report" | grep -q "^github-pat $file\.txt:" || return 1
+		planted=$(in_probe rev-parse HEAD) &&
+		in_probe merge -q --no-ff --no-commit side >/dev/null 2>&1 && plant merged.txt && in_probe add -A && in_probe commit -q -m merge &&
+		merge=$(in_probe rev-parse HEAD) || return 1
+	report=$(sh "$root/scripts/scan-secrets.sh" history "$base" "$dir" 2>&1) && return 1
+	for token in $tokens betterleaks:allow 'token = "'; do
+		case $report in *"$token"*) return 2 ;; esac
+	done
+	# Each finding is exactly one line of scripts/findings.tmpl's three fields: rule, file:line, the adding commit.
+	for record in "modified.txt:2 $planted" "added.txt:1 $planted" "merged.txt:1 $merge"; do
+		printf '%s\n' "$report" | grep -qFx "github-pat $record" || return 1
 	done
 )
 
@@ -161,12 +234,20 @@ cd "$root"
 for ignore in .betterleaksignore .gitleaksignore .trivyignore; do
 	if [ -e "$ignore" ]; then echo "$ignore: ignore file present; the only allow lists are .betterleaks.toml and .trivyignore.yaml"; status=1; fi
 done
-for list in .betterleaks.toml .trivyignore.yaml; do
+lists=".betterleaks.toml .trivyignore.yaml"
+# The ZAP list and plan are checked wherever the ZAP scan (test/zap or its workflow) is, so deleting either fails
+# instead of passing unchecked; a repository without a ZAP scan has neither.
+if [ -d test/zap ] || [ -e .github/workflows/zap.yml ] || [ -e .github/workflows/zap.yaml ]; then lists="$lists test/zap/allowlist.tsv test/zap/plan.yaml"; fi
+for list in $lists; do
 	if [ -f "$list" ]; then check_file "$list" || status=1; else echo "$list: file missing"; status=1; fi
 done
-if [ $status -eq 0 ] && ! probe; then
-	echo "probe did not fire: the secret scan did not report a planted github-pat token through scripts/scan-secrets.sh"
-	status=1
+if [ $status -eq 0 ]; then
+	probe && fired=0 || fired=$?
+	case $fired in
+	0) ;;
+	2) echo "probe leaked: the secret scan printed a planted token or the planted line (G-34)"; status=1 ;;
+	*) echo "probe did not fire: the secret scan did not report the three planted github-pat tokens, each with its line and commit, through scripts/scan-secrets.sh"; status=1 ;;
+	esac
 fi
 [ $status -ne 0 ] || echo "allow lists: canonical, none expired, probe fired"
 exit $status
