@@ -14,6 +14,17 @@ Additive, no breaking change:
   the command its addresses at that host instead of the loopback; a product's code that reads a published port itself
   passes it through `Published`. Unset, nothing changes.
 
+Fixed in the CI form (docs/ci.md), same inputs and outputs:
+
+- `dependabot-group-merge.yml`: a refused merge is tried once more after 10 s (GitHub's "Base branch was modified"
+  right after another merge); `workflow` takes one file per line, each dispatched once anything merged, also when the
+  run fails later, and a failed dispatch fails the run; a group pull request merges only when every latest GitHub
+  Actions run at its head is done as success, skipped or neutral and every named check succeeded.
+- `scope`: a named check is green only when every latest run of it succeeded; a pull request of 3,000 files or more
+  (GitHub's file-list limit) counts every path set as changed.
+
+Callers move their pin to this version's commit.
+
 Adoption of cmd/qa-linux, per product (bff first; the agent and Membership core in their own stories):
 
 1. `go.mod` requires `github.com/zh0platform/commons v0.6.0`.
