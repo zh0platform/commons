@@ -23,6 +23,7 @@ code stays in that project until a second one needs the same.
 | `standin` | an identity provider's keys and key set for tests, and tokens signed with exactly the header the caller states |
 | `keycloak` | where the run's Keycloak is, a client that trusts it, what a realm file declares, the sign-in through its form |
 | `totp` | RFC 6238 codes |
+| `cmd/qa-linux` | the command that runs a repository's `make qa` in a local linux/arm64 container and writes its run record |
 
 The CI form other repositories follow on GitHub (fixed job names, a push to main that repeats nothing its pull request
 tested, one weekly merge of Dependabot's group pull requests), with its shared action `.github/actions/scope` and
@@ -50,6 +51,41 @@ starts, through Keycloak's built-in `account-console` client, which a realm file
 a realm's missing HMAC or AES key (a realm file that declares key providers without them) on its first use, without a
 lock, and parallel first sign-ins to that realm then lose all logins but one; after the opened form the keys exist.
 
+**The Linux run before a push** (the arm64 run of a repository whose pull requests run qa on x64 only).
+A repository adds one Makefile target:
+
+```make
+qa-linux:
+	go run github.com/zh0platform/commons/cmd/qa-linux -image '<golang:tag@sha256:digest>' -records <ignored folder>
+```
+
+`go run` fetches the command at the version the repository's `go.mod` pins: no copy, no second pin. The image is the
+repository's Go image, pinned by digest, with the Go minor version of `go.mod`'s `go` line (a repository with a
+Dockerfile reads its build stage's `FROM`, so the run uses the production image's Go, kept current by Dependabot). The
+command builds a local image from it with the Docker CLI, Compose and Buildx added (`cmd/qa-linux/Dockerfile`) and
+runs `make qa` in it on `linux/arm64`, with the host's Docker socket:
+
+- **Sibling containers.** withdb's and Compose's services, and images a repository's e2e builds, start beside the qa
+  container through the socket and publish their ports on the host. A test reaches them at `host.docker.internal`, the
+  host as Docker Desktop names it, never at the loopback: the command sets `WITHDB_PUBLISHED_HOST`, the runner hands
+  the command its addresses with that host, and a product's code that reads a published port itself (`docker compose
+  port`) passes the answer through `withdb.Published`. Certificates already name `host.docker.internal`.
+- **Host paths.** The checkout, its Git folder (a worktree's too), the run's temporary folder (`TMPDIR`), and the
+  workspace file `GOWORK` names with its modules are mounted at their host paths, so a bind mount in a Compose file
+  (a folder from `t.TempDir()`, a realm folder) names a path the Docker host has. The host's Go module and build caches
+  and its user cache folder (`XDG_CACHE_HOME`, otherwise `~/.cache`) are mounted the same way; the repository's `bin/`
+  is `bin/linux-arm64/` inside, so the host's tools and the container's never replace each other.
+- **Run record.** `<UTC time>-<short commit>-qa-linux.txt` in the records folder, the full output beside it as `.log`:
+  the commit, `tree: clean` or each dirty path with its status and blob, the command, the platform, the image and the
+  built image, the Go version, start and duration, the exit status, go test's counts (packages ok and failed, failing
+  tests) and the log's size and SHA-256. Its `result` is `pass` only for exit status 0 with packages tested, none
+  failed, on a clean tree that stayed as it was until qa ended (a commit, edit or rebase during the run keeps it from
+  `pass`); otherwise it names each reason. The hand-over cites the record; the command exits with
+  qa's status.
+
+To run a product against a commons checkout before a release, set `GOWORK` as below: the record then names each other
+module of the workspace file with its commit and its own clean or dirty tree, and any dirty one keeps it from `pass`.
+
 ## Development
 
 `make fix` formats and tidies; `make qa` runs every check: format, vet, lint, `go mod tidy -diff`, the check that no Go,
@@ -68,7 +104,8 @@ commit, never the value.
 shared check; the module ships no image). Each entry has an ID, a reason and an expiry, and fails `make qa` from its
 expiry date; a Betterleaks entry names one file and one exact value. A real secret is rotated, never listed.
 
-**Updates.** Dependabot proposes Go modules, the workflows' actions and the three Compose images weekly, 7 days after a
+**Updates.** Dependabot proposes Go modules, the workflows' actions, the three Compose images and the Docker CLI image
+of `cmd/qa-linux` weekly, 7 days after a
 release; security updates at once. Grouped minor and patch updates merge by themselves once the checks are green;
 majors and Keycloak wait for a person.
 
@@ -142,6 +179,12 @@ toolchain (Makefile and `.github/workflows/ci.yml`).
 - **error mapping**: Restore programs. `RestoreLikeInfra`'s server-side programs get no rows, so none can fail the
   restore because it did not read its input; a program that fails fails the test, naming it. Tests:
   `testdb/testdb_database_test.go::TestServerProgramsAreJudgedByTheirExitStatus`
+- **error mapping**: Run records. A `qa-linux` record says `pass` only for exit status 0, with go test packages
+  passed and none failed, on a clean tree; a non-zero exit, a failure go test counted, no package tested, a dirty
+  tree (the repository's or a workspace module's) or a tree that changed during the run is recorded with its reason,
+  never as a pass. Tests:
+  `cmd/qa-linux/record_test.go::TestVerdictIsPassOnlyForACleanGreenRun`,
+  `cmd/qa-linux/record_test.go::TestCountsReadGoTestsOwnLines`
 - **trust**: Secrets in commits. A push to main or a pull request fails at the Secrets workflow when a commit since
   `SCAN_SINCE` adds a secret the scanner recognises, in an added, a modified or a merge commit's file. Tests:
   `scripts/check-allowlists.sh::probe`

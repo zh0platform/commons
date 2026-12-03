@@ -3,6 +3,50 @@
 Versions follow semantic versioning. While the module is `v0`, a breaking change to an exported name is a new minor
 version, noted here for its users.
 
+## v0.6.0
+
+Additive, no breaking change:
+
+- `cmd/qa-linux`: runs a repository's `make qa` in a local linux/arm64 container of its Go image, the arm64 run before a
+  push that lets pull requests run qa on x64 only, and writes a run record (README,
+  "The Linux run before a push"). Its services start as sibling containers through the host's Docker socket.
+- `withdb`: `PublishedHostVariable` (`WITHDB_PUBLISHED_HOST`) and `Published`. With the variable set, the runner hands
+  the command its addresses at that host instead of the loopback; a product's code that reads a published port itself
+  passes it through `Published`. Unset, nothing changes.
+
+Fixed in the CI form (docs/ci.md), same inputs and outputs:
+
+- `dependabot-group-merge.yml`: a refused merge is tried once more after 10 s (GitHub's "Base branch was modified"
+  right after another merge); `workflow` takes one file per line, each dispatched once anything merged, also when the
+  run fails later, and a failed dispatch fails the run; a group pull request merges only when every latest GitHub
+  Actions run at its head is done as success, skipped or neutral and every named check succeeded.
+- `scope`: a named check is green only when every latest run of it succeeded; a pull request of 3,000 files or more
+  (GitHub's file-list limit) counts every path set as changed.
+
+Callers move their pin to this version's commit.
+
+Adoption of cmd/qa-linux, per product (bff first; the agent and Membership core in their own stories):
+
+1. `go.mod` requires `github.com/zh0platform/commons v0.6.0`.
+2. A Makefile target, with the Go image pinned by digest at `go.mod`'s Go minor version and the product's ignored
+   evidence folder:
+
+   ```make
+   QA_LINUX_IMAGE := $(shell sed -n 's/^FROM .*\(golang:[^ ]*@sha256:[0-9a-f]*\) AS build$$/\1/p' Dockerfile)
+   qa-linux:
+   	go run github.com/zh0platform/commons/cmd/qa-linux -image '$(QA_LINUX_IMAGE)' -records <ignored folder>
+   ```
+
+   A product without a Dockerfile build stage on `golang` names the image itself (`golang:<version>-<os>@sha256:…`).
+3. Code that reads a published port with `docker compose port` (a test helper of its own stack) wraps the answer in
+   `withdb.Published`; addresses from the runner need nothing. A bind mount in its own Compose files takes its source
+   from the checkout or the temporary folder (`t.TempDir()`), both mounted at their host paths.
+4. One green `make qa-linux` on the product's head, its record cited at hand-over, then its pull requests drop qa on
+   arm64 (the CI change goes through the story that owns the product's workflows).
+
+The agent: its runner and helpers follow steps 1-4; a helper of its own that dials a published port is step 3.
+Membership core: also builds its service image in e2e; that build goes through the same socket and needs nothing more.
+
 ## v0.5.0
 
 Additive, no breaking change:

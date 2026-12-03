@@ -21,7 +21,9 @@
 // the last -c of a name winning. The server certificate names 127.0.0.1, ::1, host.docker.internal, postgres and
 // idp.test, the product's Names, and never localhost. Every process the runner starts gets the inherited
 // environment without the variables the product refuses, without every COMPOSE_* variable and without every name
-// above, so a shell that ran or exported another run's settings cannot point this run at that run's servers.
+// above, so a shell that ran or exported another run's settings cannot point this run at that run's servers. With
+// PublishedHostVariable set (a command in a container beside the stack), every address handed to the command names
+// that host instead of the loopback (Published).
 package withdb
 
 import (
@@ -85,6 +87,24 @@ const (
 	// callBound covers a Compose call that only reads (port, ls, logs): measured well under a second.
 	callBound = 30 * time.Second
 )
+
+// PublishedHostVariable names the host at which a process in a container beside the stack reaches the stack's
+// published ports, such as host.docker.internal on Docker Desktop. Unset, a process reaches them at the loopback address
+// Docker published them on.
+const PublishedHostVariable = "WITHDB_PUBLISHED_HOST"
+
+// Published is the address at which this process reaches a port Docker published, given as host:port (the answer of
+// `docker compose port`): the host PublishedHostVariable names, when it is set, with the same port. The runner hands
+// the command its addresses through it; a product's own code that reads a published port uses it too. An address it
+// cannot read stays as it is, so the dial that follows names it.
+func Published(address string) string {
+	host := os.Getenv(PublishedHostVariable)
+	_, port, err := net.SplitHostPort(address)
+	if host == "" || err != nil {
+		return address
+	}
+	return net.JoinHostPort(host, port)
+}
 
 //go:embed compose.postgres.yaml compose.keycloak.yaml compose.chrome.yaml
 var embedded embed.FS
@@ -421,7 +441,7 @@ func publicKeyPin(certPEM string) (string, error) {
 	return base64.StdEncoding.EncodeToString(sum[:]), nil
 }
 
-// published is the loopback host and port Docker chose for a service's container port.
+// published is the host and port at which this process reaches a service's container port (Published).
 func (s *stack) published(service, port string) (string, string, error) {
 	ctx, cancel := context.WithTimeout(s.stop, callBound)
 	defer cancel()
@@ -429,7 +449,7 @@ func (s *stack) published(service, port string) (string, string, error) {
 	if err != nil {
 		return "", "", fmt.Errorf("compose port %s: %w", service, err)
 	}
-	host, published, err := net.SplitHostPort(strings.TrimSpace(string(answer)))
+	host, published, err := net.SplitHostPort(Published(strings.TrimSpace(string(answer))))
 	if err != nil {
 		return "", "", fmt.Errorf("compose port %s answered %q", service, answer)
 	}

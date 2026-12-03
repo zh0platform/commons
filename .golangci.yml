@@ -38,16 +38,18 @@ linters:
         - name: exported
   exclusions:
     rules:
-      # The runner's purpose is to run the product's command and Compose; its tests run the runner.
+      # The runner's purpose is to run the product's command and Compose, qa-linux's to run git, go and docker; its tests
+      # run the runner.
       - linters:
           - gosec
-        path: (^withdb/|_test\.go$)
-        text: G204
-      # A realm file and the module's own files are read from paths the test or the product names.
+        path: (^withdb/|^cmd/qa-linux/|_test\.go$)
+        text: (G204|G702)
+      # A realm file, qa-linux's go.mod and run log, and the module's own files are read from paths the test, the product
+      # or the command names.
       - linters:
           - gosec
-        path: (^keycloak/keycloak\.go$|_test\.go$)
-        text: G304
+        path: (^keycloak/keycloak\.go$|^cmd/qa-linux/|_test\.go$)
+        text: (G304|G703)
       # The stack test's stand-in for docker is a command, so it needs its execute bit.
       - linters:
           - gosec
