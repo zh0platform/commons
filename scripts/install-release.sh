@@ -15,8 +15,9 @@
 # when it arrived); anything else is downloaded into a temporary file there and renamed over the asset's name only
 # after every check passed, so nothing unverified is ever found under that name. Without it, nothing is cached.
 #
-# Needs curl, tar, and sha256sum or shasum. Network errors and HTTP 408, 429 and 5xx are retried three times; a wrong
-# digest, a failed signature, a missing member or any other HTTP error is not. On any failure DEST/NAME is unchanged.
+# Needs curl, tar, and sha256sum or shasum. Every failed download (network error or any HTTP error: GitHub's CDN has
+# answered 618 for an expired signed URL) is retried three times; a wrong digest, a failed signature or a missing member
+# is not. On any failure DEST/NAME is unchanged.
 set -eu
 
 # Bounds per download: one attempt 120 s, all retries together 240 s. On the Ampere (2026-11-24, cold) cosign (146 MB),
@@ -61,7 +62,7 @@ binary=$work/binary bundle=$work/bundle
 
 fetch() {
 	curl --fail --silent --show-error --location --connect-timeout 20 --max-time "$max_time" \
-		--retry 3 --retry-connrefused --retry-max-time "$retry_max_time" -o "$2" "$1" || fail "download failed: $1"
+		--retry 3 --retry-all-errors --retry-max-time "$retry_max_time" -o "$2" "$1" || fail "download failed: $1"
 }
 
 # Downloads the asset to $1 and checks its digest.

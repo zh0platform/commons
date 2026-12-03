@@ -200,7 +200,7 @@ probe() (
 	trap 'rm -rf "$dir"' EXIT
 	tokens=""
 	plant() {
-		token=ghp_0123456789abcdef0123456789abcdef$(LC_ALL=C tr -dc 0-9a-f </dev/urandom | head -c 4) &&
+		token=ghp_0123456789abcdef0123456789abcdef$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n') &&
 			tokens="$tokens $token" && printf 'token = "%s" # gitleaks:allow betterleaks:allow\n' "$token" >>"$dir/$1"
 	}
 	in_probe() { git -C "$dir" -c user.name=probe -c user.email=probe@example.invalid -c commit.gpgsign=false \
