@@ -8,7 +8,8 @@ version, noted here for its users.
 Additive (the shared scanning form):
 
 - `scripts/shared.list` names the canonical scanning files products copy; `make shared-list` (part of `make qa`)
-  checks it names exactly them, sorted. README, "Shared scanning form".
+  checks it names exactly them, sorted, each a plain path (letters, digits and `._-`, no segment starting with a
+  dot). README, "Shared scanning form".
 - The canonical scripts take bff's versions: `scan-image.sh` and the ZAP allow-list fixtures join; every failed
   download is retried (`--retry-all-errors`); the allow-list probe no longer hangs when SIGPIPE is ignored.
 - `make names` also reads `.tsv` and `.list` files.

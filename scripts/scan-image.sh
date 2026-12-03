@@ -15,7 +15,8 @@
 # .trivyignore-base.yaml, the base image's own; the Go modules of go.mod, where it exists, those in the licenses section
 # of .trivyignore.yaml. Trivy reads neither file by itself. Both passes need no database and take no lock; each also
 # checks that Trivy saw what it judges (OS packages, each with a licence; every module go.mod requires, with a licence),
-# so an empty module cache (GOPATH) or an unreadable archive fails instead of passing.
+# so an empty module cache (GOPATH) or an unreadable archive fails instead of passing. The module pass reads go.mod's
+# requirements with go mod edit, so a repository with a go.mod needs go on PATH.
 set -eu
 
 trivy=${TRIVY:?TRIVY must name the pinned trivy binary}
