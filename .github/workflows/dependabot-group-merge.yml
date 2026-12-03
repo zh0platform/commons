@@ -5,12 +5,14 @@ name: Dependabot group merge
 # merges every open pull request that is:
 # - opened by dependabot[bot] from the calling repository, every commit authored by dependabot[bot];
 # - on a group branch the caller's group-branch expression matches, so majors and single updates wait for a person;
-# - green at its head commit: every named check, GitHub Actions' latest run of it, concluded success;
+# - green at its head commit: GitHub Actions' latest runs there all done as success, skipped or neutral, every named
+#   check among the successes;
 # - merged with --match-head-commit, so a commit pushed after the check is never merged.
-# A merge made with GITHUB_TOKEN starts no push run, so after the last merge the run starts the caller's CI workflow on
-# the default branch once by dispatch, which tests everything merged together. The caller holds the schedule (at most
-# weekly, after Dependabot's pull requests have had their CI), the concurrency group and the permissions contents:
-# write, pull-requests: read, checks: read and actions: write.
+# A merge made with GITHUB_TOKEN starts no push run, so once it has merged anything the run starts each of the caller's
+# named workflows on the default branch once by dispatch, also when it fails later, which tests everything merged
+# together; a dispatch that fails fails the run. The caller holds the schedule (at most weekly, after Dependabot's pull
+# requests have had their CI), the concurrency group and the permissions contents: write, pull-requests: read, checks:
+# read and actions: write.
 on:
   workflow_call:
     inputs:
@@ -26,7 +28,9 @@ on:
         type: string
         required: true
       workflow:
-        description: The caller's CI workflow file, dispatched on the default branch after the last merge.
+        description: >-
+          The caller's workflow files to dispatch on the default branch after the last merge (its CI, and a deploy
+          where it has one), one per line.
         type: string
         required: true
 
@@ -57,8 +61,23 @@ jobs:
           [ "${#required[@]}" -gt 0 ] || { echo "checks names no check run: nothing is merged" >&2; exit 1; }
           base=$(gh api "repos/$GH_REPO" --jq .default_branch)
           numbers=$(gh pr list --app dependabot --base "$base" --state open --limit 100 --json number --jq '.[].number')
+          [ -n "$numbers" ] || echo "no open Dependabot pull request (Dependabot may not have opened this week's yet)"
           refused=""
           merged=0
+          # Whatever ends the run, even a failed lookup after a merge, a merge is followed by one run of each named
+          # workflow on the branch; a dispatch that fails makes the run fail.
+          dispatch() {
+            local status=$?
+            if [ "$merged" -gt 0 ]; then
+              while IFS= read -r file; do
+                [ -n "$file" ] || continue
+                gh workflow run "$file" --ref "$base" ||
+                  { echo "::error::$merged merged, but $file was not started: start it by hand"; status=1; }
+              done <<<"$WORKFLOW"
+            fi
+            exit "$status"
+          }
+          trap dispatch EXIT
           for number in $numbers; do
             pr=$(gh api "repos/$GH_REPO/pulls/$number")
             branch=$(jq -r .head.ref <<<"$pr")
@@ -74,24 +93,32 @@ jobs:
             if [ -n "$foreign" ]; then
               skip "has commits not by $BOT: $foreign"; continue
             fi
-            # Only GitHub Actions' latest runs count: a check of another app or an older rerun may share a name.
-            green=$(gh api --paginate "repos/$GH_REPO/commits/$sha/check-runs?filter=latest&per_page=100" \
-              --jq '.check_runs[] | select(.app.slug == "github-actions" and .conclusion == "success") | .name')
+            # GitHub Actions' latest runs at the head: none may be running or have ended other than success, skipped
+            # or neutral (a newer failure beside an older success of the same name too), and each named check succeeded.
+            runs=$(gh api --paginate "repos/$GH_REPO/commits/$sha/check-runs?filter=latest&per_page=100" \
+              --jq '.check_runs[] | select(.app.slug == "github-actions") | [.name, .status, (.conclusion // "")] | @tsv')
+            unfinished=$(awk -F '\t' 'NF && ($2 != "completed" || ($3 != "success" && $3 != "skipped" && $3 != "neutral")) { print $1 " (" $2 " " $3 ")" }' <<<"$runs")
+            if [ -n "$unfinished" ]; then
+              skip "not every check is done and green at $sha: $(paste -sd, - <<<"$unfinished")"; continue
+            fi
             missing=""
             for check in "${required[@]}"; do
-              grep -qxF -- "$check" <<<"$green" || missing="$missing, $check"
+              cut -f1,3 <<<"$runs" | grep -qxF -- "$check"$'\t'success || missing="$missing, $check"
             done
             if [ -n "$missing" ]; then
               skip "not green at $sha: ${missing#, }"; continue
             fi
+            # Right after a merge GitHub may refuse the next one with "Base branch was modified" until it has
+            # recomputed that pull request's mergeability (cli/cli#8092), so a refusal is tried once more after 10 s.
             # GITHUB_TOKEN never holds the workflows permission: GitHub refuses a merge that would write workflow
             # contents no branch has yet (an actions update behind the default branch on those files). Such a refusal
             # fails the run after the other pull requests had their turn.
-            if ! gh pr merge "$number" --merge --match-head-commit "$sha"; then
+            if ! gh pr merge "$number" --merge --match-head-commit "$sha" &&
+              ! { sleep 10 && gh pr merge "$number" --merge --match-head-commit "$sha"; }; then
               skip "the merge was refused (above)"; refused="$refused #$number"; continue
             fi
             echo "#$number ($branch): merged at $sha"
             merged=$((merged + 1))
           done
-          if [ "$merged" -gt 0 ]; then gh workflow run "$WORKFLOW" --ref "$base"; else echo "nothing merged"; fi
+          [ "$merged" -gt 0 ] || echo "nothing merged"
           if [ -n "$refused" ]; then echo "refused:$refused (needs @dependabot rebase or a person)" >&2; exit 1; fi
