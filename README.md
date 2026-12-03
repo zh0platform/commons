@@ -69,7 +69,10 @@ runs `make qa` in it on `linux/arm64`, with the host's Docker socket:
   container through the socket and publish their ports on the host. A test reaches them at `host.docker.internal`, the
   host as Docker Desktop names it, never at the loopback: the command sets `WITHDB_PUBLISHED_HOST`, the runner hands
   the command its addresses with that host, and a product's code that reads a published port itself (`docker compose
-  port`) passes the answer through `withdb.Published`. Certificates already name `host.docker.internal`.
+  port`) passes the answer through `withdb.Published`. Certificates already name `host.docker.internal`. A test that
+  swaps in a fixed `localhost` (to provoke a certificate's hostname error) reaches the qa container's own loopback
+  and gets a refused connection instead: it takes a name that resolves to the published host but is not on the
+  certificate.
 - **Host paths.** The checkout, its Git folder (a worktree's too), the run's temporary folder (`TMPDIR`), and the
   workspace file `GOWORK` names with its modules are mounted at their host paths, so a bind mount in a Compose file
   (a folder from `t.TempDir()`, a realm folder) names a path the Docker host has. The host's Go module and build caches
