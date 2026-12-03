@@ -1,8 +1,8 @@
 name: Scope
 description: >-
   What a CI run must repeat. On a push to the default branch, skip is true when the pushed tree is exactly a merged pull
-  request's head with every named check green there. On a pull request, unchanged lists each named path set no changed
-  file matches. Never fails: an answer it cannot get runs everything.
+  request's head with every named check green there (an optional one green or skipped). On a pull request, unchanged
+  lists each named path set no changed file matches. Never fails: an answer it cannot get runs everything.
 
 # The job that uses it needs the permissions contents: read, pull-requests: read and checks: read. A consumer's if:
 # starts with !cancelled() and tests skip != 'true' and !contains(unchanged, ',<name>,'), so an empty output (a failed
@@ -15,6 +15,13 @@ inputs:
       The check runs that must be green at the merged pull request's head for skip, one exact name per line, as GitHub
       shows them ("qa (ubuntu-24.04)"). Only this repository's GitHub Actions runs count, each name's latest run.
     required: true
+  optional:
+    description: >-
+      Checks that count as passing at the merged pull request's head when each of their latest runs there succeeded or
+      was skipped (a job the pull request skipped because its inputs did not change, such as a model check), one exact
+      name per line; any other conclusion, or no run, means everything runs.
+    required: false
+    default: ""
   paths:
     description: >-
       Path sets for a pull request, one per line as <name>=<regular expression>: the name is lower case letters, digits
@@ -53,6 +60,7 @@ runs:
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         PR: ${{ github.event.pull_request.number }}
         CHECKS: ${{ inputs.checks }}
+        OPTIONAL: ${{ inputs.optional }}
         PATHS: ${{ inputs.paths }}
       run: |
         set -uo pipefail
@@ -92,16 +100,24 @@ runs:
         fi
         [ "$pushed" = "$tested" ] || verdict skip=false "the pushed tree differs from pull request head $head: everything runs"
         # Only GitHub Actions' latest runs count, a check of another app may share a name; every run of a named check
-        # must have succeeded, so a newer failure beside an older success (another run on the same head) is not green.
+        # must have ended as accepted, so a newer failure beside an older success (another run on the same head) is not
+        # green.
         runs=$(gh api --paginate "repos/$GH_REPO/commits/$head/check-runs?filter=latest&per_page=100" \
           --jq '.check_runs[] | select(.app.slug == "github-actions") | [.name, (.conclusion // "")] | @tsv') ||
           verdict skip=false "the check lookup failed: everything runs"
+        # passed <names, one per line> <accepted conclusions, an extended regular expression> <what that means> ends
+        # the run with skip=false unless each named check has a run and every one of its runs ended as accepted.
         checked=0
-        while IFS= read -r check; do
-          [ -n "$check" ] || continue
-          conclusions=$(awk -F '\t' -v name="$check" '$1 == name { print $2 }' <<<"$runs" | sort -u)
-          [ "$conclusions" = success ] || verdict skip=false "$check is not green at $head: everything runs"
-          checked=$((checked + 1))
-        done <<<"$CHECKS"
+        passed() {
+          while IFS= read -r check; do
+            [ -n "$check" ] || continue
+            conclusions=$(awk -F '\t' -v name="$check" '$1 == name { print $2 }' <<<"$runs")
+            { [ -n "$conclusions" ] && ! grep -qvxE -- "$2" <<<"$conclusions"; } ||
+              verdict skip=false "$check is not $3 at $head: everything runs"
+            checked=$((checked + 1))
+          done <<<"$1"
+        }
+        passed "$CHECKS" success green
         [ "$checked" -gt 0 ] || verdict skip=false "no check is named: everything runs"
+        passed "$OPTIONAL" 'success|skipped' "green or skipped"
         verdict skip=true "the pushed tree is pull request head $head, tested green: the named checks are not repeated"
