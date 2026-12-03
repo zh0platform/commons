@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -45,5 +47,26 @@ func TestVerdictIsPassOnlyForACleanGreenRun(t *testing.T) {
 		if got := r.verdict(); got != c.want {
 			t.Errorf("%s: verdict = %q, want %q", name, got, c.want)
 		}
+	}
+}
+
+// The verdict qa-linux prints after writing the record is the record's own: the counts write reads from the log stay
+// on the record it was called on.
+func TestWrittenVerdictIsTheRecordsOwn(t *testing.T) {
+	dir := t.TempDir()
+	r := record{log: filepath.Join(dir, "run.log"), trees: []tree{{commit: "abc"}}}
+	if err := os.WriteFile(r.log, []byte("ok  \tgithub.com/x/a\t1.2s\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "run.txt")
+	if err := r.write(path); err != nil {
+		t.Fatal(err)
+	}
+	written, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "result: " + r.verdict() + "\n"; !strings.HasSuffix(string(written), want) || r.verdict() != "pass" {
+		t.Errorf("write(%s) then verdict() = %q, want pass, the record's own; the record:\n%s", path, r.verdict(), written)
 	}
 }

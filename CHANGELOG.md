@@ -17,6 +17,8 @@ Additive; callers move their pin to this version's commit when they use `optiona
   push cases of scope and the merge cases.
 - `dependabot-group-merge.yml` reads a pull request through gh's `--jq` and needs neither jq nor bash 4.
 - `scope`: the `skip` description says it is empty on a pull request.
+- `cmd/qa-linux`: the verdict it prints after a run is the record's; it printed "fail: no go test package ran" after
+  every exit-0 run while the record said pass.
 
 ## v0.6.1
 

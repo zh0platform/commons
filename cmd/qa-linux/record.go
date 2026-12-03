@@ -115,8 +115,8 @@ func (r record) verdict() string {
 	return strings.Join(reasons, "; ")
 }
 
-// write counts the log, then writes the record to path.
-func (r record) write(path string) error {
+// write counts the log into r, then writes the record to path.
+func (r *record) write(path string) error {
 	log, err := os.ReadFile(r.log)
 	if err != nil {
 		return err
