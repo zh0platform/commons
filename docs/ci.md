@@ -77,10 +77,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # x64 only on a person's pull request (arm64 is the local run before the push, cmd/qa-linux) and on the
-        # Dependabot merge workflow's dispatch (actor github-actions[bot]), whose pull requests ran both; Dependabot's
-        # pull requests and every other run on main run both.
-        runner: ${{ fromJSON(((github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]') || (github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]')) && '["ubuntu-24.04"]' || '["ubuntu-24.04","ubuntu-24.04-arm"]') }}
+        # x64 only on a person's pull request (arm64 is the local run before the push, cmd/qa-linux). arm64 only on the
+        # Dependabot merge workflow's dispatch (actor github-actions[bot]), whose pull requests ran both: the cheaper
+        # rate and the architecture the products ship. Dependabot's pull requests and every other run on main run both.
+        runner: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]' && '["ubuntu-24.04"]' || github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && '["ubuntu-24.04-arm"]' || '["ubuntu-24.04","ubuntu-24.04-arm"]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:

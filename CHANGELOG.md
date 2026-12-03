@@ -11,7 +11,7 @@ Additive; callers move their pin to this version's commit when they use `optiona
   latest runs there succeeded or were skipped (a model check the pull request skipped by its paths); `checks` still
   needs success. Any other conclusion, or no run, means everything runs.
 - docs/ci.md: the reference ci.yml has a model job, run on a pull request that changes the model and skipped on main
-  like qa, and runs qa on x64 only on the Dependabot merge workflow's dispatch (actor `github-actions[bot]`).
+  like qa, and runs qa on arm64 only on the Dependabot merge workflow's dispatch (actor `github-actions[bot]`).
 - `make ci-form` (part of `make qa`, replacing `make scope-action`) runs the scripts of `scope` and
   `dependabot-group-merge.yml` as GitHub does, under `bash -eo pipefail`, against a stubbed `gh`: the pull request and
   push cases of scope and the merge cases.
