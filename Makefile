@@ -29,9 +29,9 @@ export GOFLAGS := -mod=readonly
 
 .NOTPARALLEL:
 .PHONY: qa fix unit stack keycloak tests flake mutate lint check-tools fmt-check vet tidy-check names vuln hooks \
-	install-betterleaks betterleaks-version allowlists allowlists-proof scope-action secrets-staged secrets-history
+	install-betterleaks betterleaks-version allowlists allowlists-proof ci-form secrets-staged secrets-history
 
-qa: check-tools fmt-check vet lint tidy-check names vuln allowlists allowlists-proof scope-action tests stack
+qa: check-tools fmt-check vet lint tidy-check names vuln allowlists allowlists-proof ci-form tests stack
 
 fix: check-tools
 	$(LINT) fmt
@@ -122,9 +122,9 @@ allowlists-proof:
 			printf '%s\n' "$$out"; echo "the allow-list check did not flag $$fixture with its expected cause"; exit 1; fi; \
 	done
 
-# The scope action's script as GitHub runs it (bash -e) against a stubbed gh: each case's output.
-scope-action:
-	bash scripts/check-scope-action.sh
+# The scripts of the scope action and the Dependabot group merge as GitHub runs them (bash -e), against a stubbed gh.
+ci-form:
+	bash scripts/check-ci-form.sh
 
 # Scans what is staged for the commit being made (the pre-commit hook).
 secrets-staged: allowlists

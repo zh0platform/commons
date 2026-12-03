@@ -9,8 +9,10 @@ Fixed in the CI form, same inputs and outputs:
 
 - `scope`: a path set no changed file matched ended the step with an error (GitHub runs a bash step with `-e`, and
   grep's "no match" stopped it), so on such a pull request the scope job failed and every job ran. It now lists the set
-  in `unchanged`. A set with an empty expression counts as changed. `make scope-action` runs the action's script as
-  GitHub does against a stubbed `gh`.
+  in `unchanged`. A set with an empty expression counts as changed.
+- `dependabot-group-merge.yml`: no change in behavior; its script no longer needs bash 4, so it also runs on macOS.
+- `make ci-form` (part of `make qa`) runs both scripts as GitHub does, under `bash -eo pipefail`, against a stubbed
+  `gh`: the pull request and push cases of scope and the merge cases.
 
 Callers move their pin to this version's commit.
 
