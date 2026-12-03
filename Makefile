@@ -129,6 +129,8 @@ SHARED := scripts/check-allowlists.sh scripts/findings.tmpl scripts/install-rele
 shared-list:
 	@{ printf '%s\n' $(SHARED); git ls-files test/allowlists; } | LC_ALL=C sort | diff - scripts/shared.list \
 		|| { echo "shared-list: scripts/shared.list must name exactly the canonical files, sorted"; exit 1; }
+	@! LC_ALL=C grep -vE '^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$$' scripts/shared.list \
+		|| { echo "shared-list: rename the paths above to letters, digits and ._- only, no segment starting with a dot"; exit 1; }
 
 # The scripts of the scope action and the Dependabot group merge as GitHub runs them (bash -e), against a stubbed gh.
 ci-form:
