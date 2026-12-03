@@ -3,7 +3,7 @@
 Versions follow semantic versioning. While the module is `v0`, a breaking change to an exported name is a new minor
 version, noted here for its users.
 
-## Unreleased
+## v0.8.0
 
 Additive (the shared scanning form):
 
