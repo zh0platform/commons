@@ -90,8 +90,9 @@ check_betterleaks() {
 
 # Trivy's lists: sections of entries of id, statement and expired_at, an empty section written "<key>: []", each section
 # once. A product list (.trivyignore.yaml) has vulnerabilities and may have licenses, the Go modules' licences beyond
-# the base six of scripts/scan-image.sh, never a copyleft one. A base list (.trivyignore-base.yaml) has only licenses:
-# those of the base image's own OS packages, copyleft included, which the image is allowed to carry.
+# the base six of scripts/scan-image.sh, never a copyleft one (GPL, AGPL, LGPL, SSPL, EUPL, OSL, RPL, CPAL). A base
+# list (.trivyignore-base.yaml) has only licenses: those of the base image's own OS packages, copyleft included, which
+# the image is allowed to carry.
 check_trivy() {
 	awk -v today="$today" -v kind="$2" "$awk_dates"'
 	function close_entry() {
@@ -118,7 +119,7 @@ check_trivy() {
 		close_entry(); value = substr($0, 9); id = "entry at line " NR; start = NR; entries++; state = "id"
 		if (section == "licenses" ? value !~ /^[A-Za-z0-9][A-Za-z0-9.+-]*$/ : value !~ /^[A-Z]+-[A-Za-z0-9._-]+$/) problem(NR, id ": malformed " section " id")
 		else if (seen[section, value]++) problem(NR, id ": duplicate ID")
-		if (section == "licenses" && kind == "product" && tolower(value) ~ /^(a?gpl|lgpl|sspl)/) problem(NR, id ": copyleft licence " value " (a product list may not allow it)")
+		if (section == "licenses" && kind == "product" && tolower(value) ~ /^(a?gpl|lgpl|sspl|eupl|osl|rpl|cpal)/) problem(NR, id ": copyleft licence " value " (a product list may not allow it)")
 		next
 	}
 	state == "id" && /^    statement: "[^"\\]*[^"\\[:space:]][^"\\]*"$/ { state = "statement"; next }
