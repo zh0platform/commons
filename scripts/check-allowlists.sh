@@ -108,7 +108,7 @@ check_trivy() {
 	/^[ \t]*(#.*)?$/ { next }
 	/^[a-z]+:( \[\])?$/ {
 		close_section(); key = $1; sub(/:$/, "", key)
-		if (index(allowed, " " key " ") == 0) problem(NR, key ": section not allowed in a " kind " list (" (kind == "base" ? "only licenses" : "only vulnerabilities and licenses") ")")
+		if (index(allowed, " " key " ") == 0) problem(NR, key ": section not allowed in a " kind " list (allowed:" allowed ")")
 		if (count[key]++) problem(NR, key ": section repeated")
 		if ($2 != "[]") { section = key; opened = NR; entries = 0 }
 		next

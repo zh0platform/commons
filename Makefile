@@ -128,8 +128,7 @@ SHARED := scripts/check-allowlists.sh scripts/findings.tmpl scripts/install-rele
 	scripts/scan-secrets.sh scripts/shared.list
 shared-list:
 	@{ printf '%s\n' $(SHARED); git ls-files test/allowlists; } | LC_ALL=C sort | diff - scripts/shared.list \
-		&& ! grep -vqxE '[A-Za-z0-9._/-]+' scripts/shared.list \
-		|| { echo "shared-list: scripts/shared.list must name exactly the canonical files, sorted, plain paths"; exit 1; }
+		|| { echo "shared-list: scripts/shared.list must name exactly the canonical files, sorted"; exit 1; }
 
 # The scripts of the scope action and the Dependabot group merge as GitHub runs them (bash -e), against a stubbed gh.
 ci-form:

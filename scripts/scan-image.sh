@@ -38,10 +38,15 @@ fail() {
 	exit 1
 }
 
+# Trivy with the flags every pass shares: no config file, no telemetry, the database cache, a time limit.
+run_trivy() {
+	"$trivy" "$@" --config "" --disable-telemetry --skip-version-check --no-progress --cache-dir "$cache" \
+		--cache-backend memory --timeout "$timeout"
+}
+
 scan() {
-	"$trivy" image --input "$1" --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code $findings \
-		--ignorefile .trivyignore.yaml --config "" --disable-telemetry --skip-version-check --no-progress \
-		--cache-dir "$cache" --cache-backend memory --timeout "$timeout"
+	run_trivy image --input "$1" --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code $findings \
+		--ignorefile .trivyignore.yaml
 }
 
 # One archive: the scan, and after an error the database's removal and one more scan, whose result is final.
@@ -55,24 +60,25 @@ scan_once_more() {
 	scan "$1"
 }
 
-# One licence pass: Trivy's JSON with the whole inventory (the allow list removes findings, not the inventory's licences).
+# One licence pass: Trivy's JSON with the whole inventory (the allow list removes findings, not the inventory's
+# licences). It reads no database and writes nothing to the cache, so it needs no lock.
 licences() {
-	"$trivy" "$@" --scanners license --list-all-pkgs --format json --ignored-licenses "$base_licences" --config "" \
-		--disable-telemetry --skip-version-check --no-progress --quiet --cache-dir "$licence_cache" --cache-backend memory \
-		--timeout "$timeout"
+	run_trivy "$@" --scanners license --list-all-pkgs --format json --ignored-licenses "$base_licences" --quiet
 }
 
-# Judges one pass's JSON on stdin: KIND os (OS packages) or go (go.mod's modules), and the target's name.
+# Judges one pass's JSON on stdin: KIND os (OS packages) or go (go.mod's modules, given as `go mod edit -json`), and
+# the target's name.
 judge() {
 	python3 -I -c '
-import json, re, sys
+import json, sys
 kind, target = sys.argv[1], sys.argv[2]
 results = json.load(sys.stdin).get("Results") or []
 findings = [f for r in results for f in (r.get("Licenses") or [])]
 for f in findings:
     print("%s: %s" % (f.get("PkgName"), f.get("Name")))
-licensed = {p["Name"] for r in results for p in (r.get("Packages") or []) if p.get("Licenses")}
-seen = {p["Name"] for r in results for p in (r.get("Packages") or [])}
+packages = [p for r in results for p in (r.get("Packages") or [])]
+seen = {p["Name"] for p in packages}
+licensed = {p["Name"] for p in packages if p.get("Licenses")}
 problem = ""
 if kind == "os":
     missing = sorted(seen - licensed)
@@ -81,10 +87,7 @@ if kind == "os":
     elif missing:
         problem = "OS packages without a licence in %s: %s" % (target, " ".join(missing))
 else:
-    text = open(target).read()
-    required = set(re.findall(r"^require (\S+) \S+", text, re.M))
-    for block in re.findall(r"^require \(\n(.*?)^\)", text, re.M | re.S):
-        required |= {line.split()[0] for line in block.splitlines() if line.split() and not line.split()[0].startswith("//")}
+    required = {r["Path"] for r in json.loads(sys.argv[3]).get("Require") or []}
     missing = sorted(required - licensed)
     if missing:
         problem = "modules of %s without a licence in Trivy'"'"'s list (an incomplete module cache, or no recognised licence): %s" % (target, " ".join(missing))
@@ -138,8 +141,6 @@ for platform in "$@"; do
 	esac
 done
 
-licence_cache=$(mktemp -d)
-trap 'rm -rf "$licence_cache"' EXIT
 base_list=.trivyignore-base.yaml product_list=.trivyignore.yaml
 [ -f "$base_list" ] || base_list=/dev/null
 [ -f "$product_list" ] || product_list=/dev/null
@@ -153,7 +154,8 @@ done
 if [ -f go.mod ]; then
 	echo "licences of go.mod"
 	report=$(licences fs go.mod --pkg-types library --ignorefile "$product_list") || fail "Trivy failed on the licences of go.mod"
-	printf '%s' "$report" | judge go go.mod || unlicensed="$unlicensed go.mod"
+	modules=$(go mod edit -json go.mod) || fail "go mod edit cannot read go.mod"
+	printf '%s' "$report" | judge go go.mod "$modules" || unlicensed="$unlicensed go.mod"
 fi
 [ -z "$found" ] || echo "image scan: critical vulnerabilities with a fix in$found (listed above)" >&2
 [ -z "$unlicensed" ] || echo "image scan: licences failed in$unlicensed (listed above)" >&2
