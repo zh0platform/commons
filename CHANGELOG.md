@@ -3,15 +3,10 @@
 Versions follow semantic versioning. While the module is `v0`, a breaking change to an exported name is a new minor
 version, noted here for its users.
 
-## v0.5.0
+## v0.6.0
 
 Additive, no breaking change:
 
-- The CI form (docs/ci.md): the composite action `.github/actions/scope`, which answers what a run must repeat (on a
-  push to main, nothing when the pushed tree is a merged pull request's head tested green; on a pull request, which path
-  sets are unchanged), and the reusable workflow `.github/workflows/dependabot-group-merge.yml`, one run that merges
-  every green Dependabot group pull request and then starts CI on the default branch once. This repository's own CI
-  uses the action.
 - `cmd/qa-linux`: runs a repository's `make qa` in a local linux/arm64 container of its Go image, the arm64 run before a
   push that lets pull requests run qa on x64 only, and writes a run record (README,
   "The Linux run before a push"). Its services start as sibling containers through the host's Docker socket.
@@ -19,12 +14,9 @@ Additive, no breaking change:
   the command its addresses at that host instead of the loopback; a product's code that reads a published port itself
   passes it through `Published`. Unset, nothing changes.
 
-Adoption, per repository on GitHub Free: its ci.yml, dependabot.yml and dependabot-merge.yml take the form of
-docs/ci.md, pinning the action and the workflow by full commit SHA with this version as the comment.
-
 Adoption of cmd/qa-linux, per product (bff first; the agent and Membership core in their own stories):
 
-1. `go.mod` requires `github.com/zh0platform/commons v0.5.0`.
+1. `go.mod` requires `github.com/zh0platform/commons v0.6.0`.
 2. A Makefile target, with the Go image pinned by digest at `go.mod`'s Go minor version and the product's ignored
    evidence folder:
 
@@ -43,6 +35,19 @@ Adoption of cmd/qa-linux, per product (bff first; the agent and Membership core 
 
 The agent: its runner and helpers follow steps 1-4; a helper of its own that dials a published port is step 3.
 Membership core: also builds its service image in e2e; that build goes through the same socket and needs nothing more.
+
+## v0.5.0
+
+Additive, no breaking change:
+
+- The CI form (docs/ci.md): the composite action `.github/actions/scope`, which answers what a run must repeat (on a
+  push to main, nothing when the pushed tree is a merged pull request's head tested green; on a pull request, which path
+  sets are unchanged), and the reusable workflow `.github/workflows/dependabot-group-merge.yml`, one run that merges
+  every green Dependabot group pull request and then starts CI on the default branch once. This repository's own CI
+  uses the action.
+
+Adoption, per repository on GitHub Free: its ci.yml, dependabot.yml and dependabot-merge.yml take the form of
+docs/ci.md, pinning the action and the workflow by full commit SHA with this version as the comment.
 
 ## v0.4.3
 
