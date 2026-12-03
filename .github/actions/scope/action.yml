@@ -55,6 +55,9 @@ runs:
         set -uo pipefail
         verdict() { echo "$2"; echo "$1" >>"$GITHUB_OUTPUT"; exit 0; }
         if [ "$EVENT" = pull_request ]; then
+          # GitHub lists at most 3,000 files of a pull request; past that the list is not the whole change.
+          count=$(gh api "repos/$GH_REPO/pulls/$PR" --jq .changed_files) && [ "$count" -lt 3000 ] ||
+            verdict unchanged= "the pull request changes ${count:-an unknown number of} files: every path set counts as changed"
           files=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)') ||
             verdict unchanged= "the file list failed: every path set counts as changed"
           unchanged=","
@@ -84,14 +87,16 @@ runs:
           verdict skip=false "a tree lookup failed: everything runs"
         fi
         [ "$pushed" = "$tested" ] || verdict skip=false "the pushed tree differs from pull request head $head: everything runs"
-        # Only GitHub Actions' latest runs count: a check of another app or an older rerun may share a name.
-        green=$(gh api --paginate "repos/$GH_REPO/commits/$head/check-runs?filter=latest&per_page=100" \
-          --jq '.check_runs[] | select(.app.slug == "github-actions" and .conclusion == "success") | .name') ||
+        # Only GitHub Actions' latest runs count, a check of another app may share a name; every run of a named check
+        # must have succeeded, so a newer failure beside an older success (another run on the same head) is not green.
+        runs=$(gh api --paginate "repos/$GH_REPO/commits/$head/check-runs?filter=latest&per_page=100" \
+          --jq '.check_runs[] | select(.app.slug == "github-actions") | [.name, (.conclusion // "")] | @tsv') ||
           verdict skip=false "the check lookup failed: everything runs"
         checked=0
         while IFS= read -r check; do
           [ -n "$check" ] || continue
-          grep -qxF -- "$check" <<<"$green" || verdict skip=false "$check is not green at $head: everything runs"
+          conclusions=$(awk -F '\t' -v name="$check" '$1 == name { print $2 }' <<<"$runs" | sort -u)
+          [ "$conclusions" = success ] || verdict skip=false "$check is not green at $head: everything runs"
           checked=$((checked + 1))
         done <<<"$CHECKS"
         [ "$checked" -gt 0 ] || verdict skip=false "no check is named: everything runs"
