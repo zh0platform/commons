@@ -17,10 +17,10 @@ caller's Actions policy allows it:
 - A repository of the same organization whose policy is "Allow <organization>, and select non-<organization>, actions
   and reusable workflows" may use both: actions and reusable workflows of its own organization are allowed (GitHub
   Docs, "Disabling or limiting GitHub Actions for your organization").
-- A repository of another organization adds `zh0platform/commons@*` (GitHub allows an action by its repository,
-  `OWNER/REPOSITORY@ref`, never by its path: a path entry is refused) and
-  `zh0platform/commons/.github/workflows/dependabot-group-merge.yml@*` (a reusable workflow by its path) to its allowed
-  list, or allows all actions.
+- A repository of another organization adds `zh0platform/commons/.github/actions/scope@*` (an action in a subfolder
+  is matched by its full path; `zh0platform/commons@*` does not cover it) and
+  `zh0platform/commons/.github/workflows/dependabot-group-merge.yml@*` to its allowed list, comma-separated in one
+  field (a newline saves them as one broken entry), or allows all actions.
 - "Require actions to be pinned to a full-length commit SHA" holds for the action; the pin below satisfies it.
 
 ## ci.yml
