@@ -3,6 +3,15 @@
 Versions follow semantic versioning. While the module is `v0`, a breaking change to an exported name is a new minor
 version, noted here for its users.
 
+## Unreleased
+
+Documentation only:
+
+- docs/ci.md: another organization allows the scope action as `zh0platform/commons@*` (an action is allowed by its
+  repository; the path entry it named was refused, zh0labs agent#36); the merge workflow's entry is unchanged.
+- README, "The Linux run before a push": a test that swaps in a fixed `localhost` reaches the qa container's own
+  loopback.
+
 ## v0.7.0
 
 Additive; callers move their pin to this version's commit when they use `optional`.
