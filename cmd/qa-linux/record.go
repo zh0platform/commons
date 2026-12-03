@@ -140,7 +140,7 @@ func (r record) write(path string) error {
 		r.status, r.counts.passed, r.counts.failed, r.counts.failingTests)
 	fmt.Fprintf(&b, "log: %s, %d bytes, sha256 %s\nresult: %s\n",
 		filepath.Base(r.log), len(log), hex.EncodeToString(sum[:]), r.verdict())
-	return os.WriteFile(path, []byte(b.String()), 0o644)
+	return os.WriteFile(path, []byte(b.String()), 0o600)
 }
 
 // goLine is the version of go.mod's go line.

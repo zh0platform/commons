@@ -118,13 +118,13 @@ func run(image, records string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer os.RemoveAll(temp)
+	defer func() { _ = os.RemoveAll(temp) }() // a leftover in the system's temporary folder harms no later run
 	args, err := dockerRun(root, temp, imageID, work, modules)
 	if err != nil {
 		return 0, err
 	}
 	folder := filepath.Join(root, records)
-	if err := os.MkdirAll(folder, 0o755); err != nil {
+	if err := os.MkdirAll(folder, 0o750); err != nil {
 		return 0, err
 	}
 	started := time.Now().UTC()
@@ -133,8 +133,10 @@ func run(image, records string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer logFile.Close()
 	status, err := runForwarding(args, io.MultiWriter(os.Stdout, logFile))
+	if closeErr := logFile.Close(); err == nil {
+		err = closeErr
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -165,7 +167,7 @@ func dockerRun(root, temp, imageID, work string, modules []string) ([]string, er
 	}
 	tools := filepath.Join(root, "bin", "linux-arm64")
 	for _, folder := range []string{userCache, tools} {
-		if err := os.MkdirAll(folder, 0o755); err != nil {
+		if err := os.MkdirAll(folder, 0o750); err != nil {
 			return nil, err
 		}
 	}
