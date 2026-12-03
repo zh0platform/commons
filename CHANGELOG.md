@@ -7,8 +7,9 @@ version, noted here for its users.
 
 Documentation only:
 
-- docs/ci.md: another organization allows the scope action as `zh0platform/commons@*` (an action is allowed by its
-  repository; the path entry it named was refused, zh0labs agent#36); the merge workflow's entry is unchanged.
+- docs/ci.md: another organization allows the scope action by its full path,
+  `zh0platform/commons/.github/actions/scope@*` (`zh0platform/commons@*` does not cover it: refused on agent's main,
+  run 47108004238), with both entries comma-separated in one field (the first refusal was both saved as one entry).
 - README, "The Linux run before a push": a test that swaps in a fixed `localhost` reaches the qa container's own
   loopback.
 
