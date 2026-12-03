@@ -1,0 +1,7 @@
+# expect: licenses: section repeated
+vulnerabilities: []
+licenses: []
+licenses:
+  - id: 0BSD
+    statement: "one section a list"
+    expired_at: 2099-01-01

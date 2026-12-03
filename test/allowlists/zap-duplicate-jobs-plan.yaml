@@ -1,0 +1,18 @@
+# expect: jobs key 2 times, want it once, bare, at the top level
+jobs:
+  - type: openapi
+    parameters:
+      apiFile: /zap/wrk/openapi.json
+      targetUrl: "${TARGET}"
+  - type: activeScan
+    parameters:
+      context: target
+      policy: API-Minimal
+      threadPerHost: 2
+  - type: passiveScan-wait
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: /zap/wrk
+      reportFile: report
+jobs: none

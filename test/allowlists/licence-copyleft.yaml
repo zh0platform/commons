@@ -1,0 +1,6 @@
+# expect: copyleft licence GPL-3.0-only
+vulnerabilities: []
+licenses:
+  - id: GPL-3.0-only
+    statement: "a module under GPL is replaced, never allowed"
+    expired_at: 2099-01-01

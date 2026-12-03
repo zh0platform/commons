@@ -1,0 +1,5 @@
+# expect: malformed vulnerabilities id
+vulnerabilities:
+  - id: MIT
+    statement: "a licence belongs under licenses"
+    expired_at: 2099-01-01

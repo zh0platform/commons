@@ -1,0 +1,2 @@
+# expect: ZAP-1: URL not
+ZAP-1	40012	^https://app\.test/.*$	2099-01-01	reason

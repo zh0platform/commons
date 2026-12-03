@@ -1,0 +1,2 @@
+# expect: ZAP-1: expired on 2020-01-31
+ZAP-1	40012	^https://app\.test/api/plain/.*$	2020-01-31	reason
