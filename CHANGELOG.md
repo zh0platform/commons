@@ -3,6 +3,17 @@
 Versions follow semantic versioning. While the module is `v0`, a breaking change to an exported name is a new minor
 version, noted here for its users.
 
+## v0.6.1
+
+Fixed in the CI form, same inputs and outputs:
+
+- `scope`: a path set no changed file matched ended the step with an error (GitHub runs a bash step with `-e`, and
+  grep's "no match" stopped it), so on such a pull request the scope job failed and every job ran. It now lists the set
+  in `unchanged`. A set with an empty expression counts as changed. `make scope-action` runs the action's script as
+  GitHub does against a stubbed `gh`.
+
+Callers move their pin to this version's commit.
+
 ## v0.6.0
 
 Additive, no breaking change:

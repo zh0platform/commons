@@ -4,10 +4,11 @@ description: >-
   request's head with every named check green there. On a pull request, unchanged lists each named path set no changed
   file matches. Never fails: an answer it cannot get runs everything.
 
-# The job that uses it needs the permissions contents: read, pull-requests: read and checks: read. A consumer tests
-# skip != 'true' and !contains(unchanged, ',<name>,'), so an empty output (a failed or skipped scope job, as on a
-# manual dispatch) runs the job. A pull request's jobs must check out its head commit
-# (github.event.pull_request.head.sha), not GitHub's merge commit: skip compares the pushed tree with that head's.
+# The job that uses it needs the permissions contents: read, pull-requests: read and checks: read. A consumer's if:
+# starts with !cancelled() and tests skip != 'true' and !contains(unchanged, ',<name>,'), so an empty output (a failed
+# or skipped scope job, as on a manual dispatch) runs the job; without !cancelled() GitHub skips it. A pull request's
+# jobs must check out its head commit (github.event.pull_request.head.sha), not GitHub's merge commit: skip compares the
+# pushed tree with that head's.
 inputs:
   checks:
     description: >-
@@ -64,9 +65,10 @@ runs:
           while IFS= read -r line; do
             [ -n "$line" ] || continue
             name=${line%%=*} pattern=${line#*=}
-            [[ "$name" =~ ^[a-z0-9-]+$ && "$line" == *=* ]] || { echo "::warning::paths: '$line' is not <name>=<expression>; it counts as changed"; continue; }
-            grep -qxE -- "$pattern" <<<"$files"
-            case $? in
+            [[ "$name" =~ ^[a-z0-9-]+$ && "$line" == *=?* ]] || { echo "::warning::paths: '$line' is not <name>=<expression>; it counts as changed"; continue; }
+            # GitHub starts the step with bash -e: grep's "no match" must not end it.
+            if grep -qxE -- "$pattern" <<<"$files"; then status=0; else status=$?; fi
+            case $status in
               0) echo "$name: changed" ;;
               1) echo "$name: unchanged"; unchanged="$unchanged$name," ;;
               *) echo "::warning::paths: $name's expression is not valid; it counts as changed" ;;

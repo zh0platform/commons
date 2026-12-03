@@ -117,8 +117,9 @@ jobs:
       - run: make publish
 ```
 
-A consumer tests `!= 'true'` and `!contains(…)`, never `== 'false'`: an empty output, from a scope job that failed or
-was skipped, then runs the job.
+A consumer's `if:` starts with `!cancelled()` and tests `!= 'true'` and `!contains(…)`, never `== 'false'`: an empty
+output, from a scope job that failed or was skipped, then runs the job. Without `!cancelled()` GitHub skips a job whose
+need did not succeed.
 
 ## dependabot.yml
 
