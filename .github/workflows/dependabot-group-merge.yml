@@ -1,0 +1,97 @@
+name: Dependabot group merge
+
+# A reusable workflow for a repository whose Dependabot pull requests cannot merge through GitHub's auto-merge (a
+# private repository on GitHub Free has no rulesets, and auto-merge without required checks merges at once). One run
+# merges every open pull request that is:
+# - opened by dependabot[bot] from the calling repository, every commit authored by dependabot[bot];
+# - on a group branch the caller's group-branch expression matches, so majors and single updates wait for a person;
+# - green at its head commit: every named check, GitHub Actions' latest run of it, concluded success;
+# - merged with --match-head-commit, so a commit pushed after the check is never merged.
+# A merge made with GITHUB_TOKEN starts no push run, so after the last merge the run starts the caller's CI workflow on
+# the default branch once by dispatch, which tests everything merged together. The caller holds the schedule (at most
+# weekly, after Dependabot's pull requests have had their CI), the concurrency group and the permissions contents:
+# write, pull-requests: read, checks: read and actions: write.
+on:
+  workflow_call:
+    inputs:
+      checks:
+        description: The check runs that must be green at a pull request's head, one exact name per line.
+        type: string
+        required: true
+      group-branch:
+        description: >-
+          An extended regular expression every group branch of the caller's .github/dependabot.yml matches and no other
+          branch: dependabot/<ecosystem>/[<directory>/]<group>-<hash>, a grouped security update
+          dependabot/<ecosystem>/group-security-<ecosystem>-<hash>.
+        type: string
+        required: true
+      workflow:
+        description: The caller's CI workflow file, dispatched on the default branch after the last merge.
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  merge:
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+      checks: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BOT: dependabot[bot]
+      CHECKS: ${{ inputs.checks }}
+      GROUP_BRANCH: ${{ inputs.group-branch }}
+      WORKFLOW: ${{ inputs.workflow }}
+    steps:
+      - name: Merge every green group pull request
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t required < <(grep -v '^[[:space:]]*$' <<<"$CHECKS")
+          [ "${#required[@]}" -gt 0 ] || { echo "checks names no check run: nothing is merged" >&2; exit 1; }
+          base=$(gh api "repos/$GH_REPO" --jq .default_branch)
+          numbers=$(gh pr list --app dependabot --base "$base" --state open --limit 100 --json number --jq '.[].number')
+          refused=""
+          merged=0
+          for number in $numbers; do
+            pr=$(gh api "repos/$GH_REPO/pulls/$number")
+            branch=$(jq -r .head.ref <<<"$pr")
+            sha=$(jq -r .head.sha <<<"$pr")
+            skip() { echo "#$number ($branch): $1"; }
+            if [ "$(jq -r .user.login <<<"$pr")" != "$BOT" ] || [ "$(jq -r .head.repo.full_name <<<"$pr")" != "$GH_REPO" ]; then
+              skip "not Dependabot's own pull request"; continue
+            fi
+            if ! [[ "$branch" =~ $GROUP_BRANCH ]]; then
+              skip "not a group branch; waits for a person"; continue
+            fi
+            foreign=$(gh api --paginate "repos/$GH_REPO/pulls/$number/commits" --jq ".[] | select(.author.login != \"$BOT\") | .sha")
+            if [ -n "$foreign" ]; then
+              skip "has commits not by $BOT: $foreign"; continue
+            fi
+            # Only GitHub Actions' latest runs count: a check of another app or an older rerun may share a name.
+            green=$(gh api --paginate "repos/$GH_REPO/commits/$sha/check-runs?filter=latest&per_page=100" \
+              --jq '.check_runs[] | select(.app.slug == "github-actions" and .conclusion == "success") | .name')
+            missing=""
+            for check in "${required[@]}"; do
+              grep -qxF -- "$check" <<<"$green" || missing="$missing, $check"
+            done
+            if [ -n "$missing" ]; then
+              skip "not green at $sha: ${missing#, }"; continue
+            fi
+            # GITHUB_TOKEN never holds the workflows permission: GitHub refuses a merge that would write workflow
+            # contents no branch has yet (an actions update behind the default branch on those files). Such a refusal
+            # fails the run after the other pull requests had their turn.
+            if ! gh pr merge "$number" --merge --match-head-commit "$sha"; then
+              skip "the merge was refused (above)"; refused="$refused #$number"; continue
+            fi
+            echo "#$number ($branch): merged at $sha"
+            merged=$((merged + 1))
+          done
+          if [ "$merged" -gt 0 ]; then gh workflow run "$WORKFLOW" --ref "$base"; else echo "nothing merged"; fi
+          if [ -n "$refused" ]; then echo "refused:$refused (needs @dependabot rebase or a person)" >&2; exit 1; fi

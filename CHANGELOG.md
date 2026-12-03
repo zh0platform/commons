@@ -3,6 +3,19 @@
 Versions follow semantic versioning. While the module is `v0`, a breaking change to an exported name is a new minor
 version, noted here for its users.
 
+## v0.5.0
+
+Additive, no breaking change:
+
+- The CI form (docs/ci.md): the composite action `.github/actions/scope`, which answers what a run must repeat (on a
+  push to main, nothing when the pushed tree is a merged pull request's head tested green; on a pull request, which path
+  sets are unchanged), and the reusable workflow `.github/workflows/dependabot-group-merge.yml`, one run that merges
+  every green Dependabot group pull request and then starts CI on the default branch once. This repository's own CI
+  uses the action.
+
+Adoption, per repository on GitHub Free: its ci.yml, dependabot.yml and dependabot-merge.yml take the form of
+docs/ci.md, pinning the action and the workflow by full commit SHA with this version as the comment.
+
 ## v0.4.3
 
 Fixed:
