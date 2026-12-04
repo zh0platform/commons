@@ -257,7 +257,7 @@ func (t tools) store(image, pkg string) packageStore {
 		// Retention quotes a failed read or delete as the tool's own error text.
 		read: func(ref string) ([]byte, error) {
 			target := image + ":" + ref
-			if strings.HasPrefix(ref, "sha256:") {
+			if digestForm.MatchString(ref) {
 				target = image + "@" + ref
 			}
 			out, err := run("", t.oras, "manifest", "fetch", target)

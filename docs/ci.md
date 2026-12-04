@@ -250,9 +250,8 @@ Debian packages, and ORAS attaches it under the fallback tag `sha256-<hex>` (GHC
 never replaced. Then retention, whatever the SBOMs did: it keeps the newest `-keep` releases (versions whose tags are
 all 40-hex commit SHAs) and everything a surviving tag reaches, read from the registry's own tag list (platform
 manifests, SBOMs and their fallback indexes), deletes nothing younger than an hour, and stops before deleting anything
-when in doubt (a read that fails while its tag exists, a malformed manifest, a tag list without a tag GitHub lists, a
-listed version without id or creation time). A tag that appears during the run deletes nothing. Every line goes to
-standard output, prefixed `sbom:` or `retention:`.
+when in doubt (the cases are listed in the README's guarantee **cleanup**). A tag that appears during the run deletes
+nothing. Every line goes to standard output, prefixed `sbom:` or `retention:`.
 
 **Exit status.** 0: every platform has an SBOM and retention finished. 1: a platform has no SBOM (the last line names
 it; rerun the job) or retention stopped; retention runs either way. 2: it could not start, so nothing was attached or

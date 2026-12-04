@@ -33,8 +33,7 @@ var (
 // errGone is what removing a version that is no longer there returns.
 var errGone = errors.New("already gone")
 
-// version is one entry of GitHub's listing of the package's versions. Name is the manifest digest, or "" when the
-// listing gave none.
+// version is one entry of GitHub's listing of the package's versions. Name is the manifest digest.
 type version struct {
 	ID      int64
 	Name    string
