@@ -61,6 +61,7 @@ guarantee counts as built.
 | TestPlanOnlyNeverCallsTheDeleter | cmd/sbom-retention/retention_test.go | unit | — | G-11 |
 | TestListingWithoutRequiredFieldsStops | cmd/sbom-retention/retention_test.go | unit | — | G-11 |
 | TestListingReadsTagsAndNames | cmd/sbom-retention/retention_test.go | unit | — | — |
+| TestDocExamples | cmd/test-map/doc_test.go | unit | — | — |
 | TestCheckPassesAMatchingMap | cmd/test-map/check_test.go | unit | — | — |
 | TestCheckFindings | cmd/test-map/check_test.go | unit | — | — |
 | TestCheckNamesTheRowsToExtend | cmd/test-map/check_test.go | unit | — | — |
