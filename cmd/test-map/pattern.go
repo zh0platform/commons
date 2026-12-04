@@ -6,8 +6,9 @@ import (
 	"strings"
 )
 
-// maxExpansions bounds what brace groups may multiply to: the largest pattern in the model maps expands to two, and
-// the bound stops a typed run of groups from growing into millions of patterns.
+// maxExpansions bounds what brace groups may multiply to, so a typed run of groups cannot grow into millions of
+// patterns. derived: the largest pattern in the maps this format was drawn from expands to two; 64 leaves room for
+// three groups of four.
 const maxExpansions = 64
 
 // pattern is one `files` line's pattern: its brace alternatives expanded, each split into path segments.
