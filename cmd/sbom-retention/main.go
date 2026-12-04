@@ -276,7 +276,7 @@ func findTools() (tools, error) {
 	return t, nil
 }
 
-const usage = "usage: sbom-retention -image <repository> -package <API path> -digest sha256:<hex> [-keep N] [-delete]"
+const usage = "usage: sbom-retention -image <repository> -package <API path> -digest sha256:<hex> [-keep N, 3 or more] [-delete]"
 
 // start does everything before the first change: the flags, the tools, and the index with the platform-list rule.
 // Its error means status 2.
