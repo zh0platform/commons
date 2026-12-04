@@ -646,7 +646,7 @@ func TestPlanOnlyNeverCallsTheDeleter(t *testing.T) {
 	}
 }
 
-func TestListingWithoutAnIDOrCreationTimeStops(t *testing.T) {
+func TestListingWithoutAnIDNameOrCreationTimeStops(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	for _, tc := range []struct{ name, line, want string }{
 		{"no creation time", `{"id": 7, "name": "` + digest + `"}`, "GitHub's listing has version 7 without a valid created_at"},
@@ -656,10 +656,15 @@ func TestListingWithoutAnIDOrCreationTimeStops(t *testing.T) {
 			"GitHub's listing has version at line 1 without a valid id"},
 		{"id zero", `{"id": 0, "name": "` + digest + `", "created_at": "2026-12-01T00:00:00Z"}`,
 			"GitHub's listing has version at line 1 without a valid id"},
-		{"not JSON", `{"id": 7`, "GitHub's listing line 1 is not a JSON object"},
+		{"no name", `{"id": 7, "created_at": "2026-12-01T00:00:00Z"}`, "GitHub's listing has version 7 without a name"},
+		{"name null", `{"id": 7, "name": null, "created_at": "2026-12-01T00:00:00Z"}`,
+			"GitHub's listing has version 7 without a name"},
+		{"not JSON", `{"id": 7`, "GitHub's listing line 1 is not a version"},
+		{"metadata not an object", `{"id": 7, "name": "` + digest + `", "created_at": "2026-12-01T00:00:00Z", "metadata": "x"}`,
+			"GitHub's listing line 1 is not a version"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := parseListing([]byte(tc.line + "\n")); err == nil || err.Error() != tc.want {
+			if _, err := parseListing([]byte(tc.line + "\n")); err == nil || !strings.HasPrefix(err.Error(), tc.want) {
 				t.Errorf("parseListing(%s) = %v, want %q", tc.line, err, tc.want)
 			}
 		})
@@ -669,11 +674,11 @@ func TestListingWithoutAnIDOrCreationTimeStops(t *testing.T) {
 func TestListingReadsTagsAndNames(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	got, err := parseListing([]byte(`{"id": 1, "name": "` + digest + `", "created_at": "2026-12-01T00:00:00Z", "metadata": {"container": {"tags": ["x"]}}}
-{"id": 2, "name": null, "created_at": "2026-12-01T00:00:01Z", "metadata": {"container": {"tags": null}}}
+{"id": 2, "name": "latest", "created_at": "2026-12-01T00:00:01Z", "metadata": {"container": {"tags": null}}}
 `))
 	want := []version{
 		{ID: 1, Name: digest, Created: aged, Tags: []string{"x"}},
-		{ID: 2, Name: "", Created: aged.Add(time.Second)},
+		{ID: 2, Name: "latest", Created: aged.Add(time.Second)},
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("parseListing = %+v, %v, want %+v", got, err, want)

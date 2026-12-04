@@ -402,8 +402,8 @@ func (w *walk) sbomStates(index string) string {
 }
 
 // parseListing reads GitHub's listing, one JSON version per line (gh api --jq '.[]'). Every version needs a positive
-// id and an RFC 3339 created_at: without them its age and identity are unknown, so retention may not start. A missing
-// or null name or tag list reads as no name or no tags.
+// id, a name and an RFC 3339 created_at: without them its identity or age is unknown, so retention may not start. A
+// missing or null tag list reads as no tags.
 func parseListing(raw []byte) ([]version, error) {
 	var versions []version
 	for i, line := range bytes.Split(bytes.TrimSpace(raw), []byte("\n")) {
@@ -417,10 +417,13 @@ func parseListing(raw []byte) ([]version, error) {
 			Metadata  struct{ Container struct{ Tags []string } }
 		}
 		if err := json.Unmarshal(line, &v); err != nil {
-			return nil, fmt.Errorf("GitHub's listing line %d is not a JSON object", i+1)
+			return nil, fmt.Errorf("GitHub's listing line %d is not a version (%w)", i+1, err)
 		}
 		if v.ID <= 0 {
 			return nil, fmt.Errorf("GitHub's listing has version at line %d without a valid id", i+1)
+		}
+		if v.Name == "" {
+			return nil, fmt.Errorf("GitHub's listing has version %d without a name", v.ID)
 		}
 		created, err := time.Parse(time.RFC3339, v.CreatedAt)
 		if err != nil {

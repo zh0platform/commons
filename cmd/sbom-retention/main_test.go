@@ -17,6 +17,7 @@ func TestArgumentsThatCannotStart(t *testing.T) {
 	}{
 		{"no image", []string{pkg, digest}, "-image"},
 		{"image with a tag", []string{"-image=ghcr.io/o/app:1", pkg, digest}, "-image"},
+		{"image starting with a dash", []string{"-image=-h/app", pkg, digest}, "-image"},
 		{"image with a digest", []string{"-image=ghcr.io/o/app@sha256:" + strings.Repeat("a", 64), pkg, digest}, "-image"},
 		{"no package", []string{image, digest}, "-package"},
 		{"digest in upper case", []string{image, pkg, "-digest=sha256:" + strings.Repeat("A", 64)}, "-digest"},
@@ -137,6 +138,29 @@ func TestResult(t *testing.T) {
 			if status != tc.wantStatus || !slices.Equal(lines, tc.wantLines) {
 				t.Errorf("finish(%q, %v) = %d printing %q, want %d printing %q", tc.failed, tc.retention, status, lines,
 					tc.wantStatus, tc.wantLines)
+			}
+		})
+	}
+}
+
+func TestReferrersList(t *testing.T) {
+	d := "sha256:" + sha("e")
+	for _, tc := range []struct {
+		name, out string
+		want      []string
+		fails     bool
+	}{
+		{"one referrer", `{"referrers": [{"digest": "` + d + `"}]}`, []string{d}, false},
+		{"none", `{"referrers": []}`, nil, false},
+		{"null counts as none", `{"referrers": null}`, nil, false},
+		{"no referrers key", `{}`, nil, true},
+		{"a referrer without a digest", `{"referrers": [{"mediaType": "x"}]}`, nil, true},
+		{"not JSON", `referrers`, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := referrersOf([]byte(tc.out))
+			if (err != nil) != tc.fails || !slices.Equal(got, tc.want) {
+				t.Errorf("referrersOf(%s) = %q, %v; want %q, failing %v", tc.out, got, err, tc.want, tc.fails)
 			}
 		})
 	}

@@ -33,11 +33,14 @@ const (
 	minKeep = 3
 	// minAge: nothing younger is deleted, so a parallel run's push survives until its tags have landed.
 	minAge = time.Hour
+	// githubHost: GHCR's packages live on github.com, whatever host gh would pick from GH_HOST, so the versions listed
+	// and deleted are those of the package the -image check names.
+	githubHost = "github.com"
 )
 
 var (
 	// imageForm is a repository without tag or digest: a registry host, then lowercase path segments.
-	imageForm    = regexp.MustCompile(`^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+$`)
+	imageForm    = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*(:[0-9]+)?(/[a-z0-9._-]+)+$`)
 	packageForm  = regexp.MustCompile(`^(orgs|users)/([^/\s]+)/packages/container/([^/\s]+)$`)
 	platformName = regexp.MustCompile(`^[a-z0-9]+$`)
 )
@@ -156,13 +159,13 @@ type tools struct {
 	oras, trivy, gh, temp string
 }
 
-// run runs a tool in dir and returns its standard output. Its standard error passes through; a failure is
-// "<command> failed (<detail>)", wrapping the detail: the tool's standard error, or how it ended.
+// run runs a tool in dir and returns its standard output. A failure is "<command> failed (<detail>)", wrapping the
+// detail: the tool's standard error, or how it ended. The error text appears only in the line that reports it.
 func run(dir, name string, args ...string) ([]byte, error) {
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
 	var stderr bytes.Buffer
-	cmd.Stderr = io.MultiWriter(os.Stderr, &stderr)
+	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
 		detail := errors.New(cmp.Or(strings.TrimSpace(stderr.String()), err.Error()))
@@ -180,16 +183,12 @@ func (t tools) attachSBOM(image string, p child, log func(string)) error {
 	if err != nil {
 		return err
 	}
-	var found struct{ Referrers []struct{ Digest string } }
-	if err := json.Unmarshal(out, &found); err != nil {
+	found, err := referrersOf(out)
+	if err != nil {
 		return fmt.Errorf("oras discover %s printed no referrers list (%w)", subject, err)
 	}
-	if len(found.Referrers) > 0 {
-		digests := make([]string, len(found.Referrers))
-		for i, r := range found.Referrers {
-			digests[i] = r.Digest
-		}
-		log(fmt.Sprintf("sbom: %s already has %s", p.Digest, strings.Join(digests, " ")))
+	if len(found) > 0 {
+		log(fmt.Sprintf("sbom: %s already has %s", p.Digest, strings.Join(found, " ")))
 		return nil
 	}
 	file := "sbom-" + p.Platform.Architecture + ".cdx.json"
@@ -216,11 +215,36 @@ func (t tools) attachSBOM(image string, p child, log func(string)) error {
 	return nil
 }
 
+// referrersOf reads the digests oras discover --format json lists; a null list is none. Any other shape is an error, so
+// an SBOM that may exist is never taken as absent.
+func referrersOf(out []byte) ([]string, error) {
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(out, &doc); err != nil {
+		return nil, err
+	}
+	list, ok := doc["referrers"]
+	if !ok {
+		return nil, errors.New("no referrers key")
+	}
+	var referrers []struct{ Digest string }
+	if err := json.Unmarshal(list, &referrers); err != nil {
+		return nil, err
+	}
+	var digests []string
+	for _, r := range referrers {
+		if !digestForm.MatchString(r.Digest) {
+			return nil, errors.New("a referrer without a digest")
+		}
+		digests = append(digests, r.Digest)
+	}
+	return digests, nil
+}
+
 // store is the package as retention reads and changes it, through ORAS and gh.
 func (t tools) store(image, pkg string) packageStore {
 	return packageStore{
 		listVersions: func() ([]version, error) {
-			out, err := run("", t.gh, "api", "--paginate", pkg+"/versions?per_page=100", "--jq", ".[]")
+			out, err := run("", t.gh, "api", "--hostname", githubHost, "--paginate", pkg+"/versions?per_page=100", "--jq", ".[]")
 			if err != nil {
 				return nil, err
 			}
@@ -240,7 +264,7 @@ func (t tools) store(image, pkg string) packageStore {
 			return out, errors.Unwrap(err)
 		},
 		remove: func(v version) error {
-			_, err := run("", t.gh, "api", "-X", "DELETE", pkg+"/versions/"+strconv.FormatInt(v.ID, 10), "--silent")
+			_, err := run("", t.gh, "api", "--hostname", githubHost, "-X", "DELETE", pkg+"/versions/"+strconv.FormatInt(v.ID, 10), "--silent")
 			if err = errors.Unwrap(err); err != nil && strings.Contains(err.Error(), "(HTTP 404)") {
 				return errGone
 			}
@@ -312,6 +336,6 @@ func main() {
 			failed = append(failed, p.Platform.OS+"/"+p.Platform.Architecture)
 		}
 	}
-	plan := retention{this: o.digest, keep: o.keep, cutoff: time.Now().Add(-minAge), delete: o.delete}
+	plan := retention{this: o.digest, keep: o.keep, cutoff: time.Now().Add(-minAge).Truncate(time.Second), delete: o.delete}
 	os.Exit(finish(failed, plan.run(store, log), log))
 }
