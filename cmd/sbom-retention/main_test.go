@@ -78,6 +78,7 @@ func TestPlatformListRule(t *testing.T) {
 		"a platform manifest":        []byte(`{"mediaType": "` + manifestType + `", "layers": []}`),
 		"no entries":                 index(),
 		"an attestation entry":       index(entry(a, "linux", "amd64"), entry(b, "unknown", "unknown")),
+		"an unknown architecture":    index(entry(a, "linux", "unknown")),
 		"an empty architecture":      index(entry(a, "linux", "")),
 		"an architecture with a /":   index(entry(a, "linux", "arm/v7")),
 		"an entry without platform":  index(`{"mediaType": "` + manifestType + `", "digest": "` + a + `"}`),

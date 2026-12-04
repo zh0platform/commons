@@ -130,6 +130,8 @@ jobs:
       && (needs.qa.result == 'success' || needs.scope.outputs.skip == 'true')
     runs-on: *arm64
     timeout-minutes: 10
+    concurrency:
+      group: publish-${{ github.sha }}
     permissions:
       contents: read
       packages: write
@@ -239,9 +241,10 @@ multi-platform index for the commit and checked it:
 ```
 
 `$IMAGE` is `ghcr.io/<owner>/<name>`, `$PACKAGE` `orgs/<owner>/packages/container/<name>` (`users/…` for a personal
-account; a `/` in the name written `%2F`), `$digest` the index the job pushed. The job needs `packages: write`. A
-module that imports no commons package keeps the requirement with a `tool` line (`go get -tool
-github.com/zh0platform/commons/cmd/sbom-retention`). A project without `go.mod` can run
+account; a `/` in the name written `%2F`), `$digest` the index the job pushed; the push step leaves all three in the
+job's environment, or the command runs at the end of that step. The job needs `packages: write`. A module that imports
+no commons package keeps the requirement with a `tool` line
+(`go get -tool github.com/zh0platform/commons/cmd/sbom-retention`). A project without `go.mod` can run
 `go run github.com/zh0platform/commons/cmd/sbom-retention@<tag>`; untested until a template uses it.
 
 **What it does.** For each platform manifest of the index: when ORAS finds no CycloneDX referrer, Trivy writes one
@@ -250,18 +253,20 @@ Debian packages, and ORAS attaches it under the fallback tag `sha256-<hex>` (GHC
 never replaced. Then retention, whatever the SBOMs did: it keeps the newest `-keep` releases (versions whose tags are
 all 40-hex commit SHAs) and everything a surviving tag reaches, read from the registry's own tag list (platform
 manifests, SBOMs and their fallback indexes), deletes nothing younger than an hour, and stops before deleting anything
-when in doubt (a read that fails while its tag exists, a malformed manifest, a tag list without a tag GitHub lists, a
-listed version without id or creation time). A tag that appears during the run deletes nothing. Every line goes to
-standard output, prefixed `sbom:` or `retention:`.
+when in doubt (the main cases are listed in the README's guarantee **cleanup**). A tag in its last tag list that its
+first did not have deletes nothing: a warning, and the run ends with status 0. Not covered: a publish of another
+commit that pushes, after that last list and before the deletes, a manifest byte for byte equal to a retiring one.
+Every line goes to standard output, prefixed `sbom:` or `retention:` (warnings `::warning::retention:`).
 
 **Exit status.** 0: every platform has an SBOM and retention finished. 1: a platform has no SBOM (the last line names
 it; rerun the job) or retention stopped; retention runs either way. 2: it could not start, so nothing was attached or
 deleted: a bad flag, a missing tool or `RUNNER_TEMP`, an index it cannot read, or one that breaks the platform rule.
 Under `go run` every failure reaches the shell as 1, and Go prints the command's own status after its last line.
 
-**What the consumer provides.** `bin/oras` and `bin/trivy` in the top folder, pinned and installed by its own
-Makefile (tested with ORAS 1.4.0 and Trivy 0.76.2; moving either pin is rechecked on the first publish), `gh` on the
-runner, `GH_TOKEN`, and registry credentials in `DOCKER_CONFIG` (`docker/login-action` writes them).
+**What the consumer provides.** `bin/oras` and `bin/trivy` in the top folder, pinned and installed by its own Makefile
+(tested with ORAS 1.4.0 and Trivy 0.76.2; moving either pin is rechecked on the first publish), `gh` on the runner,
+`GH_TOKEN`, and registry credentials in `DOCKER_CONFIG` (`docker/login-action` or a `docker login` in the job writes
+them there).
 
 **Preconditions.**
 

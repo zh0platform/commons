@@ -9,6 +9,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -43,8 +44,12 @@ type fakeRegistry struct {
 	attempts     []string
 	failRead     map[string]bool
 	vanishOnRead map[string]bool
+	relistMisses string // its read fails, and the tag list right after it omits it
+	missPending  bool
+	relistFails  bool // the second tag list, the re-list after a failed read, fails
 	failDelete   map[string]error
 	listedTwice  map[string]bool
+	listedAs     map[string]string // a second record of the version with this name carries the other name
 	unlisted     map[string]bool
 	hidden       map[string]bool
 	lateTag      string
@@ -56,7 +61,7 @@ type fakeRegistry struct {
 func newRegistry() *fakeRegistry {
 	return &fakeRegistry{
 		blobs: map[string][]byte{}, tags: map[string]string{}, failRead: map[string]bool{},
-		vanishOnRead: map[string]bool{}, failDelete: map[string]error{}, listedTwice: map[string]bool{},
+		vanishOnRead: map[string]bool{}, failDelete: map[string]error{}, listedTwice: map[string]bool{}, listedAs: map[string]string{},
 		unlisted: map[string]bool{}, hidden: map[string]bool{}, nextID: 1,
 	}
 }
@@ -156,18 +161,26 @@ func (r *fakeRegistry) listing() []version {
 		if r.listedTwice[v.Name] {
 			out = append(out, v)
 		}
+		if name, ok := r.listedAs[v.Name]; ok {
+			v.Name = name
+			out = append(out, v)
+		}
 	}
 	return out
 }
 
 func (r *fakeRegistry) listTags() ([]string, error) {
 	r.tagReads++
+	if r.relistFails && r.tagReads == 2 {
+		return nil, errors.New("oras: tag list failed")
+	}
 	var out []string
 	for tag := range r.tags {
-		if !r.hidden[tag] {
+		if !r.hidden[tag] && (!r.missPending || tag != r.relistMisses) {
 			out = append(out, tag)
 		}
 	}
+	r.missPending = false
 	slices.Sort(out)
 	if r.lateTag != "" && r.tagReads > 1 {
 		out = append(out, r.lateTag)
@@ -185,6 +198,10 @@ func (r *fakeRegistry) read(ref string) ([]byte, error) {
 		return nil, errors.New("not found")
 	}
 	if r.failRead[ref] {
+		return nil, errors.New("unreadable")
+	}
+	if ref == r.relistMisses {
+		r.missPending = true
 		return nil, errors.New("unreadable")
 	}
 	raw, ok := r.blobs[digest]
@@ -366,15 +383,33 @@ func TestStrayAndMixedTagsAreRoots(t *testing.T) {
 }
 
 func TestNestedIndexIsFollowed(t *testing.T) {
-	reg := registry(t)
-	inner := reg.release("inner", aged, true, ociIndexType)
-	delete(reg.tags, commitTag("inner"))
-	reg.versions[len(reg.versions)-1].Tags = nil
-	reg.put(descriptor{"mediaType": ociIndexType, "manifests": []descriptor{{"mediaType": ociIndexType, "digest": inner}}},
-		aged, "outer")
-	log, _ := reg.run(reg.release("new", young, true, ociIndexType), 15, true)
-	if len(reg.deleted) > 0 {
-		t.Errorf("deleted %q: %q", reg.deleted, log)
+	// Each entry type is one outer index under its own tag, "0", "1", ...: those sort first, so the entries are
+	// met in this order and before the inner index's own release tag is read.
+	for _, tc := range []struct {
+		name        string
+		entryTypes  []string
+		innerTagged bool
+	}{
+		{"declared as an index", []string{ociIndexType}, false},
+		{"also tagged, met first under a manifest entry", []string{manifestType}, true},
+		{"met under a manifest entry, then under an index entry", []string{manifestType, ociIndexType}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reg := registry(t)
+			inner := reg.release("inner", aged, true, ociIndexType)
+			if !tc.innerTagged {
+				delete(reg.tags, commitTag("inner"))
+				reg.versions[len(reg.versions)-1].Tags = nil
+			}
+			for i, entryType := range tc.entryTypes {
+				reg.put(descriptor{"mediaType": ociIndexType, "manifests": []descriptor{{"mediaType": entryType, "digest": inner}}},
+					aged, strconv.Itoa(i))
+			}
+			log, err := reg.run(reg.release("new", young, true, ociIndexType), 15, true)
+			if err != nil || len(reg.deleted) > 0 {
+				t.Errorf("run = %v, deleted %q: %q", err, reg.deleted, log)
+			}
+		})
 	}
 }
 
@@ -417,12 +452,31 @@ func TestFailedReadWhoseTagIsGoneIsSkipped(t *testing.T) {
 }
 
 func TestFailedReadWhoseTagIsPresentStops(t *testing.T) {
+	cannotRead := func(ref string) string { return "retention: cannot read " + ref + " (" }
+	// Each case breaks one read and returns the start of the stop line.
 	for _, tc := range []struct {
-		name string
-		ref  func(inner string) string
+		name      string
+		breakRead func(reg *fakeRegistry, old []string, inner string) string
 	}{
-		{"tag", func(string) string { return commitTag("c05") }},
-		{"index under an index", func(inner string) string { return inner }},
+		{"tag", func(reg *fakeRegistry, _ []string, _ string) string {
+			return cannotRead(failRead(reg, commitTag("c05")))
+		}},
+		{"index under an index", func(reg *fakeRegistry, _ []string, inner string) string { return cannotRead(failRead(reg, inner)) }},
+		{"tag the next tag list misses", func(reg *fakeRegistry, _ []string, _ string) string {
+			reg.relistMisses = commitTag("c05")
+			return cannotRead(reg.relistMisses) + "its read failed, and the last tag list has it); nothing deleted"
+		}},
+		{"tag whose re-list fails", func(reg *fakeRegistry, _ []string, _ string) string {
+			failRead(reg, commitTag("c05"))
+			reg.relistFails = true
+			return "retention: oras: tag list failed; nothing deleted"
+		}},
+		// The platform of the retiring release is reached only under the stray tag "0".
+		{"fallback tag of a manifest read under a tag", func(reg *fakeRegistry, old []string, _ string) string {
+			platform := reg.platformsOf(old[0])[0]
+			reg.tags["0"] = platform
+			return cannotRead(failRead(reg, referrersTag(platform)))
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reg := registry(t)
@@ -430,16 +484,21 @@ func TestFailedReadWhoseTagIsPresentStops(t *testing.T) {
 			inner := reg.put(descriptor{"mediaType": ociIndexType, "manifests": []any{}}, aged)
 			reg.put(descriptor{"mediaType": ociIndexType, "manifests": []descriptor{{"mediaType": ociIndexType, "digest": inner}}},
 				aged, "outer")
-			reg.failRead[tc.ref(inner)] = true
+			stop := tc.breakRead(reg, old, inner)
 			log, err := reg.run(old[15], 15, true)
 			if err == nil || len(reg.deleted) > 0 {
 				t.Errorf("run = %v, deleted %q, want a stop and nothing deleted", err, reg.deleted)
 			}
-			if last := log[len(log)-1]; !strings.HasPrefix(last, "retention: cannot read "+tc.ref(inner)+" (") {
+			if last := log[len(log)-1]; !strings.HasPrefix(last, stop) {
 				t.Errorf("last line %q", last)
 			}
 		})
 	}
+}
+
+func failRead(reg *fakeRegistry, ref string) string {
+	reg.failRead[ref] = true
+	return ref
 }
 
 func TestMalformedManifestStops(t *testing.T) {
@@ -557,15 +616,11 @@ func TestVersionWhoseNameIsNotADigestIsKeptWithAWarning(t *testing.T) {
 	reg := registry(t)
 	reg.put(descriptor{"odd": 1}, aged)
 	reg.versions[len(reg.versions)-1].Name = "odd"
-	reg.put(descriptor{"null": 1}, aged)
-	reg.versions[len(reg.versions)-1].Name = ""
-	reg.versions[len(reg.versions)-1].Tags = nil
 	log, err := reg.run(reg.release("new", young, true, ociIndexType), 15, true)
 	if err != nil || len(reg.deleted) > 0 {
 		t.Errorf("run = %v, deleted %q, want nil and nothing", err, reg.deleted)
 	}
-	assertLines(t, log, `::warning::retention: version 1 is named "odd", not a digest; kept`,
-		`::warning::retention: version 2 is named "", not a digest; kept`)
+	assertLines(t, log, `::warning::retention: version 1 is named "odd", not a digest; kept`)
 }
 
 func TestUnreferencedOldVersionsGoAndYoungOnesStay(t *testing.T) {
@@ -622,15 +677,18 @@ func TestDelete404IsDoneAndOtherFailureStops(t *testing.T) {
 func TestMissingSBOMOfThisRunInListingWarns(t *testing.T) {
 	reg := registry(t)
 	this := reg.release("new", young, true, ociIndexType)
-	reg.unlisted[reg.tags[referrersTag(reg.platformsOf(this)[0])]] = true
+	missing := reg.tags[referrersTag(reg.platformsOf(this)[0])]
+	reg.unlisted[missing] = true
+	reg.listedAs[this] = missing // a repeated record counts once, under its first name
 	log, err := reg.run(this, 15, true)
 	if err != nil {
 		t.Fatal(log)
 	}
-	if count(log, func(l string) bool {
-		return strings.HasPrefix(l, "::warning::retention: the SBOM of "+reg.platformsOf(this)[0]+" is not in GitHub's listing")
-	}) != 1 {
-		t.Errorf("no warning in %q", log)
+	warnings := slices.DeleteFunc(slices.Clone(log), func(l string) bool {
+		return !strings.HasPrefix(l, "::warning::retention: the SBOM of")
+	})
+	if len(warnings) != 1 || !strings.HasPrefix(warnings[0], "::warning::retention: the SBOM of "+reg.platformsOf(this)[0]+" is not in GitHub's listing") {
+		t.Errorf("SBOM warnings %q, want one for %s only", warnings, reg.platformsOf(this)[0])
 	}
 }
 
@@ -641,12 +699,21 @@ func TestPlanOnlyNeverCallsTheDeleter(t *testing.T) {
 	if err != nil || len(reg.attempts) > 0 {
 		t.Errorf("run = %v, delete attempts %q, want nil and none", err, reg.attempts)
 	}
-	if n := count(log, func(l string) bool { return strings.HasPrefix(l, "retention: would delete") }); n != 7 {
-		t.Errorf("%d would-delete lines, want 7: %q", n, log)
+	var kinds []string // the retired release's index, then each platform after its SBOM's fallback tag
+	for _, l := range log {
+		if f := strings.Fields(l); len(f) == 6 && f[1] == "would" {
+			kinds = append(kinds, f[4])
+		}
+	}
+	if want := []string{"release", "tagged", "untagged", "untagged", "tagged", "untagged", "untagged"}; !slices.Equal(kinds, want) {
+		t.Errorf("kinds %q, want %q", kinds, want)
+	}
+	if last := log[len(log)-1]; last != "retention: 7 versions to delete" {
+		t.Errorf("last line %q, want the plan's count", last)
 	}
 }
 
-func TestListingWithoutAnIDNameOrCreationTimeStops(t *testing.T) {
+func TestListingWithoutRequiredFieldsStops(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	for _, tc := range []struct{ name, line, want string }{
 		{"no creation time", `{"id": 7, "name": "` + digest + `"}`, "GitHub's listing has version 7 without a valid created_at"},
@@ -662,6 +729,14 @@ func TestListingWithoutAnIDNameOrCreationTimeStops(t *testing.T) {
 		{"not JSON", `{"id": 7`, "GitHub's listing line 1 is not a version"},
 		{"metadata not an object", `{"id": 7, "name": "` + digest + `", "created_at": "2026-12-01T00:00:00Z", "metadata": "x"}`,
 			"GitHub's listing line 1 is not a version"},
+		{"metadata null", `{"id": 7, "name": "` + digest + `", "created_at": "2026-12-01T00:00:00Z", "metadata": null}`,
+			"GitHub's listing has version 7 without metadata.container"},
+		{"container null", `{"id": 7, "name": "` + digest + `", "created_at": "2026-12-01T00:00:00Z", "metadata": {"container": null}}`,
+			"GitHub's listing has version 7 without metadata.container"},
+		{"tags missing", `{"id": 7, "name": "` + digest + `", "created_at": "2026-12-01T00:00:00Z", "metadata": {"container": {}}}`,
+			"GitHub's listing has version 7 without metadata.container.tags"},
+		{"tags null", `{"id": 7, "name": "` + digest + `", "created_at": "2026-12-01T00:00:00Z", "metadata": {"container": {"tags": null}}}`,
+			"GitHub's listing has version 7 without metadata.container.tags"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := parseListing([]byte(tc.line + "\n")); err == nil || !strings.HasPrefix(err.Error(), tc.want) {
@@ -674,11 +749,11 @@ func TestListingWithoutAnIDNameOrCreationTimeStops(t *testing.T) {
 func TestListingReadsTagsAndNames(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	got, err := parseListing([]byte(`{"id": 1, "name": "` + digest + `", "created_at": "2026-12-01T00:00:00Z", "metadata": {"container": {"tags": ["x"]}}}
-{"id": 2, "name": "latest", "created_at": "2026-12-01T00:00:01Z", "metadata": {"container": {"tags": null}}}
+{"id": 2, "name": "latest", "created_at": "2026-12-01T00:00:01Z", "metadata": {"container": {"tags": []}}}
 `))
 	want := []version{
 		{ID: 1, Name: digest, Created: aged, Tags: []string{"x"}},
-		{ID: 2, Name: "latest", Created: aged.Add(time.Second)},
+		{ID: 2, Name: "latest", Created: aged.Add(time.Second), Tags: []string{}},
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("parseListing = %+v, %v, want %+v", got, err, want)
