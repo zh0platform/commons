@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"cmp"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -42,12 +42,13 @@ type version struct {
 	Tags    []string
 }
 
-// packageStore is the package as retention sees it: the registry's tag list and manifests, and GitHub's deletion of
-// a version.
+// packageStore is the package as retention sees it: GitHub's listing of its versions and their deletion, and the
+// registry's tag list and manifests.
 type packageStore struct {
-	listTags func() ([]string, error)
-	read     func(ref string) ([]byte, error)
-	remove   func(version) error
+	listVersions func() ([]version, error)
+	listTags     func() ([]string, error)
+	read         func(ref string) ([]byte, error)
+	remove       func(version) error
 }
 
 // retention decides which versions of an image package may go: those no surviving tag reaches, older than cutoff.
@@ -61,23 +62,41 @@ type retention struct {
 
 func fallback(digest string) string { return "sha256-" + strings.TrimPrefix(digest, "sha256:") }
 
+func digestFor(raw []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(raw)) }
+
 func releasing(v version) bool {
 	return len(v.Tags) > 0 && !slices.ContainsFunc(v.Tags, func(t string) bool { return !releaseTag.MatchString(t) })
 }
 
-// run prints the plan and, with delete, carries it out. The error is the line that stopped it; deletions before a
-// failed one stay done.
-func (r retention) run(listing []version, store packageStore, log func(string)) error {
-	var versions []version
-	seen := map[int64]bool{}
-	for _, v := range listing {
-		if !seen[v.ID] {
-			seen[v.ID] = true
-			versions = append(versions, v)
+func tagsOf(versions []version) map[string]bool {
+	tags := map[string]bool{}
+	for _, v := range versions {
+		for _, t := range v.Tags {
+			tags[t] = true
 		}
 	}
+	return tags
+}
+
+func newestFirst(a, b version) int {
+	return cmp.Or(b.Created.Compare(a.Created), cmp.Compare(b.ID, a.ID))
+}
+
+// run prints the plan and, with delete, carries it out. The error is the line that stopped it; deletions before a
+// failed one stay done.
+func (r retention) run(store packageStore, log func(string)) error {
+	listing, err := store.listVersions()
+	if err != nil {
+		return fmt.Errorf("retention: %w; nothing deleted", err)
+	}
 	var valid []version
-	for _, v := range versions {
+	seen, listed := map[int64]bool{}, map[string]bool{}
+	for _, v := range listing {
+		listed[v.Name] = true
+		if seen[v.ID] {
+			continue
+		}
+		seen[v.ID] = true
 		if digestForm.MatchString(v.Name) {
 			valid = append(valid, v)
 		} else {
@@ -87,29 +106,27 @@ func (r retention) run(listing []version, store packageStore, log func(string)) 
 
 	releases := slices.DeleteFunc(slices.Clone(valid), func(v version) bool { return !releasing(v) })
 	slices.SortStableFunc(releases, newestFirst)
-	retiringIDs, retiringTags := map[int64]bool{}, map[string]bool{}
-	for _, v := range releases[min(r.keep, len(releases)):] {
-		if v.Created.Before(r.cutoff) && v.Name != r.this {
-			retiringIDs[v.ID] = true
-			for _, t := range v.Tags {
-				retiringTags[t] = true
-			}
-		}
+	retiring := slices.DeleteFunc(slices.Clone(releases[min(r.keep, len(releases)):]), func(v version) bool {
+		return !v.Created.Before(r.cutoff) || v.Name == r.this
+	})
+	retiringTags := tagsOf(retiring)
+	retiringIDs := map[int64]bool{}
+	for _, v := range retiring {
+		retiringIDs[v.ID] = true
 	}
 
 	firstTags, err := store.listTags()
 	if err != nil {
 		return fmt.Errorf("retention: %w; nothing deleted", err)
 	}
+	w := newWalk(firstTags, store, log)
 	// A listed tag the tag list lacks: an incomplete tag list would leave what the tag reaches unwanted and deletable.
 	// A parallel run that deleted the version looks the same, so both stop; the rerun's listing no longer has it.
 	// Every record counts, repeated ones too.
 	var absent []string
-	for _, v := range listing {
-		for _, t := range v.Tags {
-			if !slices.Contains(firstTags, t) && !slices.Contains(absent, t) {
-				absent = append(absent, t)
-			}
+	for t := range tagsOf(listing) {
+		if !w.tags[t] {
+			absent = append(absent, t)
 		}
 	}
 	if len(absent) > 0 {
@@ -118,50 +135,30 @@ func (r retention) run(listing []version, store packageStore, log func(string)) 
 			strings.Join(absent, " "))
 	}
 
-	w := newWalk(firstTags, store, log)
+	// released: a tag that does not protect what it reaches, because its version may go with it.
+	released := func(t string) bool { return retiringTags[t] || fallbackTag.MatchString(t) }
 	doomed := func(v version) bool {
 		return v.Created.Before(r.cutoff) && !w.wanted[v.Name] &&
-			!slices.ContainsFunc(v.Tags, func(t string) bool { return !retiringTags[t] && !fallbackTag.MatchString(t) })
+			!slices.ContainsFunc(v.Tags, func(t string) bool { return !released(t) })
 	}
 	// A tag survives unless its version is deleted, and a surviving tag must keep what it reaches: repeat until the
 	// set of deletions no longer frees a tag that was not walked yet.
-	var roots []string
-	for t := range w.tags {
-		if !retiringTags[t] && !fallbackTag.MatchString(t) {
-			roots = append(roots, t)
-		}
-	}
 	var going []version
-	for len(roots) > 0 {
-		slices.Sort(roots)
+	for roots := w.unwalked(released); len(roots) > 0; {
 		for _, t := range roots {
 			if err := w.visit(t); err != nil {
 				return fmt.Errorf("retention: %w; nothing deleted", err)
 			}
 		}
 		going = slices.DeleteFunc(slices.Clone(valid), func(v version) bool { return !doomed(v) })
-		goingTags := map[string]bool{}
-		for _, v := range going {
-			for _, t := range v.Tags {
-				goingTags[t] = true
-			}
-		}
-		roots = roots[:0]
-		for t := range w.tags {
-			if !goingTags[t] && !w.visited[t] {
-				roots = append(roots, t)
-			}
-		}
+		goingTags := tagsOf(going)
+		roots = w.unwalked(func(t string) bool { return goingTags[t] })
 	}
 	if !w.wanted[r.this] {
 		return fmt.Errorf("retention: no tag reaches this run's image %s; nothing deleted (rerun this job)", r.this)
 	}
 
-	w.printKept(log)
-	listed := map[string]bool{}
-	for _, v := range versions {
-		listed[v.Name] = true
-	}
+	kept := w.printKept()
 	for _, p := range w.children[r.this] {
 		index, ok := w.digestOf[fallback(p.Digest)]
 		if !ok {
@@ -176,13 +173,7 @@ func (r retention) run(listing []version, store packageStore, log func(string)) 
 				"SBOMs of retired releases would never be deleted", p.Digest))
 		}
 	}
-	kept := map[string]bool{}
-	for t, d := range w.digestOf {
-		if releaseTag.MatchString(t) {
-			kept[d] = true
-		}
-	}
-	log(fmt.Sprintf("retention: kept %d releases (-keep %d)", len(kept), r.keep))
+	log(fmt.Sprintf("retention: kept %d releases (-keep %d)", kept, r.keep))
 
 	secondTags, err := store.listTags()
 	if err != nil {
@@ -192,14 +183,9 @@ func (r retention) run(listing []version, store packageStore, log func(string)) 
 		log("::warning::retention: a tag appeared during the run (another writer is active); nothing deleted")
 		return nil
 	}
+	// Retiring releases first, so their tags go before what they reach; each group newest first.
 	slices.SortStableFunc(going, func(a, b version) int {
-		if retiringIDs[a.ID] != retiringIDs[b.ID] {
-			if retiringIDs[a.ID] {
-				return -1
-			}
-			return 1
-		}
-		return newestFirst(a, b)
+		return cmp.Or(compareBool(retiringIDs[b.ID], retiringIDs[a.ID]), newestFirst(a, b))
 	})
 	for _, v := range going {
 		kind := "untagged"
@@ -211,31 +197,36 @@ func (r retention) run(listing []version, store packageStore, log func(string)) 
 		}
 		line := fmt.Sprintf("%d %s %s", v.ID, kind, v.Name)
 		if !r.delete {
-			log(fmt.Sprintf("retention: would delete %s", line))
+			log("retention: would delete " + line)
 			continue
 		}
 		switch err := store.remove(v); {
 		case errors.Is(err, errGone):
-			log(fmt.Sprintf("retention: already gone %s", line))
+			log("retention: already gone " + line)
 		case err != nil:
 			return fmt.Errorf("retention: cannot delete %s (%w); stopped, the next run continues", line, err)
 		default:
-			log(fmt.Sprintf("retention: deleted %s", line))
+			log("retention: deleted " + line)
 		}
 	}
-	if r.delete {
-		log(fmt.Sprintf("retention: %d versions deleted", len(going)))
-	} else {
-		log(fmt.Sprintf("retention: %d versions to delete", len(going)))
+	outcome := "deleted"
+	if !r.delete {
+		outcome = "to delete"
 	}
+	log(fmt.Sprintf("retention: %d versions %s", len(going), outcome))
 	return nil
 }
 
-func newestFirst(a, b version) int {
-	if c := b.Created.Compare(a.Created); c != 0 {
-		return c
+// compareBool orders false before true.
+func compareBool(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return 1
+	default:
+		return -1
 	}
-	return cmp.Compare(b.ID, a.ID)
 }
 
 // child is one entry of an index. Platform is nil when the entry has no platform object.
@@ -264,16 +255,16 @@ func childrenOf(ref string, raw []byte) ([]child, error) {
 	children := make([]child, 0, len(entries))
 	for _, entry := range entries {
 		var e struct {
-			Digest    *string
+			Digest    string
 			MediaType *string
 			Platform  json.RawMessage
 		}
-		if err := json.Unmarshal(entry, &e); err != nil || e.Digest == nil || !digestForm.MatchString(*e.Digest) || e.MediaType == nil {
+		if err := json.Unmarshal(entry, &e); err != nil || !digestForm.MatchString(e.Digest) || e.MediaType == nil {
 			return nil, malformed("its manifests are not descriptors with a digest and a media type")
 		}
-		c := child{Digest: *e.Digest, MediaType: *e.MediaType}
+		c := child{Digest: e.Digest, MediaType: *e.MediaType}
 		var p struct{ OS, Architecture string }
-		if json.Unmarshal(e.Platform, &p) == nil && strings.HasPrefix(string(e.Platform), "{") {
+		if bytes.HasPrefix(e.Platform, []byte("{")) && json.Unmarshal(e.Platform, &p) == nil {
 			c.Platform = &p
 		}
 		children = append(children, c)
@@ -301,6 +292,18 @@ func newWalk(tags []string, store packageStore, log func(string)) *walk {
 	return w
 }
 
+// unwalked returns, sorted, the tags not visited yet that skip does not exclude.
+func (w *walk) unwalked(skip func(string) bool) []string {
+	var tags []string
+	for t := range w.tags {
+		if !w.visited[t] && !skip(t) {
+			tags = append(tags, t)
+		}
+	}
+	slices.Sort(tags)
+	return tags
+}
+
 func (w *walk) visit(tag string) error {
 	if w.visited[tag] {
 		return nil
@@ -318,8 +321,7 @@ func (w *walk) visit(tag string) error {
 		w.log(fmt.Sprintf("retention: skipped %s: it is gone (a parallel run removed it)", tag))
 		return nil
 	}
-	sum := sha256.Sum256(raw)
-	digest := "sha256:" + hex.EncodeToString(sum[:])
+	digest := digestFor(raw)
 	w.digestOf[tag] = digest
 	return w.reach(digest, raw)
 }
@@ -366,32 +368,38 @@ func (w *walk) followFallback(digest string) error {
 	return nil
 }
 
-// printKept prints each release tag read with its platforms' SBOM state, and each stray tag read.
-func (w *walk) printKept(log func(string)) {
-	tags := make([]string, 0, len(w.digestOf))
-	for t := range w.digestOf {
-		tags = append(tags, t)
-	}
-	slices.Sort(tags)
-	for _, t := range tags {
-		switch {
-		case releaseTag.MatchString(t):
-			var platforms []string
-			for _, p := range w.children[w.digestOf[t]] {
-				if p.Platform == nil {
-					continue
-				}
-				state := "no-sbom"
-				if _, ok := w.digestOf[fallback(p.Digest)]; ok {
-					state = "sbom"
-				}
-				platforms = append(platforms, p.Platform.OS+"/"+p.Platform.Architecture+":"+state)
-			}
-			log(fmt.Sprintf("retention: kept %s %s", t, strings.Join(platforms, " ")))
-		case !fallbackTag.MatchString(t):
-			log(fmt.Sprintf("retention: kept %s (not a release tag)", t))
+// printKept prints each release tag read with its platforms' SBOM state, and each stray tag read; it returns the
+// number of distinct releases those release tags point at.
+func (w *walk) printKept() int {
+	kept := map[string]bool{}
+	for _, t := range slices.Sorted(maps.Keys(w.digestOf)) {
+		if fallbackTag.MatchString(t) {
+			continue
 		}
+		if !releaseTag.MatchString(t) {
+			w.log(fmt.Sprintf("retention: kept %s (not a release tag)", t))
+			continue
+		}
+		kept[w.digestOf[t]] = true
+		w.log(fmt.Sprintf("retention: kept %s %s", t, w.sbomStates(w.digestOf[t])))
 	}
+	return len(kept)
+}
+
+// sbomStates names each platform of an index with whether its SBOM was reached: linux/amd64:sbom linux/arm64:no-sbom.
+func (w *walk) sbomStates(index string) string {
+	var states []string
+	for _, p := range w.children[index] {
+		if p.Platform == nil {
+			continue
+		}
+		state := "no-sbom"
+		if _, ok := w.digestOf[fallback(p.Digest)]; ok {
+			state = "sbom"
+		}
+		states = append(states, p.Platform.OS+"/"+p.Platform.Architecture+":"+state)
+	}
+	return strings.Join(states, " ")
 }
 
 // parseListing reads GitHub's listing, one JSON version per line (gh api --jq '.[]'). Every version needs a positive
@@ -405,7 +413,7 @@ func parseListing(raw []byte) ([]version, error) {
 		}
 		var v struct {
 			ID        int64
-			Name      *string
+			Name      string
 			CreatedAt string `json:"created_at"`
 			Metadata  struct{ Container struct{ Tags []string } }
 		}
@@ -419,11 +427,7 @@ func parseListing(raw []byte) ([]version, error) {
 		if err != nil {
 			return nil, fmt.Errorf("GitHub's listing has version %d without a valid created_at", v.ID)
 		}
-		name := ""
-		if v.Name != nil {
-			name = *v.Name
-		}
-		versions = append(versions, version{ID: v.ID, Name: name, Created: created, Tags: v.Metadata.Container.Tags})
+		versions = append(versions, version{ID: v.ID, Name: v.Name, Created: created, Tags: v.Metadata.Container.Tags})
 	}
 	return versions, nil
 }
