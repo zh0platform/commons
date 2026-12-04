@@ -146,7 +146,10 @@ repositories (GitHub Free gives private repositories no organization variables),
 job at all), and only `runs-on`, so every check keeps its name; unset, the jobs run hosted as before. A public
 repository, a run a bot started (the merge workflow's dispatch) and a bot's pull request (Dependabot's: third-party code
 would reach the runner) stay hosted. While the fallback is on, x64 is unchecked: `qa (ubuntu-24.04)` runs on arm64, its
-step summary names the architecture, and an unmatched push runs qa once. A template does not carry the switch.
+step summary names the architecture, and an unmatched push runs qa once. On the fallback runner a job skips GitHub's
+cache, whose transfers its slow link cannot carry in a job's bound: `actions/setup-*` takes
+`cache: ${{ runner.environment == 'github-hosted' }}` and each `actions/cache` step
+`if: runner.environment == 'github-hosted'`; the runner keeps its own caches. A template does not carry the switch.
 
 A consumer's `if:` starts with `!cancelled()` and tests `!= 'true'` and `!contains(…)`, never `== 'false'`: an empty
 output, from a scope job that failed or was skipped, then runs the job. Without `!cancelled()` GitHub skips a job whose
