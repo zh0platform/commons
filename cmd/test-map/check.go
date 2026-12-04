@@ -210,8 +210,14 @@ func buildConstraint(src string) string {
 func (c *comparison) placeFiles(tracked []string) {
 	placed, findings := placeFiles(c.tests.fileLines, tracked)
 	c.findings = append(c.findings, findings...)
+	// The only finding placeFiles makes about a file it places is that two levels place it; its rows count as written.
+	twice := map[string]bool{}
+	for _, f := range findings {
+		twice[f.path] = true
+	}
 	for file, level := range placed {
-		c.claims[file] = claim{level: level, tests: []string{""}, by: byFilesLine, reported: c.reportIrregular(file)}
+		reported := twice[file] || c.reportIrregular(file)
+		c.claims[file] = claim{level: level, tests: []string{""}, by: byFilesLine, reported: reported}
 	}
 }
 

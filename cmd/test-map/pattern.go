@@ -18,9 +18,6 @@ type pattern [][]string
 // `**` is a whole segment and stands for zero or more folders before further segments, or for everything below
 // (at least one segment) as the last one; `{a,b}` offers alternatives; every other character is literal.
 func compilePattern(text string) (pattern, error) {
-	if text == "" {
-		return nil, errors.New("the pattern is empty")
-	}
 	expanded, err := expandBraces(text)
 	if err != nil {
 		return nil, err

@@ -159,6 +159,9 @@ func TestCheckFindings(t *testing.T) {
 			"the table's header reads"},
 		{"no map", func(f map[string]string) { delete(f, "TESTS.md") }, nil, "no TESTS.md"},
 		{"a map not in Git", nil, []string{"TESTS.md"}, "TESTS.md is not in Git"},
+		{"a file two levels place", func(f map[string]string) {
+			replace(f, "TESTS.md", "files script: scripts/check-*.sh\n", "files script: scripts/check-*.sh\nfiles abc: scripts/check-x.sh\n")
+		}, nil, "placed at abc and at script"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

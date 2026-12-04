@@ -60,7 +60,8 @@ var (
 	ruleID         = regexp.MustCompile(`^R-[0-9]+$`)
 	separatorCell  = regexp.MustCompile(`^:?-+:?$`)
 	idRun          = regexp.MustCompile(`[A-Za-z0-9-]+`)
-	specRange      = regexp.MustCompile(`([A-Za-z0-9-]+)(?: to |–)([A-Za-z0-9-]+)`)
+	// specRange's first end ends in -digits, so a word before " to " ("applies to FR-1 to FR-3") does not hide a range.
+	specRange = regexp.MustCompile(`([A-Za-z0-9-]*-[0-9]+)(?: to |–)([A-Za-z0-9-]+)`)
 )
 
 // parseMap reads TESTS.md. The findings are format findings: a map that has any is not compared with the
@@ -122,6 +123,9 @@ func parseFeatures(lines []markdownLine) ([]feature, []finding) {
 	seen := map[string]bool{}
 	for _, line := range lines {
 		if !strings.HasPrefix(line.text, "- ") {
+			if strings.HasPrefix(line.text, "  ") && strings.Contains(line.text, "(critical)") {
+				findings = append(findings, finding{line: line.number, message: "`(critical)` stands before the colon, or the mark is not read"})
+			}
 			continue
 		}
 		parts := featureBullet.FindStringSubmatchIndex(line.text)

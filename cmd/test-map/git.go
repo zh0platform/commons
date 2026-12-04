@@ -16,7 +16,7 @@ func repositoryTop(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(out), nil
+	return strings.TrimSuffix(out, "\n"), nil
 }
 
 // trackedFiles lists the files Git tracks, as paths from the top; a path in conflict is listed once.

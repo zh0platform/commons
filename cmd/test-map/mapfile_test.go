@@ -88,6 +88,7 @@ func TestMapFormatFindings(t *testing.T) {
 		{"section twice", "## Kept\n", "## Rules\n", "`## Rules` appears twice"},
 		{"bad bullet", "- **FR-001**: Sign in\n", "- FR-001: Sign in\n", "a Features bullet reads"},
 		{"misplaced mark", "- **FR-001**: Sign in\n", "- **FR-001**: Sign in (critical)\n", "(critical)"},
+		{"mark on a continued line", "- **FR-001**: Sign in\n", "- **FR-001**: Sign in\n  and out (critical)\n", "(critical)"},
 		{"unmarked guarantee", "- **G-2** (critical): Secrets\n", "- **G-2**: Secrets\n", "only to mark it critical"},
 		{"rule in Features", "- **G-2** (critical): Secrets\n", "- **R-1**: names\n", "never in Features"},
 		{"bad Features range", "**NFR-010** to **NFR-012**", "**NFR-010** to **NFR-12**", "width"},
@@ -135,9 +136,9 @@ func TestReadmeGuarantees(t *testing.T) {
 }
 
 func TestSpecIDs(t *testing.T) {
-	spec := "FR-001 and FR-009B; limits NFR-010 to NFR-012, faults H-1–H-3.\n```\nD-7\n```\nnot-an id: x-\n"
+	spec := "FR-001 and FR-009B; limits NFR-010 to NFR-012, faults H-1–H-3; it applies to E-1 to E-3.\n```\nD-7\n```\nnot-an id: x-\n"
 	got := specIDs(spec)
-	for _, id := range []string{"FR-001", "FR-009B", "NFR-010", "NFR-011", "NFR-012", "H-1", "H-2", "H-3", "D-7", "not-an"} {
+	for _, id := range []string{"FR-001", "FR-009B", "NFR-010", "NFR-011", "NFR-012", "H-1", "H-2", "H-3", "E-2", "D-7", "not-an"} {
 		if !got[id] {
 			t.Errorf("specIDs lacks %s: %v", id, got)
 		}
