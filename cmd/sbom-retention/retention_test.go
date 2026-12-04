@@ -437,15 +437,23 @@ func TestFailedReadWhoseTagIsGoneIsSkipped(t *testing.T) {
 }
 
 func TestFailedReadWhoseTagIsPresentStops(t *testing.T) {
+	// Each case breaks one read and returns the reference the stop line must name.
 	for _, tc := range []struct {
-		name string
-		ref  func(inner string) string
-		fail func(reg *fakeRegistry, ref string)
+		name      string
+		breakRead func(reg *fakeRegistry, old []string, inner string) string
 	}{
-		{"tag", func(string) string { return commitTag("c05") }, failRead},
-		{"index under an index", func(inner string) string { return inner }, failRead},
-		{"tag the next tag list misses", func(string) string { return commitTag("c05") },
-			func(reg *fakeRegistry, ref string) { reg.relistMisses = ref }},
+		{"tag", func(reg *fakeRegistry, _ []string, _ string) string { return failRead(reg, commitTag("c05")) }},
+		{"index under an index", func(reg *fakeRegistry, _ []string, inner string) string { return failRead(reg, inner) }},
+		{"tag the next tag list misses", func(reg *fakeRegistry, _ []string, _ string) string {
+			reg.relistMisses = commitTag("c05")
+			return reg.relistMisses
+		}},
+		// The tag "0" sorts first, so the platform is read under it before its release reaches it.
+		{"fallback tag of a manifest read under a tag", func(reg *fakeRegistry, old []string, _ string) string {
+			platform := reg.platformsOf(old[10])[0]
+			reg.tags["0"] = platform
+			return failRead(reg, referrersTag(platform))
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reg := registry(t)
@@ -453,19 +461,22 @@ func TestFailedReadWhoseTagIsPresentStops(t *testing.T) {
 			inner := reg.put(descriptor{"mediaType": ociIndexType, "manifests": []any{}}, aged)
 			reg.put(descriptor{"mediaType": ociIndexType, "manifests": []descriptor{{"mediaType": ociIndexType, "digest": inner}}},
 				aged, "outer")
-			tc.fail(reg, tc.ref(inner))
+			ref := tc.breakRead(reg, old, inner)
 			log, err := reg.run(old[15], 15, true)
 			if err == nil || len(reg.deleted) > 0 {
 				t.Errorf("run = %v, deleted %q, want a stop and nothing deleted", err, reg.deleted)
 			}
-			if last := log[len(log)-1]; !strings.HasPrefix(last, "retention: cannot read "+tc.ref(inner)+" (") {
+			if last := log[len(log)-1]; !strings.HasPrefix(last, "retention: cannot read "+ref+" (") {
 				t.Errorf("last line %q", last)
 			}
 		})
 	}
 }
 
-func failRead(reg *fakeRegistry, ref string) { reg.failRead[ref] = true }
+func failRead(reg *fakeRegistry, ref string) string {
+	reg.failRead[ref] = true
+	return ref
+}
 
 func TestMalformedManifestStops(t *testing.T) {
 	zero := "sha256:" + strings.Repeat("0", 64)
@@ -664,6 +675,9 @@ func TestPlanOnlyNeverCallsTheDeleter(t *testing.T) {
 	}
 	if n := count(log, func(l string) bool { return strings.HasPrefix(l, "retention: would delete") }); n != 7 {
 		t.Errorf("%d would-delete lines, want 7: %q", n, log)
+	}
+	if last := log[len(log)-1]; last != "retention: 7 versions to delete" {
+		t.Errorf("last line %q, want the plan's count", last)
 	}
 }
 
