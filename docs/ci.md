@@ -51,7 +51,7 @@ permissions:
 jobs:
   scope:
     if: github.event_name != 'workflow_dispatch'
-    runs-on: ubuntu-slim
+    runs-on: ${{ github.event.repository.private && !contains(github.actor, '[bot]') && !contains(github.event.pull_request.user.login, '[bot]') && vars.CI_ARM64_RUNNER || 'ubuntu-slim' }}
     timeout-minutes: 3
     permissions:
       contents: read
@@ -82,10 +82,12 @@ jobs:
         # x64 only on pull requests (Dependabot's too) and every dispatch (the merge workflow's included): arm64 is the
         # local run before the push (cmd/qa-linux). A push to main that scope did not match runs both. A matrix even for
         # one entry, so the check keeps its name qa (ubuntu-24.04) that scope and dependabot-merge.yml require.
-        runner: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-24.04","ubuntu-24.04-arm"]' || '["ubuntu-24.04"]') }}
-    runs-on: ${{ matrix.runner }}
+        # Under the fallback one entry (below), which runs on arm64.
+        runner: ${{ fromJSON(github.event_name == 'push' && !(github.event.repository.private && !contains(github.actor, '[bot]') && !contains(github.event.pull_request.user.login, '[bot]') && vars.CI_ARM64_RUNNER) && '["ubuntu-24.04","ubuntu-24.04-arm"]' || '["ubuntu-24.04"]') }}
+    runs-on: ${{ github.event.repository.private && !contains(github.actor, '[bot]') && !contains(github.event.pull_request.user.login, '[bot]') && vars.CI_ARM64_RUNNER || matrix.runner }}
     timeout-minutes: 30
     steps:
+      - run: echo "qa ran on ${{ runner.arch }}, ${{ runner.environment }}" >> "$GITHUB_STEP_SUMMARY"
       # The head commit, not GitHub's merge commit: scope compares main's pushed tree with the head's.
       - uses: actions/checkout@<full commit SHA> # v<release>
         with:
@@ -100,7 +102,7 @@ jobs:
   model:
     needs: scope
     if: ${{ !cancelled() && needs.scope.outputs.skip != 'true' && (github.event_name != 'pull_request' || !contains(needs.scope.outputs.unchanged, ',model,')) }}
-    runs-on: ubuntu-24.04-arm
+    runs-on: &arm64 ${{ github.event.repository.private && !contains(github.actor, '[bot]') && !contains(github.event.pull_request.user.login, '[bot]') && vars.CI_ARM64_RUNNER || 'ubuntu-24.04-arm' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@<full commit SHA> # v<release>
@@ -112,7 +114,7 @@ jobs:
   image:
     needs: scope
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !contains(needs.scope.outputs.unchanged, ',image,')) }}
-    runs-on: ubuntu-24.04-arm
+    runs-on: *arm64
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@<full commit SHA> # v<release>
@@ -126,7 +128,7 @@ jobs:
     if: >-
       !cancelled() && github.ref == 'refs/heads/main' && needs.image.result == 'success'
       && (needs.qa.result == 'success' || needs.scope.outputs.skip == 'true')
-    runs-on: ubuntu-24.04-arm
+    runs-on: *arm64
     timeout-minutes: 10
     permissions:
       contents: read
@@ -137,6 +139,17 @@ jobs:
           persist-credentials: false
       - run: make publish
 ```
+
+**The fallback runner** (workspace CI policy point 11). Past $9 of an organization's $12, its private repositories' CI
+moves to a self-hosted arm64 runner: the repository variable `CI_ARM64_RUNNER`, set on each of its private
+repositories (GitHub Free gives private repositories no organization variables), names the runner's label. Every job's `runs-on` reads it, `scope` included (at $12 GitHub Free starts no hosted
+job at all), and only `runs-on`, so every check keeps its name; unset, the jobs run hosted as before. A public
+repository, a run a bot started (the merge workflow's dispatch) and a bot's pull request (Dependabot's: third-party code
+would reach the runner) stay hosted. While the fallback is on, x64 is unchecked: `qa (ubuntu-24.04)` runs on arm64, its
+step summary names the architecture, and an unmatched push runs qa once. On the fallback runner a job skips GitHub's
+cache, whose transfers its slow link cannot carry in a job's bound: `actions/setup-*` takes
+`cache: ${{ runner.environment == 'github-hosted' }}` and each `actions/cache` step
+`if: runner.environment == 'github-hosted'`; the runner keeps its own caches. A template does not carry the switch.
 
 A consumer's `if:` starts with `!cancelled()` and tests `!= 'true'` and `!contains(…)`, never `== 'false'`: an empty
 output, from a scope job that failed or was skipped, then runs the job. Without `!cancelled()` GitHub skips a job whose
