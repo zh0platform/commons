@@ -659,10 +659,11 @@ func TestMissingSBOMOfThisRunInListingWarns(t *testing.T) {
 	if err != nil {
 		t.Fatal(log)
 	}
-	if count(log, func(l string) bool {
-		return strings.HasPrefix(l, "::warning::retention: the SBOM of "+reg.platformsOf(this)[0]+" is not in GitHub's listing")
-	}) != 1 {
-		t.Errorf("no warning in %q", log)
+	warnings := slices.DeleteFunc(slices.Clone(log), func(l string) bool {
+		return !strings.HasPrefix(l, "::warning::retention: the SBOM of")
+	})
+	if len(warnings) != 1 || !strings.HasPrefix(warnings[0], "::warning::retention: the SBOM of "+reg.platformsOf(this)[0]+" is not in GitHub's listing") {
+		t.Errorf("SBOM warnings %q, want one for %s only", warnings, reg.platformsOf(this)[0])
 	}
 }
 
@@ -675,6 +676,15 @@ func TestPlanOnlyNeverCallsTheDeleter(t *testing.T) {
 	}
 	if n := count(log, func(l string) bool { return strings.HasPrefix(l, "retention: would delete") }); n != 7 {
 		t.Errorf("%d would-delete lines, want 7: %q", n, log)
+	}
+	var kinds []string // the retired release's index, then each platform after its SBOM's fallback tag
+	for _, l := range log {
+		if f := strings.Fields(l); len(f) == 6 && f[1] == "would" {
+			kinds = append(kinds, f[4])
+		}
+	}
+	if want := []string{"release", "tagged", "untagged", "untagged", "tagged", "untagged", "untagged"}; !slices.Equal(kinds, want) {
+		t.Errorf("kinds %q, want %q", kinds, want)
 	}
 	if last := log[len(log)-1]; last != "retention: 7 versions to delete" {
 		t.Errorf("last line %q, want the plan's count", last)
