@@ -45,6 +45,7 @@ type fakeRegistry struct {
 	vanishOnRead map[string]bool
 	relistMisses string // its read fails, and the tag list right after it omits it
 	missPending  bool
+	relistFails  bool // the second tag list, the re-list after a failed read, fails
 	failDelete   map[string]error
 	listedTwice  map[string]bool
 	unlisted     map[string]bool
@@ -164,6 +165,9 @@ func (r *fakeRegistry) listing() []version {
 
 func (r *fakeRegistry) listTags() ([]string, error) {
 	r.tagReads++
+	if r.relistFails && r.tagReads == 2 {
+		return nil, errors.New("oras: tag list failed")
+	}
 	var out []string
 	for tag := range r.tags {
 		if !r.hidden[tag] && (!r.missPending || tag != r.relistMisses) {
@@ -437,22 +441,30 @@ func TestFailedReadWhoseTagIsGoneIsSkipped(t *testing.T) {
 }
 
 func TestFailedReadWhoseTagIsPresentStops(t *testing.T) {
-	// Each case breaks one read and returns the reference the stop line must name.
+	cannotRead := func(ref string) string { return "retention: cannot read " + ref + " (" }
+	// Each case breaks one read and returns the start of the stop line.
 	for _, tc := range []struct {
 		name      string
 		breakRead func(reg *fakeRegistry, old []string, inner string) string
 	}{
-		{"tag", func(reg *fakeRegistry, _ []string, _ string) string { return failRead(reg, commitTag("c05")) }},
-		{"index under an index", func(reg *fakeRegistry, _ []string, inner string) string { return failRead(reg, inner) }},
+		{"tag", func(reg *fakeRegistry, _ []string, _ string) string {
+			return cannotRead(failRead(reg, commitTag("c05")))
+		}},
+		{"index under an index", func(reg *fakeRegistry, _ []string, inner string) string { return cannotRead(failRead(reg, inner)) }},
 		{"tag the next tag list misses", func(reg *fakeRegistry, _ []string, _ string) string {
 			reg.relistMisses = commitTag("c05")
-			return reg.relistMisses
+			return cannotRead(reg.relistMisses)
+		}},
+		{"tag whose re-list fails", func(reg *fakeRegistry, _ []string, _ string) string {
+			failRead(reg, commitTag("c05"))
+			reg.relistFails = true
+			return "retention: oras: tag list failed; nothing deleted"
 		}},
 		// The tag "0" sorts first, so the platform is read under it before its release reaches it.
 		{"fallback tag of a manifest read under a tag", func(reg *fakeRegistry, old []string, _ string) string {
 			platform := reg.platformsOf(old[10])[0]
 			reg.tags["0"] = platform
-			return failRead(reg, referrersTag(platform))
+			return cannotRead(failRead(reg, referrersTag(platform)))
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -461,12 +473,12 @@ func TestFailedReadWhoseTagIsPresentStops(t *testing.T) {
 			inner := reg.put(descriptor{"mediaType": ociIndexType, "manifests": []any{}}, aged)
 			reg.put(descriptor{"mediaType": ociIndexType, "manifests": []descriptor{{"mediaType": ociIndexType, "digest": inner}}},
 				aged, "outer")
-			ref := tc.breakRead(reg, old, inner)
+			stop := tc.breakRead(reg, old, inner)
 			log, err := reg.run(old[15], 15, true)
 			if err == nil || len(reg.deleted) > 0 {
 				t.Errorf("run = %v, deleted %q, want a stop and nothing deleted", err, reg.deleted)
 			}
-			if last := log[len(log)-1]; !strings.HasPrefix(last, "retention: cannot read "+ref+" (") {
+			if last := log[len(log)-1]; !strings.HasPrefix(last, stop) {
 				t.Errorf("last line %q", last)
 			}
 		})
