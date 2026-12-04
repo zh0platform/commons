@@ -180,7 +180,11 @@ func parseRows(lines []markdownLine) ([]row, []finding) {
 		case entry.file == "":
 			findings = append(findings, finding{line: line.number, message: "File is empty: every row names the file its test is in"})
 		case seen[key]:
-			findings = append(findings, finding{line: line.number, message: fmt.Sprintf("a second row for %s: one row per test, or per file a files line places", strings.TrimSpace(entry.test+" in "+entry.file))})
+			subject := entry.file
+			if entry.test != "" {
+				subject = entry.test + " in " + entry.file
+			}
+			findings = append(findings, finding{line: line.number, message: fmt.Sprintf("a second row for %s: one row per test, or per file a files line places", subject)})
 		default:
 			seen[key] = true
 			rows = append(rows, entry)
@@ -195,7 +199,7 @@ func parseKept(lines []markdownLine) ([]keptEntry, []finding) {
 	seen := map[string]bool{}
 	for _, line := range cells {
 		entry := keptEntry{id: line.cells[0], reason: line.cells[2], line: line.number}
-		for _, level := range strings.Split(line.cells[1], ",") {
+		for level := range strings.SplitSeq(line.cells[1], ",") {
 			entry.levels = append(entry.levels, strings.TrimSpace(level))
 		}
 		switch {
@@ -325,7 +329,7 @@ func readIDCell(cell string) idCell {
 		return idCell{}
 	}
 	var fields []string
-	for _, field := range strings.Split(cell, ",") {
+	for field := range strings.SplitSeq(cell, ",") {
 		fields = append(fields, strings.TrimSpace(field))
 	}
 	return idCell{fields: fields}

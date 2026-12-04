@@ -29,17 +29,19 @@ rows ready to paste into the table, then a count; a missing `TESTS.md` is a find
 argument, no Git work tree, Git failing), with the reason on standard error. Under `go run` a caller sees only 0 or
 non-zero: Go reports 2 as 1 and prints `exit status 2`.
 
-What it promises (commons' README, G-13 and G-14): it changes nothing, reads only tracked files inside the repository
-(a link among them is followed only while it stays inside; one leaving it is a finding), and starts only `git`, with
-fixed arguments. Git itself reads its own metadata and configuration as usual, as every `git` command in the
+What it promises (commons' README, G-13 and G-14): it changes nothing, reads only through tracked paths inside the
+repository (a link among them is followed only while it stays inside; one leaving it is a finding), and starts only
+`git`, with fixed arguments. Git itself reads its own metadata and configuration as usual, as every `git` command in the
 repository does.
 
 ## The format
 
 The file is UTF-8 Markdown; a byte-order mark and CRLF line ends are fine. A line of three or more backticks or
-tildes opens a fence that a line of the same character, at least as long, closes; inside a fence nothing is a heading,
-a bullet or a table. The title is free. The sections are `## Tests` (required), `## Features`, `## Kept` and
-`## Rules` (each optional, at most once); other sections are ignored, and prose is allowed in all of them.
+tildes, indented by at most three spaces, opens a fence that a line of only the same character, at least as long,
+closes; a backtick line whose text after the run holds another backtick starts a code span, not a fence. Inside a
+fence nothing is a heading, a bullet or a table. The title is free. The sections are `## Tests` (required),
+`## Features`, `## Kept` and `## Rules` (each optional, at most once); other sections are ignored, and prose is allowed
+in all of them.
 
 ### The declaration block
 
@@ -73,7 +75,7 @@ file two levels place and a Go test file a pattern places are findings.
 
 ### Features
 
-The ids that are built, one bullet each, continued on lines indented by two spaces:
+The ids that are built, one bullet each (an id at most once), continued on lines indented by two spaces:
 
 - `- **FR-001**: label` or `- **FR-010** to **FR-016**: label`, the label in the specification's words (not
   compared);
@@ -97,11 +99,12 @@ One table, `| Test | File | Level | Requirements | Guarantees |`. Who claims a r
 | claimed by no reader | the run's name | a run level |
 
 Requirements and Guarantees hold ids separated by commas, ranges joined by an en dash (`G-9–G-14`, `NFR-010–NFR-016`:
-a leading zero keeps its width; at most 1,000 members), or `—` when the row pins none. `G-n` stands only under
-Guarantees, and a rule's `R-n` under Requirements. Backticks around Test and File are optional; a pipe never stands
-inside a cell, not even in code. An empty cell is a
-finding ("ids not filled"), so a pasted row stays red until someone fills it. Every id a row names must be known: a
-Features id, a README guarantee or a rule.
+both ends have one prefix and plain digits, the second larger; a leading zero keeps its width, so `NFR-9–NFR-010` and
+`NFR-009–NFR-10` are findings; at most 1,000 members), or `—` when the row pins none. A hyphen where the en dash
+belongs makes one token that is no known id. `G-n` stands only under Guarantees, and a rule's `R-n` under
+Requirements. Backticks around Test and File are optional; a pipe never stands inside a cell, not even in code. An
+empty cell is a finding ("ids not filled"), so a pasted row stays red until someone fills it. Every id a row names
+must be known: a Features id, a README guarantee or a rule.
 
 ### Kept
 
@@ -110,11 +113,12 @@ each have a test row citing the id, and the reason names the fault the second le
 
 ### Rules
 
-`- **R-n**` bullets: the repository's own rules that its tests check, one line each.
+`- **R-n**` bullets: the repository's own rules that its tests check, one line each, each id once.
 
 ### README guarantees
 
-The root README's `## Guarantees` entries carry their id in one place and name no tests; the map names them:
+The root README's `## Guarantees` entries carry their id in one place, each id once, and name no tests; an entry
+starts at a `- ` line and continues on lines indented by two spaces. The map names their tests:
 
 ```markdown
 - **trust**: G-1. Reads only. The command changes nothing it reads.

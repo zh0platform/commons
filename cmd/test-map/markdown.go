@@ -31,7 +31,8 @@ type markdown struct {
 
 // readMarkdown applies the one line rule every Markdown file of the format is read with: a line of three or more
 // backticks or tildes, indented by at most three spaces, opens a fence that a line of the same character, at least
-// as long, closes; inside a fence nothing is a heading. A fence opened inside another is only text.
+// as long, closes, unless a backtick line's info string holds a backtick (a code span); inside a fence nothing is a
+// heading. A fence opened inside another is only text.
 func readMarkdown(text string) markdown {
 	text = strings.TrimPrefix(text, "\ufeff")
 	var doc markdown

@@ -8,6 +8,7 @@ import (
 	"go/scanner"
 	"maps"
 	"os"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -195,7 +196,7 @@ func parseFinding(file string, err error) finding {
 
 // buildConstraint returns the file's build constraint line as written, for a finding to show.
 func buildConstraint(src string) string {
-	for _, line := range strings.Split(src, "\n") {
+	for line := range strings.SplitSeq(src, "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "package ") {
 			break
@@ -249,6 +250,8 @@ func (c *comparison) rowLevel(entry row) (string, bool) {
 		return c.claimedLevel(entry, claimed)
 	}
 	switch {
+	case !c.repo.tracked[file] && c.repo.tracked[path.Clean(file)]:
+		c.add(finding{line: entry.line, message: fmt.Sprintf("%s: write the path as Git lists it: %s", file, path.Clean(file))})
 	case !c.repo.tracked[file] && c.repo.onDisk(file):
 		c.add(finding{line: entry.line, message: fmt.Sprintf("%s is not in Git: stage it with git add", file)})
 	case !c.repo.tracked[file]:
@@ -290,7 +293,8 @@ func (c *comparison) claimedLevel(entry row, claimed claim) (string, bool) {
 	default:
 		c.add(finding{line: entry.line, message: fmt.Sprintf("%s is not a test in %s: the Go reader claims %s and only the tests it finds there are rows; fix the name or remove the row", entry.test, file, file)})
 	}
-	return "", false
+	// The row's ids still count at the file's level: fixing its Test cell is the one edit, not a new row.
+	return claimed.level, true
 }
 
 // rowIDs reads both id cells of a row; an empty cell is reported, and the other still counts.
@@ -320,18 +324,19 @@ func (c *comparison) cellIDs(entry row, cell idCell, inGuarantees bool) []string
 }
 
 func (c *comparison) checkID(entry row, id string, inGuarantees bool) bool {
+	if !c.known(id) {
+		c.add(finding{line: entry.line, message: fmt.Sprintf("%s is not a known id: list it under Features, as a README guarantee or as a rule", id)})
+		return false
+	}
+	// A known id in the wrong column still counts: moving it is the one edit.
 	isGuarantee := guaranteeID.MatchString(id)
 	switch {
 	case isGuarantee && !inGuarantees:
 		c.add(finding{line: entry.line, message: fmt.Sprintf("%s belongs in the Guarantees column", id)})
 	case !isGuarantee && inGuarantees:
 		c.add(finding{line: entry.line, message: fmt.Sprintf("%s belongs in the Requirements column", id)})
-	case !c.known(id):
-		c.add(finding{line: entry.line, message: fmt.Sprintf("%s is not a known id: list it under Features, as a README guarantee or as a rule", id)})
-	default:
-		return true
 	}
-	return false
+	return true
 }
 
 func (c *comparison) known(id string) bool {
@@ -376,8 +381,10 @@ func (c *comparison) missingRow(file, test string, claimed claim, first bool) fi
 	if test != "" {
 		message = test + " has no row: paste it from the rows below and fill its ids"
 	}
-	if extend := c.extendHint(file, claimed.tests); first && extend != "" {
-		message += "; first check whether it belongs in " + extend
+	if first {
+		if extend := c.extendHint(file, claimed.tests); extend != "" {
+			message += "; first check whether it belongs in " + extend
+		}
 	}
 	return finding{path: file, message: message, row: fmt.Sprintf("| %s | %s | %s |  |  |", test, file, claimed.level)}
 }

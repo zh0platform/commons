@@ -120,12 +120,17 @@ func TestCheckFindings(t *testing.T) {
 			"the Go reader places it at unit"},
 		{"an empty id cell beside the only row of a guarantee", func(f map[string]string) { replace(f, "TESTS.md", "| — | G-2 |", "|  | G-2 |") }, nil,
 			"ids not filled"},
-		{"a placed file's row naming a test", func(f map[string]string) {
-			replace(f, "TESTS.md", "|  | scripts/check-x.sh |", "| check | scripts/check-x.sh |")
-		}, nil,
-			"a files line places scripts/check-x.sh, so its row leaves Test empty"},
-		{"a requirement under Guarantees", func(f map[string]string) { replace(f, "TESTS.md", "| FR-001 | — |", "| FR-001 | R-1 |") }, nil,
-			"R-1 belongs in the Requirements column"},
+		{"a placed file's row naming a test, the only row of its ids", func(f map[string]string) {
+			replace(f, "TESTS.md", "|  | scripts/check-x.sh | script | R-1 | — |", "| check | scripts/check-x.sh | script | R-1 | G-2 |")
+			replace(f, "TESTS.md", "| zap | .zap/rules.tsv | scan | — | G-2 |", "| zap | .zap/rules.tsv | scan | — | — |")
+		}, nil, "a files line places scripts/check-x.sh, so its row leaves Test empty"},
+		{"a requirement under Guarantees, its only row", func(f map[string]string) {
+			replace(f, "TESTS.md", "| FR-001, FR-002 | G-1 |", "| FR-001 | G-1, FR-002 |")
+		}, nil, "FR-002 belongs in the Requirements column"},
+		{"a hyphen where a range's en dash belongs", func(f map[string]string) { replace(f, "TESTS.md", "| — | G-2 |", "| — | G-2, G-1-G-2 |") }, nil,
+			"G-1-G-2 is not a known id"},
+		{"a path not as Git lists it", func(f map[string]string) { addRow(f, "| TestA | ./a/a_test.go | unit | FR-001 | — |") }, nil,
+			"write the path as Git lists it: a/a_test.go"},
 		{"a row whose file is gone", func(f map[string]string) { addRow(f, "| fuzz | tools/gone.sh | scan | — | — |") }, nil,
 			"tools/gone.sh is not in Git and not on disk"},
 		{"a test file whose constraint does not parse", func(f map[string]string) {

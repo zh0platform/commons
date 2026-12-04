@@ -58,9 +58,11 @@ func TestIDRangeBound(t *testing.T) {
 	if _, err := idsOfField(fmt.Sprintf("G-0001–G-%04d", 1001)); err == nil {
 		t.Errorf("idsOfField(a range of 1001) succeeded, want an error")
 	}
-	for _, field := range []string{"G-0–G-9223372036854775807", "G-9223372036854775806–G-9223372036854775807"} {
-		if got, err := idsOfField(field); len(got) > 2 || (err == nil) != strings.HasPrefix(field, "G-92") {
-			t.Errorf("idsOfField(%s) = %d ids, %v, want at most two ids and an error only for the long range", field, len(got), err)
-		}
+	if _, err := idsOfField("G-0–G-9223372036854775807"); err == nil || !strings.Contains(err.Error(), "at most") {
+		t.Errorf("idsOfField(G-0 to the largest int) = %v, want the bound's error", err)
+	}
+	last := []string{"G-9223372036854775806", "G-9223372036854775807"}
+	if got, err := idsOfField(last[0] + "–" + last[1]); err != nil || !slices.Equal(got, last) {
+		t.Errorf("idsOfField(the two largest) = %v, %v, want %v", got, err, last)
 	}
 }

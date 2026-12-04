@@ -62,13 +62,13 @@ func parseDeclaration(lines []markdownLine) (declaration, []finding) {
 		case (head == "runs" || head == "spec") && rest == "":
 			fail(line.number, "`%s:` names at least one word", head)
 		case head == "spec":
-			for _, word := range strings.Fields(rest) {
+			for word := range strings.FieldsSeq(rest) {
 				if !specPrefix.MatchString(word) {
 					fail(line.number, "%q is not a spec prefix: a letter, then letters and digits", word)
 				}
 			}
 		case head == "runs":
-			for _, word := range strings.Fields(rest) {
+			for word := range strings.FieldsSeq(rest) {
 				if !levelName.MatchString(word) {
 					fail(line.number, "%q is not a level name: letters, digits, _ and -", word)
 					continue

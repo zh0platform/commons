@@ -25,7 +25,7 @@ func isGoTestFile(file string) bool {
 	if !strings.HasSuffix(file, "_test.go") {
 		return false
 	}
-	for _, segment := range strings.Split(file, "/") {
+	for segment := range strings.SplitSeq(file, "/") {
 		if segment == "testdata" || segment == "vendor" || strings.HasPrefix(segment, ".") || strings.HasPrefix(segment, "_") {
 			return false
 		}

@@ -99,6 +99,7 @@ func TestMapFormatFindings(t *testing.T) {
 		{"cell count", "| zap | .zap/rules.tsv | scan | | |\n", "| zap | .zap/rules.tsv | scan | |\n", "want 5"},
 		{"second table", "\n## Kept", "\nprose\n| a | b |\n|---|---|\n\n## Kept", "a second table"},
 		{"repeated row", "| zap | .zap/rules.tsv | scan | | |\n", "| `TestSignIn` | a/a_test.go | unit | | |\n", "a second row for TestSignIn in a/a_test.go"},
+		{"repeated per-file row", "| zap | .zap/rules.tsv | scan | | |\n", "|  | a/x.sh | script | | |\n|  | a/x.sh | script | | |\n", "a second row for a/x.sh: one"},
 		{"empty file", "| zap | .zap/rules.tsv | scan | | |\n", "| zap |  | scan | | |\n", "File is empty"},
 		{"Kept header", "| Id | Levels | Reason |\n", "| Id | Level | Reason |\n", "Id | Levels | Reason"},
 		{"Kept range", "| FR-001 | unit", "| NFR-010–NFR-012 | unit", "one id"},
