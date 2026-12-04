@@ -471,9 +471,9 @@ func TestFailedReadWhoseTagIsPresentStops(t *testing.T) {
 			reg.relistFails = true
 			return "retention: oras: tag list failed; nothing deleted"
 		}},
-		// The tag "0" sorts first, so the platform is read under it before its release reaches it.
+		// The platform of the retiring release is reached only under the stray tag "0".
 		{"fallback tag of a manifest read under a tag", func(reg *fakeRegistry, old []string, _ string) string {
-			platform := reg.platformsOf(old[10])[0]
+			platform := reg.platformsOf(old[0])[0]
 			reg.tags["0"] = platform
 			return cannotRead(failRead(reg, referrersTag(platform)))
 		}},
