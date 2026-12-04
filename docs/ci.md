@@ -141,8 +141,8 @@ jobs:
 ```
 
 **The fallback runner** (workspace CI policy point 11). Past $9 of an organization's $12, its private repositories' CI
-moves to a self-hosted arm64 runner: the organization variable `CI_ARM64_RUNNER` names the runner's label, set with the
-visibility "private repositories". Every job's `runs-on` reads it, `scope` included (at $12 GitHub Free starts no hosted
+moves to a self-hosted arm64 runner: the repository variable `CI_ARM64_RUNNER`, set on each of its private
+repositories (GitHub Free gives private repositories no organization variables), names the runner's label. Every job's `runs-on` reads it, `scope` included (at $12 GitHub Free starts no hosted
 job at all), and only `runs-on`, so every check keeps its name; unset, the jobs run hosted as before. A public
 repository, a run a bot started (the merge workflow's dispatch) and a bot's pull request (Dependabot's: third-party code
 would reach the runner) stay hosted. While the fallback is on, x64 is unchecked: `qa (ubuntu-24.04)` runs on arm64, its
