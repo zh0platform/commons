@@ -334,9 +334,6 @@ func (w *walk) visit(tag string) error {
 // want marks an index entry; one declared as an index is read and followed.
 func (w *walk) want(c child) error {
 	if !indexTypes[c.MediaType] {
-		if w.wanted[c.Digest] {
-			return nil
-		}
 		w.wanted[c.Digest] = true
 		return w.followFallback(c.Digest)
 	}
@@ -412,8 +409,8 @@ func (w *walk) sbomStates(index string) string {
 }
 
 // parseListing reads GitHub's listing, one JSON version per line (gh api --jq '.[]'). Every version needs a positive
-// id, a name, an RFC 3339 created_at and a metadata.container object: without them its identity, age or tags are
-// unknown, so retention may not start. A missing or null tag list reads as no tags.
+// id, a name, an RFC 3339 created_at and a metadata.container object with a tag list (empty when untagged): without
+// them its identity, age or tags are unknown, so retention may not start.
 func parseListing(raw []byte) ([]version, error) {
 	var versions []version
 	for i, line := range bytes.Split(bytes.TrimSpace(raw), []byte("\n")) {
@@ -424,7 +421,7 @@ func parseListing(raw []byte) ([]version, error) {
 			ID        int64
 			Name      string
 			CreatedAt string `json:"created_at"`
-			Metadata  *struct{ Container *struct{ Tags []string } }
+			Metadata  *struct{ Container *struct{ Tags *[]string } }
 		}
 		if err := json.Unmarshal(line, &v); err != nil {
 			return nil, fmt.Errorf("GitHub's listing line %d is not a version (%w)", i+1, err)
@@ -442,7 +439,10 @@ func parseListing(raw []byte) ([]version, error) {
 		if v.Metadata == nil || v.Metadata.Container == nil {
 			return nil, fmt.Errorf("GitHub's listing has version %d without metadata.container", v.ID)
 		}
-		versions = append(versions, version{ID: v.ID, Name: v.Name, Created: created, Tags: v.Metadata.Container.Tags})
+		if v.Metadata.Container.Tags == nil {
+			return nil, fmt.Errorf("GitHub's listing has version %d without metadata.container.tags", v.ID)
+		}
+		versions = append(versions, version{ID: v.ID, Name: v.Name, Created: created, Tags: *v.Metadata.Container.Tags})
 	}
 	return versions, nil
 }
