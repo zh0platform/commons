@@ -3,6 +3,16 @@
 Versions follow semantic versioning. While the module is `v0`, a breaking change to an exported name is a new minor
 version, noted here for its users.
 
+## v0.9.0
+
+Additive:
+
+- `cmd/sbom-retention`: the publish step of a private image as one command, run with `go run`: a CycloneDX SBOM
+  attached to each platform manifest that has none (Trivy and ORAS, the consumer's own `bin/` tools), then the image
+  package's retention (`-keep N`, default 15, at least 3; `-delete` to carry the plan out). Exit status 0, 1 (a
+  platform without SBOM, or retention stopped) or 2 (could not start). docs/ci.md, "Publishing: SBOM and retention";
+  README, guarantee "Image retention".
+
 ## v0.8.0
 
 Additive (the shared scanning form):

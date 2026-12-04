@@ -4,7 +4,7 @@ Shared Go code of the owner's products, imported as `github.com/zh0platform/comm
 tooling: a runner that starts one run's own PostgreSQL (and, if asked, Keycloak and Chromium) as a Compose project and
 runs a command against it, per-test databases cloned from a template, a PostgreSQL protocol relay for lost-commit
 tests, a test certificate authority, the key side of a test identity provider, Keycloak sign-in helpers and
-second-factor codes.
+second-factor codes. One CI command: the publish step of a private image (its SBOMs and its package's retention).
 
 **Non-goals.** Anything of one product's own logic: its tables, setting names, tenants or migrations. Secrets or one
 deployment's settings. Python or Node tooling. Production code arrives only after its own design.
@@ -24,6 +24,7 @@ code stays in that project until a second one needs the same.
 | `keycloak` | where the run's Keycloak is, a client that trusts it, what a realm file declares, the sign-in through its form |
 | `totp` | RFC 6238 codes |
 | `cmd/qa-linux` | the command that runs a repository's `make qa` in a local linux/arm64 container and writes its run record |
+| `cmd/sbom-retention` | the publish step's command: a CycloneDX SBOM per platform manifest, then the image package's retention ([docs/ci.md](docs/ci.md#publishing-sbom-and-retention)) |
 
 The CI form other repositories follow on GitHub (fixed job names, a push to main that repeats nothing its pull request
 tested, one weekly merge of Dependabot's group pull requests), with its shared action `.github/actions/scope` and
@@ -198,6 +199,19 @@ toolchain (Makefile and `.github/workflows/ci.yml`).
   never as a pass. Tests:
   `cmd/qa-linux/record_test.go::TestVerdictIsPassOnlyForACleanGreenRun`,
   `cmd/qa-linux/record_test.go::TestCountsReadGoTestsOwnLines`
+- **cleanup**: Image retention. `sbom-retention` deletes only package versions that no surviving tag reaches and that
+  are older than an hour, judged from the listing and tag list the registry gives; any doubt (a read that fails while its tag is present, a malformed manifest, a tag list
+  missing a tag GitHub lists, a listed version without id, name or creation time) stops it before it deletes anything.
+  Without `-delete` it deletes nothing; `-keep` is at least 3, and with `-delete` the image and package must name one
+  GHCR package. Tests:
+  `cmd/sbom-retention/retention_test.go::TestKeepsTheNewestReleasesWithTheirSBOMsAndRetiresTheNext`,
+  `cmd/sbom-retention/retention_test.go::TestUnreferencedOldVersionsGoAndYoungOnesStay`,
+  `cmd/sbom-retention/retention_test.go::TestPlatformSharedByKeptAndRetiredReleaseIsKept`,
+  `cmd/sbom-retention/retention_test.go::TestTagListMissingAListedTagDeletesNothing`,
+  `cmd/sbom-retention/retention_test.go::TestFailedReadWhoseTagIsPresentStops`,
+  `cmd/sbom-retention/retention_test.go::TestListingWithoutAnIDNameOrCreationTimeStops`,
+  `cmd/sbom-retention/retention_test.go::TestPlanOnlyNeverCallsTheDeleter`,
+  `cmd/sbom-retention/main_test.go::TestArgumentsThatCannotStart`
 - **trust**: Secrets in commits. A push to main or a pull request fails at the Secrets workflow when a commit since
   `SCAN_SINCE` adds a secret the scanner recognises, in an added, a modified or a merge commit's file. Tests:
   `scripts/check-allowlists.sh::probe`
