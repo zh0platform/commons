@@ -79,10 +79,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # x64 only on a person's pull request (arm64 is the local run before the push, cmd/qa-linux). arm64 only on the
-        # Dependabot merge workflow's dispatch (actor github-actions[bot]), whose pull requests ran both: the cheaper
-        # rate and the architecture the products ship. Dependabot's pull requests and every other run on main run both.
-        runner: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]' && '["ubuntu-24.04"]' || github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' && '["ubuntu-24.04-arm"]' || '["ubuntu-24.04","ubuntu-24.04-arm"]') }}
+        # x64 only on pull requests (Dependabot's too) and every dispatch (the merge workflow's included): arm64 is the
+        # local run before the push (cmd/qa-linux). A push to main that scope did not match runs both. A matrix even for
+        # one entry, so the check keeps its name qa (ubuntu-24.04) that scope and dependabot-merge.yml require.
+        runner: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-24.04","ubuntu-24.04-arm"]' || '["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -199,7 +199,6 @@ jobs:
       workflow: ci.yml
       checks: |
         qa (ubuntu-24.04)
-        qa (ubuntu-24.04-arm)
       group-branch: ^dependabot/(go_modules|github_actions|docker)/(minor-and-patch|group-security-[a-z_]+)-[0-9a-f]+$
 ```
 
