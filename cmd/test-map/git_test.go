@@ -31,10 +31,18 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 func writeFile(t *testing.T, top, name, content string) {
 	t.Helper()
 	path := filepath.Join(top, filepath.FromSlash(name))
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	var err error
+	switch target, isLink := strings.CutPrefix(content, linkTo); {
+	case content == deleted:
+	case isLink:
+		err = os.Symlink(target, path)
+	default:
+		err = os.WriteFile(path, []byte(content), 0o600)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 }

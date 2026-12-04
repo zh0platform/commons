@@ -1,0 +1,208 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// fixture is a small repository the check passes: the map, the README, the specification and the tests it names.
+func fixture() map[string]string {
+	return map[string]string{
+		"TESTS.md": "# Test map\n\n```testmap\nruns: scan\ngo unit:\ngo database: database\nfiles script: scripts/check-*.sh\n```\n\n" +
+			"## Features\n\n- **FR-001** (critical): Sign in\n- **FR-002**: Sign out\n\n" +
+			"## Tests\n\n| Test | File | Level | Requirements | Guarantees |\n|---|---|---|---|---|\n" +
+			"| TestA | a/a_test.go | unit | FR-001 | — |\n" +
+			"| TestB | a/b_test.go | database | FR-001, FR-002 | G-1 |\n" +
+			"|  | scripts/check-x.sh | script | R-1 | — |\n" +
+			"| zap | .zap/rules.tsv | scan | — | G-2 |\n\n" +
+			"## Kept\n\n| Id | Levels | Reason |\n|---|---|---|\n| FR-001 | unit, database | the database finds the lost row |\n\n" +
+			"## Rules\n\n- **R-1**: the script checks names.\n",
+		"README.md":            "# x\n\n## Guarantees\n\n- **trust**: G-1. Reads only.\n- **cleanup**: G-2. Ends what it starts.\n",
+		"spec/REQUIREMENTS.md": "FR-001 and FR-002 to FR-004.\n",
+		"a/a_test.go":          "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\n",
+		"a/b_test.go":          "//go:build database\n\npackage a\n\nimport \"testing\"\n\nfunc TestB(t *testing.T) {}\n",
+		"a/helper_test.go":     "package a\n",
+		"scripts/check-x.sh":   "#!/bin/sh\n",
+		".zap/rules.tsv":       "rule\n",
+	}
+}
+
+// runCheck writes the files into a new folder, lists them all as tracked except those named untracked, and checks.
+func runCheck(t *testing.T, files map[string]string, untracked ...string) []finding {
+	t.Helper()
+	top := t.TempDir()
+	var tracked []string
+	for name, content := range files {
+		writeFile(t, top, name, content)
+		if !slices.Contains(untracked, name) {
+			tracked = append(tracked, name)
+		}
+	}
+	slices.Sort(tracked)
+	root, err := os.OpenRoot(top)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := root.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	findings, _ := check(root, tracked)
+	return findings
+}
+
+func TestCheckPassesAMatchingMap(t *testing.T) {
+	if findings := runCheck(t, fixture()); len(findings) != 0 {
+		t.Errorf("check(fixture) = %v, want no finding", findings)
+	}
+}
+
+func TestCheckFindings(t *testing.T) {
+	cases := []struct {
+		name      string
+		edit      func(files map[string]string)
+		untracked []string
+		want      string
+	}{
+		{"a Go test without a row", func(f map[string]string) { f["a/a_test.go"] += "func TestC(t *testing.T) {}\n" }, nil,
+			"| TestC | a/a_test.go | unit |  |  |"},
+		{"a placed file without a row", func(f map[string]string) { f["scripts/check-y.sh"] = "" }, nil,
+			"scripts/check-y.sh: no row for this file: paste it from the rows below and fill its ids\n|  | scripts/check-y.sh | script |  |  |"},
+		{"a row whose test is gone", func(f map[string]string) { addRow(f, "| TestGone | a/a_test.go | unit | FR-002 | — |") }, nil,
+			"TestGone is not a test in a/a_test.go"},
+		{"a row whose file is not in Git", func(f map[string]string) {
+			f["tools/fuzz.sh"] = ""
+			addRow(f, "| fuzz | tools/fuzz.sh | scan | — | G-2 |")
+		}, []string{"tools/fuzz.sh"}, "not in Git: stage it with git add"},
+		{"a run row in a file the Go reader claims", func(f map[string]string) { addRow(f, "| fuzz | a/helper_test.go | scan | — | G-2 |") }, nil,
+			"the Go reader claims a/helper_test.go"},
+		{"a per-file row no line places", func(f map[string]string) {
+			f["docs/x.sh"] = ""
+			addRow(f, "|  | docs/x.sh | script | R-1 | — |")
+		}, nil, "no line places docs/x.sh"},
+		{"a hand-listed row without a test name", func(f map[string]string) { replace(f, "TESTS.md", "| zap |", "|  |") }, nil,
+			"names its run in Test"},
+		{"an unknown id", func(f map[string]string) { replace(f, "TESTS.md", "| FR-001 | — |", "| FR-001, FR-009 | — |") }, nil,
+			"FR-009 is not a known id"},
+		{"a guarantee under Requirements", func(f map[string]string) { replace(f, "TESTS.md", "| FR-001 | — |", "| FR-001, G-1 | — |") }, nil,
+			"G-1 belongs in the Guarantees column"},
+		{"a field that is no id", func(f map[string]string) { replace(f, "TESTS.md", "| — | G-2 |", "| — | G-2, G-1 G-2 |") }, nil,
+			"is not an id"},
+		{"a bad range in a cell", func(f map[string]string) { replace(f, "TESTS.md", "| — | G-2 |", "| — | G-2, G-1–G-02 |") }, nil,
+			"width"},
+		{"a feature without a row", func(f map[string]string) {
+			replace(f, "TESTS.md", "- **FR-002**: Sign out\n", "- **FR-002**: Sign out\n- **FR-003**: Help\n")
+		}, nil,
+			"FR-003 has no row"},
+		{"a guarantee without a row", func(f map[string]string) { f["README.md"] += "- **ordering**: G-3. In order.\n" }, nil,
+			"G-3 has no row"},
+		{"a critical id only run rows cite", func(f map[string]string) {
+			replace(f, "TESTS.md", "- **FR-002**: Sign out\n", "- **FR-002**: Sign out\n- **G-2** (critical): Cleanup\n")
+		}, nil,
+			"G-2 is critical and only run rows cite it"},
+		{"a wrong level", func(f map[string]string) {
+			replace(f, "TESTS.md", "| TestA | a/a_test.go | unit |", "| TestA | a/a_test.go | database |")
+		}, nil,
+			"the Go reader places it at unit"},
+		{"an empty id cell", func(f map[string]string) { replace(f, "TESTS.md", "| script | R-1 | — |", "| script |  | — |") }, nil,
+			"ids not filled"},
+		{"a Kept level without a test row", func(f map[string]string) {
+			replace(f, "TESTS.md", "| FR-001 | unit, database |", "| FR-002 | unit, database |")
+		}, nil,
+			"no test row at unit cites FR-002"},
+		{"a Kept run level", func(f map[string]string) {
+			replace(f, "TESTS.md", "| FR-001 | unit, database |", "| FR-001 | unit, scan |")
+		}, nil,
+			"scan is a run level"},
+		{"a Kept entry with one level", func(f map[string]string) {
+			replace(f, "TESTS.md", "| FR-001 | unit, database |", "| FR-001 | unit, unit |")
+		}, nil,
+			"two distinct levels"},
+		{"a Kept entry without a reason", func(f map[string]string) { replace(f, "TESTS.md", "| the database finds the lost row |", "|  |") }, nil,
+			"names the fault"},
+		{"a Kept id that is not known", func(f map[string]string) {
+			replace(f, "TESTS.md", "| FR-001 | unit, database |", "| FR-007 | unit, database |")
+		}, nil,
+			"FR-007 is not a known id"},
+		{"a feature not in the specification", func(f map[string]string) { f["spec/REQUIREMENTS.md"] = "FR-001.\n" }, nil,
+			"FR-002 is not in spec/REQUIREMENTS.md"},
+		{"a critical guarantee not in the README", func(f map[string]string) {
+			replace(f, "TESTS.md", "- **FR-002**: Sign out\n", "- **FR-002**: Sign out\n- **G-5** (critical): Gone\n")
+		}, nil, "G-5 is not a README guarantee"},
+		{"a tracked file deleted on disk", func(f map[string]string) { f[".zap/rules.tsv"] = deleted }, nil,
+			".zap/rules.tsv is not a regular file"},
+		{"a test file only another platform builds", func(f map[string]string) {
+			f["a/w_test.go"] = "//go:build windows\n\npackage a\n\nimport \"testing\"\n\nfunc TestW(t *testing.T) {}\n"
+		}, nil, "builds under no go line (//go:build windows)"},
+		{"a test file that does not parse", func(f map[string]string) { f["a/p_test.go"] = "package a\nfunc TestP(\n" }, nil,
+			"a/p_test.go:2: does not parse"},
+		{"no go line", func(f map[string]string) {
+			replace(f, "TESTS.md", "go unit:\ngo database: database\n", "")
+		}, nil, "Go test files are tracked and the block has no go line"},
+		{"a map with a format fault stops there", func(f map[string]string) { replace(f, "TESTS.md", "| Test | File |", "| File | Test |") }, nil,
+			"the table's header reads"},
+		{"no map", func(f map[string]string) { delete(f, "TESTS.md") }, nil, "no TESTS.md"},
+		{"a map not in Git", nil, []string{"TESTS.md"}, "TESTS.md is not in Git"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			files := fixture()
+			if tc.edit != nil {
+				tc.edit(files)
+			}
+			findings := runCheck(t, files, tc.untracked...)
+			if len(findings) != 1 || !strings.Contains(printed(findings[0]), tc.want) {
+				t.Errorf("check(%s) = %v, want one finding naming %q", tc.name, findings, tc.want)
+			}
+		})
+	}
+}
+
+func TestCheckNamesTheRowsToExtend(t *testing.T) {
+	files := fixture()
+	files["a/a_test.go"] += "func TestC(t *testing.T) {}\n"
+	findings := runCheck(t, files)
+	if len(findings) != 1 || !strings.Contains(printed(findings[0]), "extend TestA (FR-001)") {
+		t.Errorf("check = %v, want the missing row to name TestA's ids to extend", findings)
+	}
+}
+
+func TestCheckRefusesLinksOutOfTheRepository(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "secret_test.go")
+	if err := os.WriteFile(outside, []byte("package a\nfunc TestSecret(t *testing.T) {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	files := fixture()
+	files["a/link_test.go"] = linkTo + outside
+	findings := runCheck(t, files)
+	if len(findings) != 1 || !strings.Contains(findings[0].message, "a/link_test.go is not a regular file") ||
+		strings.Contains(findings[0].message, "TestSecret") {
+		t.Errorf("check(link out) = %v, want one finding naming the link and nothing from its target", findings)
+	}
+}
+
+const (
+	// deleted and linkTo are fixture contents writeFile turns into a missing file and a symbolic link.
+	deleted = "\x00deleted"
+	linkTo  = "\x00link:"
+)
+
+// printed is a finding as the command prints it, with its row to paste.
+func printed(f finding) string {
+	return f.String() + "\n" + f.row
+}
+
+func addRow(files map[string]string, line string) {
+	replace(files, "TESTS.md", "| zap | .zap/rules.tsv", line+"\n| zap | .zap/rules.tsv")
+}
+
+func replace(files map[string]string, name, old, new string) {
+	if !strings.Contains(files[name], old) {
+		panic("fixture " + name + " lacks " + old)
+	}
+	files[name] = strings.Replace(files[name], old, new, 1)
+}

@@ -12,6 +12,8 @@ type finding struct {
 	line    int
 	path    string
 	message string
+	// row is the missing row, ready to paste, when the finding is one.
+	row string
 }
 
 // declaration is the map's `testmap` block: which suite or pattern fills each level, and which levels are runs.
