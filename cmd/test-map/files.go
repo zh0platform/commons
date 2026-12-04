@@ -2,7 +2,8 @@ package main
 
 import (
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 )
 
 // placeFiles gives each tracked file the level its `files` lines place it at: the files a level's patterns match,
@@ -58,12 +59,7 @@ func placeFiles(lines []fileLine, tracked []string) (map[string]string, []findin
 		}
 	}
 	placed := map[string]string{}
-	levels := make([]string, 0, len(levelFiles))
-	for level := range levelFiles {
-		levels = append(levels, level)
-	}
-	sort.Strings(levels)
-	for _, level := range levels {
+	for _, level := range slices.Sorted(maps.Keys(levelFiles)) {
 		for file := range levelFiles[level] {
 			switch earlier, taken := placed[file]; {
 			case isGoTestFile(file):

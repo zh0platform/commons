@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -18,11 +19,9 @@ type finding struct {
 
 // declaration is the map's `testmap` block: which suite or pattern fills each level, and which levels are runs.
 type declaration struct {
-	goLines      []goLine
-	fileLines    []fileLine
-	runLevels    map[string]bool
-	specPrefixes []string
-	levels       map[string]bool
+	goLines   []goLine
+	fileLines []fileLine
+	runLevels map[string]bool
 }
 
 // fileLine is one `files <level>: <pattern>` line; an exclude starts with `!` and removes files from its level only.
@@ -42,9 +41,9 @@ var (
 
 const blockForm = "the block's lines are `runs: <levels>`, `go <level>: <tags>`, `files <level>: <pattern>`, `spec: <prefixes>` and # comments"
 
-// parseDeclaration reads the block's lines; the vocabulary of levels is the levels its lines name.
+// parseDeclaration reads the block's lines. A `spec:` line is checked here and read by the report.
 func parseDeclaration(lines []markdownLine) (declaration, []finding) {
-	block := declaration{runLevels: map[string]bool{}, levels: map[string]bool{}}
+	block := declaration{runLevels: map[string]bool{}}
 	var findings []finding
 	fail := func(line int, format string, args ...any) {
 		findings = append(findings, finding{line: line, message: fmt.Sprintf(format, args...)})
@@ -60,21 +59,21 @@ func parseDeclaration(lines []markdownLine) (declaration, []finding) {
 		switch {
 		case !found:
 			fail(line.number, "%q is not a line of the block: %s", text, blockForm)
-		case head == "runs" || head == "spec":
-			words := strings.Fields(rest)
-			if len(words) == 0 {
-				fail(line.number, "`%s:` names at least one word", head)
-			}
-			for _, word := range words {
-				if head == "spec" && !specPrefix.MatchString(word) {
+		case (head == "runs" || head == "spec") && rest == "":
+			fail(line.number, "`%s:` names at least one word", head)
+		case head == "spec":
+			for _, word := range strings.Fields(rest) {
+				if !specPrefix.MatchString(word) {
 					fail(line.number, "%q is not a spec prefix: a letter, then letters and digits", word)
-				} else if head == "spec" {
-					block.specPrefixes = append(block.specPrefixes, word)
-				} else if !levelName.MatchString(word) {
-					fail(line.number, "%q is not a level name: letters, digits, _ and -", word)
-				} else {
-					block.runLevels[word], block.levels[word] = true, true
 				}
+			}
+		case head == "runs":
+			for _, word := range strings.Fields(rest) {
+				if !levelName.MatchString(word) {
+					fail(line.number, "%q is not a level name: letters, digits, _ and -", word)
+					continue
+				}
+				block.runLevels[word] = true
 			}
 		case kind != "go" && kind != "files":
 			fail(line.number, "%q is not a line of the block: %s", text, blockForm)
@@ -95,16 +94,13 @@ func (block *declaration) addGoLine(number int, level string, tags []string) []f
 			return []finding{{line: number, message: fmt.Sprintf("%q is not a build tag: list the tags the suite passes, separated by spaces", tag)}}
 		}
 	}
-	for _, earlier := range block.goLines {
-		if earlier.level == level {
-			return []finding{{line: number, message: fmt.Sprintf("level %s has a second go line: one go line per level", level)}}
-		}
+	if slices.ContainsFunc(block.goLines, func(earlier goLine) bool { return earlier.level == level }) {
+		return []finding{{line: number, message: fmt.Sprintf("level %s has a second go line: one go line per level", level)}}
 	}
 	if len(tags) == 0 && len(block.goLines) > 0 {
 		return []finding{{line: number, message: "the go line without tags comes first: tagged suites also build untagged files"}}
 	}
 	block.goLines = append(block.goLines, goLine{level: level, tags: tags})
-	block.levels[level] = true
 	return nil
 }
 
@@ -119,6 +115,5 @@ func (block *declaration) addFileLine(number int, level, text string) []finding 
 		return []finding{{line: number, message: err.Error()}}
 	}
 	block.fileLines = append(block.fileLines, fileLine{level: level, exclude: exclude, text: text, line: number, pattern: compiled})
-	block.levels[level] = true
 	return nil
 }

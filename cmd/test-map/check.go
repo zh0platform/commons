@@ -1,9 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"go/build/constraint"
 	"go/scanner"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -33,12 +36,19 @@ type repository struct {
 	tracked map[string]bool
 }
 
-// read returns a tracked file's text, or the finding that it is no regular file on disk.
-func (r repository) read(name string) (string, *finding) {
-	notRegular := &finding{path: name, message: fmt.Sprintf("%s is not a regular file on disk (deleted, a submodule or a link out of the repository): the check needs a full checkout", name)}
+// regular returns the finding that a tracked file is no regular file on disk, or nil when it is one.
+func (r repository) regular(name string) *finding {
 	info, err := r.root.Stat(name)
-	if err != nil || !info.Mode().IsRegular() {
-		return "", notRegular
+	if err == nil && info.Mode().IsRegular() {
+		return nil
+	}
+	return &finding{path: name, message: fmt.Sprintf("%s is not a regular file on disk (deleted, a submodule or a link out of the repository): the check needs a full checkout", name)}
+}
+
+// read returns a tracked file's text, or the finding that it cannot be read.
+func (r repository) read(name string) (string, *finding) {
+	if problem := r.regular(name); problem != nil {
+		return "", problem
 	}
 	content, err := r.root.ReadFile(name)
 	if err != nil {
@@ -52,29 +62,31 @@ func (r repository) onDisk(name string) bool {
 	return err == nil
 }
 
-// goFile is a Go test file as the Go reader sees it: its level and its tests, in source order.
-type goFile struct {
+// claim is a file a reader claims: the level it places the file at and the tests that are its rows.
+type claim struct {
 	level string
+	// tests are the Go reader's tests in source order, or the one per-file row, named "", of a placed file.
 	tests []string
+	by    string
+	// reported marks a file whose own finding is printed; rows naming it count as written.
+	reported bool
 }
 
-// citation is one row naming one id, at the level the row counts at.
-type citation struct {
-	level string
-	run   bool
-}
+const (
+	byGoReader  = "the Go reader"
+	byFilesLine = "a files line"
+)
+
+type rowKey struct{ test, file string }
 
 // comparison holds what the readers found and what the map says, while the findings between them are collected.
 type comparison struct {
 	repo       repository
 	tests      testMap
 	guarantees map[string]int
-	goFiles    map[string]goFile
-	placed     map[string]string
-	// reported holds files whose own finding is already printed; rows naming them are taken as written.
-	reported map[string]bool
-	matched  map[string]bool
-	cited    map[string][]citation
+	claims     map[string]claim
+	// cited holds, per id, the level of each row that cites it.
+	cited    map[string][]string
 	findings []finding
 }
 
@@ -100,7 +112,7 @@ func check(root *os.Root, tracked []string) ([]finding, int) {
 	if repo.tracked["README.md"] {
 		readme, problem := repo.read("README.md")
 		if problem != nil {
-			return append(findings, *problem), 0
+			return sortFindings(append(findings, *problem)), 0
 		}
 		var more []finding
 		guarantees, more = parseGuarantees(readme)
@@ -109,8 +121,7 @@ func check(root *os.Root, tracked []string) ([]finding, int) {
 	if len(findings) > 0 {
 		return sortFindings(findings), 0
 	}
-	c := comparison{repo: repo, tests: tests, guarantees: guarantees, goFiles: map[string]goFile{},
-		reported: map[string]bool{}, matched: map[string]bool{}, cited: map[string][]citation{}}
+	c := comparison{repo: repo, tests: tests, guarantees: guarantees, claims: map[string]claim{}, cited: map[string][]string{}}
 	c.readGoFiles(tracked)
 	c.placeFiles(tracked)
 	for _, entry := range tests.rows {
@@ -136,39 +147,41 @@ func (c *comparison) readGoFiles(tracked []string) {
 	if len(files) > 0 && len(c.tests.goLines) == 0 {
 		c.add(finding{line: 1, message: fmt.Sprintf("%d Go test files are tracked and the block has no go line: add `go <level>: <tags>` lines, the untagged one first", len(files))})
 		for _, file := range files {
-			c.reported[file] = true
+			c.claims[file] = claim{reported: true}
 		}
 		return
 	}
 	for _, file := range files {
-		src, problem := c.repo.read(file)
-		if problem != nil {
-			c.add(*problem)
-			c.reported[file] = true
-			continue
-		}
-		tests, err := goTests(file, []byte(src))
-		if err != nil {
-			c.add(parseFinding(file, err))
-			c.reported[file] = true
-			continue
-		}
-		if len(tests) == 0 {
-			c.goFiles[file] = goFile{}
-			continue
-		}
-		level, err := goLevel(c.tests.goLines, file, []byte(src))
-		switch {
-		case err != nil:
-			c.add(finding{path: file, message: fmt.Sprintf("its build constraint does not parse: %v", err)})
-			c.reported[file] = true
-		case level == "":
-			c.add(finding{path: file, message: fmt.Sprintf("holds tests and builds under no go line (%s): add a go line with the tags its suite passes", buildConstraint(src))})
-			c.reported[file] = true
-		default:
-			c.goFiles[file] = goFile{level: level, tests: tests}
-		}
+		c.claims[file] = c.readGoFile(file)
 	}
+}
+
+// readGoFile claims one Go test file: its level and tests, or, once its own finding is reported, as reported.
+func (c *comparison) readGoFile(file string) claim {
+	reported := claim{reported: true}
+	src, problem := c.repo.read(file)
+	if problem != nil {
+		c.add(*problem)
+		return reported
+	}
+	tests, err := goTests(file, []byte(src))
+	if err != nil {
+		c.add(parseFinding(file, err))
+		return reported
+	}
+	if len(tests) == 0 {
+		return claim{by: byGoReader}
+	}
+	level, err := goLevel(c.tests.goLines, file, []byte(src))
+	switch {
+	case err != nil:
+		c.add(finding{path: file, message: fmt.Sprintf("its build constraint does not parse: %v", err)})
+		return reported
+	case level == "":
+		c.add(finding{path: file, message: fmt.Sprintf("holds tests and builds under no go line (%s): add a go line with the tags its suite passes", buildConstraint(src))})
+		return reported
+	}
+	return claim{level: level, tests: tests, by: byGoReader}
 }
 
 // parseFinding reports where a test file stops parsing; its rows are not reported again.
@@ -187,7 +200,7 @@ func buildConstraint(src string) string {
 		if strings.HasPrefix(line, "package ") {
 			break
 		}
-		if strings.HasPrefix(line, "//go:build ") || strings.HasPrefix(line, "// +build ") {
+		if constraint.IsGoBuild(line) || constraint.IsPlusBuild(line) {
 			return line
 		}
 	}
@@ -197,13 +210,18 @@ func buildConstraint(src string) string {
 func (c *comparison) placeFiles(tracked []string) {
 	placed, findings := placeFiles(c.tests.fileLines, tracked)
 	c.findings = append(c.findings, findings...)
-	c.placed = placed
-	for file := range placed {
-		if _, problem := c.repo.read(file); problem != nil {
-			c.add(*problem)
-			c.reported[file] = true
-		}
+	for file, level := range placed {
+		c.claims[file] = claim{level: level, tests: []string{""}, by: byFilesLine, reported: c.reportIrregular(file)}
 	}
+}
+
+// reportIrregular reports a file that is no regular file on disk; true when it did.
+func (c *comparison) reportIrregular(file string) bool {
+	problem := c.repo.regular(file)
+	if problem != nil {
+		c.add(*problem)
+	}
+	return problem != nil
 }
 
 // compareRow checks one row against the reader that claims its file, then its id cells.
@@ -214,67 +232,56 @@ func (c *comparison) compareRow(entry row) {
 		return
 	}
 	for _, id := range ids {
-		c.cited[id] = append(c.cited[id], citation{level: level, run: c.tests.runLevels[level]})
+		c.cited[id] = append(c.cited[id], level)
 	}
 }
 
 // rowLevel returns the level a row counts at, or false when the row covers nothing.
 func (c *comparison) rowLevel(entry row) (string, bool) {
 	file := entry.file
-	key := entry.test + "\x00" + file
+	if claimed, ok := c.claims[file]; ok {
+		return c.claimedLevel(entry, claimed)
+	}
 	switch {
-	case c.reported[file]:
-		return entry.level, true
-	case isGoTestFile(file) && c.repo.tracked[file] && entry.test == "":
-		c.add(finding{line: entry.line, message: fmt.Sprintf("a row for %s names its test: the Go reader claims the file and lists its tests one row each", file)})
-	case isGoTestFile(file) && c.repo.tracked[file]:
-		found := c.goFiles[file]
-		if !slices.Contains(found.tests, entry.test) {
-			c.add(finding{line: entry.line, message: fmt.Sprintf("%s is not a test in %s: the Go reader claims %s and only the tests it finds there are rows; fix the name or remove the row", entry.test, file, file)})
-			return "", false
-		}
-		c.matched[key] = true
-		c.checkLevel(entry, found.level, "the Go reader")
-		return found.level, true
-	case c.placed[file] != "":
-		if entry.test != "" {
-			c.add(finding{line: entry.line, message: fmt.Sprintf("a files line places %s, so its row leaves Test empty", file)})
-			return "", false
-		}
-		c.matched[key] = true
-		c.checkLevel(entry, c.placed[file], "a files line")
-		return c.placed[file], true
 	case !c.repo.tracked[file] && c.repo.onDisk(file):
 		c.add(finding{line: entry.line, message: fmt.Sprintf("%s is not in Git: stage it with git add", file)})
 	case !c.repo.tracked[file]:
 		c.add(finding{line: entry.line, message: fmt.Sprintf("%s is not in Git and not on disk: the file was removed; remove the row", file)})
 	case !c.tests.runLevels[entry.level]:
-		c.add(finding{line: entry.line, message: fmt.Sprintf("no line places %s and %s is no run level (run levels: %s): add a files line for it, fix the level, or remove the row", file, entry.level, strings.Join(c.runLevels(), ", "))})
+		runLevels := strings.Join(slices.Sorted(maps.Keys(c.tests.runLevels)), ", ")
+		c.add(finding{line: entry.line, message: fmt.Sprintf("no line places %s and %s is no run level (run levels: %s): add a files line for it, fix the level, or remove the row", file, entry.level, runLevels)})
 	case entry.test == "":
 		c.add(finding{line: entry.line, message: fmt.Sprintf("a run row names its run in Test: no reader claims %s", file)})
 		return entry.level, true
 	default:
-		if _, problem := c.repo.read(file); problem != nil {
-			c.add(*problem)
+		if c.reportIrregular(file) {
+			c.claims[file] = claim{reported: true}
 		}
 		return entry.level, true
 	}
 	return "", false
 }
 
-func (c *comparison) runLevels() []string {
-	var levels []string
-	for level := range c.tests.runLevels {
-		levels = append(levels, level)
+// claimedLevel checks a row against the reader that claims its file: the row's test must be one the reader found,
+// at the level it places the file at.
+func (c *comparison) claimedLevel(entry row, claimed claim) (string, bool) {
+	file := entry.file
+	switch {
+	case claimed.reported:
+		return entry.level, true
+	case slices.Contains(claimed.tests, entry.test):
+		if entry.level != claimed.level {
+			c.add(finding{line: entry.line, message: fmt.Sprintf("level %s: %s places it at %s; write %s", entry.level, claimed.by, claimed.level, claimed.level)})
+		}
+		return claimed.level, true
+	case claimed.by == byFilesLine:
+		c.add(finding{line: entry.line, message: fmt.Sprintf("a files line places %s, so its row leaves Test empty", file)})
+	case entry.test == "":
+		c.add(finding{line: entry.line, message: fmt.Sprintf("a row for %s names its test: the Go reader claims the file and lists its tests one row each", file)})
+	default:
+		c.add(finding{line: entry.line, message: fmt.Sprintf("%s is not a test in %s: the Go reader claims %s and only the tests it finds there are rows; fix the name or remove the row", entry.test, file, file)})
 	}
-	slices.Sort(levels)
-	return levels
-}
-
-func (c *comparison) checkLevel(entry row, derived, by string) {
-	if entry.level != derived {
-		c.add(finding{line: entry.line, message: fmt.Sprintf("level %s: %s places it at %s; write %s", entry.level, by, derived, derived)})
-	}
+	return "", false
 }
 
 // rowIDs reads both id cells of a row; false when a cell is not filled in yet.
@@ -283,25 +290,26 @@ func (c *comparison) rowIDs(entry row) ([]string, bool) {
 		c.add(finding{line: entry.line, message: "ids not filled: write the ids this test proves, or — when it pins none"})
 		return nil, false
 	}
+	requirements := c.cellIDs(entry, entry.requirements, false)
+	return append(requirements, c.cellIDs(entry, entry.guarantees, true)...), true
+}
+
+// cellIDs returns the known ids of one id cell that stand in their column, and reports the others.
+func (c *comparison) cellIDs(entry row, cell idCell, inGuarantees bool) []string {
 	var ids []string
-	for _, column := range []struct {
-		cell       idCell
-		guarantees bool
-	}{{entry.requirements, false}, {entry.guarantees, true}} {
-		for _, field := range column.cell.fields {
-			members, err := idsOfField(field)
-			if err != nil {
-				c.add(finding{line: entry.line, message: err.Error()})
-				continue
-			}
-			for _, id := range members {
-				if c.checkID(entry, id, column.guarantees) {
-					ids = append(ids, id)
-				}
+	for _, field := range cell.fields {
+		members, err := idsOfField(field)
+		if err != nil {
+			c.add(finding{line: entry.line, message: err.Error()})
+			continue
+		}
+		for _, id := range members {
+			if c.checkID(entry, id, inGuarantees) {
+				ids = append(ids, id)
 			}
 		}
 	}
-	return ids, true
+	return ids
 }
 
 func (c *comparison) checkID(entry row, id string, inGuarantees bool) bool {
@@ -326,38 +334,42 @@ func (c *comparison) known(id string) bool {
 	return slices.ContainsFunc(c.tests.features, func(f feature) bool { return f.id == id })
 }
 
-// reportMissingRows asks for a row for every test and placed file the map lacks; the first missing test of a file
-// and level names the rows there that already carry ids, which it may belong in.
+// reportMissingRows asks for a row for every test and placed file the map lacks.
 func (c *comparison) reportMissingRows(tracked []string) {
-	hinted := map[string]bool{}
+	rows := map[rowKey]bool{}
+	for _, entry := range c.tests.rows {
+		rows[rowKey{entry.test, entry.file}] = true
+	}
 	for _, file := range tracked {
-		found, isGo := c.goFiles[file]
-		level := c.placed[file]
-		tests := []string{""}
-		if isGo {
-			level, tests = found.level, found.tests
-		} else if level == "" || c.reported[file] {
+		claimed := c.claims[file]
+		if claimed.reported || len(claimed.tests) == 0 {
 			continue
 		}
 		if strings.ContainsAny(file, "|\n\r") {
 			c.add(finding{path: file, message: "its name holds a pipe or a line break, which a table row cannot hold: rename the file"})
 			continue
 		}
-		for _, test := range tests {
-			if c.matched[test+"\x00"+file] {
-				continue
+		first := true
+		for _, test := range claimed.tests {
+			if !rows[rowKey{test, file}] {
+				c.add(c.missingRow(file, test, claimed.level, first))
+				first = false
 			}
-			message := "no row for this file: paste it from the rows below and fill its ids"
-			if test != "" {
-				message = test + " has no row: paste it from the rows below and fill its ids"
-			}
-			if extend := c.extendHint(file, level); extend != "" && !hinted[file+"\x00"+level] {
-				hinted[file+"\x00"+level] = true
-				message += "; first check whether it belongs in " + extend
-			}
-			c.add(finding{path: file, message: message, row: fmt.Sprintf("| %s | %s | %s |  |  |", test, file, level)})
 		}
 	}
+}
+
+// missingRow asks for the row of one test; the first missing one of a file names the rows there that already carry
+// ids, which it may belong in.
+func (c *comparison) missingRow(file, test, level string, first bool) finding {
+	message := "no row for this file: paste it from the rows below and fill its ids"
+	if test != "" {
+		message = test + " has no row: paste it from the rows below and fill its ids"
+	}
+	if extend := c.extendHint(file, level); first && extend != "" {
+		message += "; first check whether it belongs in " + extend
+	}
+	return finding{path: file, message: message, row: fmt.Sprintf("| %s | %s | %s |  |  |", test, file, level)}
 }
 
 // extendHint names the rows of one file and level that carry ids: "extend TestA (FR-001), extend TestB (G-2)".
@@ -392,12 +404,8 @@ func (c *comparison) checkFeatures() {
 			c.checkCovered(f.id, f.critical, finding{line: f.line})
 		}
 	}
-	ids := make([]string, 0, len(c.guarantees))
-	for id := range c.guarantees {
-		ids = append(ids, id)
-	}
-	slices.SortFunc(ids, func(a, b string) int { return c.guarantees[a] - c.guarantees[b] })
-	for _, id := range ids {
+	byLine := func(a, b string) int { return c.guarantees[a] - c.guarantees[b] }
+	for _, id := range slices.SortedFunc(maps.Keys(c.guarantees), byLine) {
 		if !listed[id] {
 			c.checkCovered(id, false, finding{path: "README.md", line: c.guarantees[id]})
 		}
@@ -409,7 +417,7 @@ func (c *comparison) checkCovered(id string, critical bool, at finding) {
 	switch {
 	case len(cites) == 0:
 		at.message = fmt.Sprintf("%s has no row: map the test that proves it", id)
-	case critical && !slices.ContainsFunc(cites, func(cite citation) bool { return !cite.run }):
+	case critical && !slices.ContainsFunc(cites, func(level string) bool { return !c.tests.runLevels[level] }):
 		at.message = fmt.Sprintf("%s is critical and only run rows cite it: map a test that proves it", id)
 	default:
 		return
@@ -467,7 +475,7 @@ func (c *comparison) keptProblem(entry keptEntry) string {
 		if c.tests.runLevels[level] {
 			return fmt.Sprintf("%s: %s is a run level; Kept names test levels only", entry.id, level)
 		}
-		if !slices.Contains(c.cited[entry.id], citation{level: level}) {
+		if !slices.Contains(c.cited[entry.id], level) {
 			return fmt.Sprintf("no test row at %s cites %s: remove the level or the entry", level, entry.id)
 		}
 	}
@@ -477,16 +485,7 @@ func (c *comparison) keptProblem(entry keptEntry) string {
 // sortFindings orders findings by map line first, then by path and line.
 func sortFindings(findings []finding) []finding {
 	slices.SortStableFunc(findings, func(a, b finding) int {
-		if (a.path == "") != (b.path == "") {
-			if a.path == "" {
-				return -1
-			}
-			return 1
-		}
-		if a.path != b.path {
-			return strings.Compare(a.path, b.path)
-		}
-		return a.line - b.line
+		return cmp.Or(strings.Compare(a.path, b.path), cmp.Compare(a.line, b.line))
 	})
 	return findings
 }

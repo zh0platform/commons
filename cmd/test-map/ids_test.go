@@ -18,6 +18,7 @@ func TestIDFields(t *testing.T) {
 		{"NFR-010–NFR-012", []string{"NFR-010", "NFR-011", "NFR-012"}},
 		{"NFR-098–NFR-101", []string{"NFR-098", "NFR-099", "NFR-100", "NFR-101"}},
 		{"R-9–R-10", []string{"R-9", "R-10"}},
+		{"R-9 – R-10", []string{"R-9", "R-10"}},
 		{"G-9-G-14", []string{"G-9-G-14"}},
 	}
 	for _, tc := range cases {

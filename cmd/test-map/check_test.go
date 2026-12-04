@@ -142,7 +142,10 @@ func TestCheckFindings(t *testing.T) {
 		{"a critical guarantee not in the README", func(f map[string]string) {
 			replace(f, "TESTS.md", "- **FR-002**: Sign out\n", "- **FR-002**: Sign out\n- **G-5** (critical): Gone\n")
 		}, nil, "G-5 is not a README guarantee"},
-		{"a tracked file deleted on disk", func(f map[string]string) { f[".zap/rules.tsv"] = deleted }, nil,
+		{"a tracked file deleted on disk, named by two rows", func(f map[string]string) {
+			f[".zap/rules.tsv"] = deleted
+			addRow(f, "| zap-full | .zap/rules.tsv | scan | — | — |")
+		}, nil,
 			".zap/rules.tsv is not a regular file"},
 		{"a test file only another platform builds", func(f map[string]string) {
 			f["a/w_test.go"] = "//go:build windows\n\npackage a\n\nimport \"testing\"\n\nfunc TestW(t *testing.T) {}\n"

@@ -30,7 +30,7 @@ func idsOfField(field string) ([]string, error) {
 		}
 		return []string{field}, nil
 	}
-	return expandRange(start, end)
+	return expandRange(strings.TrimSpace(start), strings.TrimSpace(end))
 }
 
 // expandRange counts from start to end by number. A start written with a leading zero keeps its width for every

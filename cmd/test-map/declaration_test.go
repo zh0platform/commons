@@ -53,14 +53,6 @@ runs: fuzz`
 	if !reflect.DeepEqual(got.runLevels, wantRuns) {
 		t.Errorf("runLevels = %v, want %v", got.runLevels, wantRuns)
 	}
-	wantLevels := map[string]bool{"unit": true, "database": true, "model": true, "zap": true, "scan": true, "fuzz": true,
-		"script": true, "host": true, "guard": true}
-	if !reflect.DeepEqual(got.levels, wantLevels) {
-		t.Errorf("levels = %v, want %v", got.levels, wantLevels)
-	}
-	if !reflect.DeepEqual(got.specPrefixes, []string{"FR", "NFR"}) {
-		t.Errorf("specPrefixes = %v", got.specPrefixes)
-	}
 }
 
 func TestDeclarationBlockRejected(t *testing.T) {

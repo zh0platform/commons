@@ -208,23 +208,29 @@ func parseKept(lines []markdownLine) ([]keptEntry, []finding) {
 }
 
 func parseRules(lines []markdownLine) (map[string]int, []finding) {
-	rules := map[string]int{}
+	return readIDBullets(lines, ruleBullet, "", "a Rules bullet reads `- **R-n**` and then the rule", "Rules")
+}
+
+// readIDBullets reads bullets that each carry one id, the form's first group, and returns the line of each. A bullet
+// not in the form and an id listed twice are findings in the file at path ("" for the map).
+func readIDBullets(lines []markdownLine, form *regexp.Regexp, path, formMessage, list string) (map[string]int, []finding) {
+	ids := map[string]int{}
 	var findings []finding
 	for _, line := range lines {
 		if !strings.HasPrefix(line.text, "- ") {
 			continue
 		}
-		parts := ruleBullet.FindStringSubmatch(line.text)
+		parts := form.FindStringSubmatch(line.text)
 		switch {
 		case parts == nil:
-			findings = append(findings, finding{line: line.number, message: "a Rules bullet reads `- **R-n**` and then the rule"})
-		case rules[parts[1]] != 0:
-			findings = append(findings, finding{line: line.number, message: fmt.Sprintf("%s is listed twice in Rules", parts[1])})
+			findings = append(findings, finding{path: path, line: line.number, message: formMessage})
+		case ids[parts[1]] != 0:
+			findings = append(findings, finding{path: path, line: line.number, message: fmt.Sprintf("%s is listed twice in %s", parts[1], list)})
 		default:
-			rules[parts[1]] = line.number
+			ids[parts[1]] = line.number
 		}
 	}
-	return rules, findings
+	return ids, findings
 }
 
 type tableLine struct {
@@ -325,28 +331,13 @@ func readIDCell(cell string) idCell {
 // line starts one, lines indented by two spaces continue it), each with its id in one place:
 // `- **<kind>**: G-n. <promise>`.
 func parseGuarantees(text string) (map[string]int, []finding) {
-	ids := map[string]int{}
-	var findings []finding
+	var entries []markdownLine
 	for _, part := range readMarkdown(text).sections {
-		if part.name != "Guarantees" {
-			continue
-		}
-		for _, line := range part.body {
-			if !strings.HasPrefix(line.text, "- ") {
-				continue
-			}
-			parts := guaranteeEntry.FindStringSubmatch(line.text)
-			switch {
-			case parts == nil:
-				findings = append(findings, finding{path: "README.md", line: line.number, message: "a guarantee entry reads `- **<kind>**: G-n. <promise>`"})
-			case ids[parts[1]] != 0:
-				findings = append(findings, finding{path: "README.md", line: line.number, message: fmt.Sprintf("%s is listed twice in the guarantees", parts[1])})
-			default:
-				ids[parts[1]] = line.number
-			}
+		if part.name == "Guarantees" {
+			entries = append(entries, part.body...)
 		}
 	}
-	return ids, findings
+	return readIDBullets(entries, guaranteeEntry, "README.md", "a guarantee entry reads `- **<kind>**: G-n. <promise>`", "the guarantees")
 }
 
 // specIDs lists the whole ids a specification names, with the members of every range it writes (`A to B`, `A–B`).
