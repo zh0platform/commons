@@ -263,8 +263,7 @@ func runForwarding(args []string, out io.Writer) (int, error) {
 		}
 	}()
 	err := cmd.Wait()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 		return max(exit.ExitCode(), 1), nil // -1: ended by a signal
 	}
 	return 0, err
