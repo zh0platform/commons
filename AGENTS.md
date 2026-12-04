@@ -23,4 +23,6 @@ Run `make fix`, then `make qa`. New or changed tests must also pass `make flake 
   keycloak` tests run with the module's Keycloak (`make keycloak`).
 - A test never skips; a missing server is a setup failure. Wait on a condition with a deadline; end everything a test
   starts in its own cleanup.
-- Each guarantee in the README names the tests that pin it; a change to a promise changes the list in the same commit.
+- Each guarantee in the README carries its id (`G-n`); `TESTS.md` names the tests that pin it, and `make test-map`
+  (part of `make qa`) checks the map against the tests. A change to a test or a promise changes the map in the same
+  commit.

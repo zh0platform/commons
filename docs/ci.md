@@ -31,6 +31,9 @@ them in `checks`, or in `optional` when a pull request skips them by their paths
 cannot affect (a TLA+ model) runs on a pull request that changes the artifact, and on main it is skipped like qa when
 the tree was tested as a pull request head; scope then accepts its skip at that head.
 
+The test map's check runs inside `make qa` in a Go repository; a repository whose qa runs in a container without Go
+adds a job `test-map` and names it in `checks` ([test-map.md](test-map.md), "Running it").
+
 ```yaml
 name: CI
 

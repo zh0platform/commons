@@ -3,6 +3,18 @@
 Versions follow semantic versioning. While the module is `v0`, a breaking change to an exported name is a new minor
 version, noted here for its users.
 
+## v0.10.0
+
+Additive:
+
+- `cmd/test-map`: the check of a repository's test map, `TESTS.md`, against its tests, run with `go run`: every Go
+  test and placed file has its row at its level, every row's test exists, every built feature and README guarantee is
+  covered. Exit status 0 (matches), 1 (findings, a missing map included) or 2 (could not run). The format, the CI forms
+  and examples: docs/test-map.md. README guarantees G-13 (its exit statuses) and G-14 (it reads only inside the
+  repository and starts only git).
+- The README's guarantees carry ids (`G-1` to `G-14`) and name no tests; commons' own `TESTS.md` names them, and
+  `make qa` runs the check (`make test-map`).
+
 ## v0.9.0
 
 Additive:

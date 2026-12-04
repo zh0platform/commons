@@ -25,6 +25,7 @@ code stays in that project until a second one needs the same.
 | `totp` | RFC 6238 codes |
 | `cmd/qa-linux` | the command that runs a repository's `make qa` in a local linux/arm64 container and writes its run record |
 | `cmd/sbom-retention` | the publish step's command: a CycloneDX SBOM per platform manifest, then the image package's retention ([docs/ci.md](docs/ci.md#publishing-sbom-and-retention)) |
+| `cmd/test-map` | the check of a repository's test map, `TESTS.md`, against its tests: every test has its row at its level, every feature and guarantee is covered ([docs/test-map.md](docs/test-map.md)) |
 
 The CI form other repositories follow on GitHub (fixed job names, a push to main that repeats nothing its pull request
 tested, one weekly merge of Dependabot's group pull requests), with its shared action `.github/actions/scope` and
@@ -93,7 +94,8 @@ module of the workspace file with its commit and its own clean or dirty tree, an
 ## Development
 
 `make fix` formats and tidies; `make qa` runs every check: format, vet, lint, `go mod tidy -diff`, the check that no Go,
-YAML, shell, TOML or template file names a product (`make names`), the allow lists and their proof (below), the unit,
+YAML, shell, TOML or template file names a product (`make names`), the allow lists and their proof (below), the test map
+(`TESTS.md` against the tests, `make test-map`; the format is in [docs/test-map.md](docs/test-map.md)), the unit,
 database and Keycloak tests on one stack under the module's own runner (`make tests`; `make unit` and `make keycloak`
 run them apart), the runner as a real process (`make stack`) and govulncheck (`make vuln`). The tests need Docker;
 `make install-betterleaks` installs the pinned scanner the allow-list check runs. `make flake TESTS=<regexp>` repeats
@@ -155,66 +157,49 @@ toolchain (Makefile and `.github/workflows/ci.yml`).
 
 ## Guarantees
 
-- **cleanup**: Runs. A run removes its Compose project (containers, network, volumes, locally built images) and its
+- **cleanup**: G-1. Runs. A run removes its Compose project (containers, network, volumes, locally built images) and its
   folder on every exit it makes itself: the command's end, a command that could not start, a failure before the
   command, a failed start, INT and TERM; each of these is checked for its containers, volumes, networks and built
   images. A failed removal keeps the folder for the next start to find, names the commands that remove the run, and
   answers at least 1 whatever the command's status. Not after a hard kill: what the next start of the same product
   finds on the same Docker daemon, from the same machine and the same temporary folder, it names with its removal
   commands; Docker objects made before the first container and folders under another temporary folder are not found.
-  Tests: `withdb/stack_test.go::TestRunnerRemovesWhatItStartedAndNothingElse`, `withdb/stack_test.go::failed removal`
-- **ownership**: A run changes only the project and folder it created; leftovers of other runs are reported, never
-  removed. Shown across processes, since the package allows one run per process. Tests: `withdb/stack_test.go::TestRunnerRemovesWhatItStartedAndNothingElse`
-- **trust**: Settings. The command gets this run's settings only (its addresses, the DevTools address, passwords and
+- **ownership**: G-2. A run changes only the project and folder it created; leftovers of other runs are reported, never
+  removed. Shown across processes, since the package allows one run per process.
+- **trust**: G-3. Settings. The command gets this run's settings only (its addresses, the DevTools address, passwords and
   certificate material); no inherited setting of another run of the product, no inherited Compose setting and no
-  inherited variable the product refuses reaches it. Tests: `withdb/withdb_test.go::TestInheritedDropsRunnerSettingsComposeAndRefusedVariables`, `withdb/stack_test.go::the command's environment`
-- **trust**: Secrets. The run's passwords and the server key are in no file of the run's folder, in none of the
+  inherited variable the product refuses reaches it.
+- **trust**: G-4. Secrets. The run's passwords and the server key are in no file of the run's folder, in none of the
   module's output (standard error, the services' logs of a failed run included), and in no server log line from
-  provisioning, whatever logging flags a product gives the server. Tests:
-  `withdb/stack_test.go::failed command, secrets kept out`, `withdb/stack_test.go::failed start, statements logged`
-- **trust**: Plaintext. Over TCP without TLS the server admits only the product's plaintext logins (every product login
+  provisioning, whatever logging flags a product gives the server.
+- **trust**: G-5. Plaintext. Over TCP without TLS the server admits only the product's plaintext logins (every product login
   when it lists none), and only on the plaintext-prefix databases; every other connection needs TLS (the
   administrator's socket inside the container is unchanged). The plaintext relay (`NewForwarder`) refuses any other
-  database. Tests:
-  `withdb/withdb_test.go::TestPlaintextRuleNamesItsLogins`,
-  `testdb/testdb_database_test.go::TestPlaintextAdmitsOnlyTheListedLogins`
-- **trust**: Tokens. A stand-in token's protected header is exactly the members its caller stated plus `alg` (and the
+  database.
+- **trust**: G-6. Tokens. A stand-in token's protected header is exactly the members its caller stated plus `alg` (and the
   stand-in's key ID when its own key signs), each replacing a caller's member of that name; nothing adds a `typ`, and
   the caller's header is not changed. The stand-in's private keys never leave it: the key set it generates holds public keys only.
-  Tests: `standin/standin_test.go::TestTokenHeaderIsTheCallersHeader`,
-  `standin/standin_test.go::TestStandInServesAnAccessTokenUser`
-- **ordering**: Realms. The command starts only after each imported realm answered its login form once, so parallel
+- **ordering**: G-7. Realms. The command starts only after each imported realm answered its login form once, so parallel
   first sign-ins to a realm, each in its own browser, all succeed, also when its file declares no HMAC or AES key
-  provider. Tests: `keycloak/keycloak_test.go::TestParallelFirstSignInsToARealm`
-- **cleanup**: Tests. A test database and a relay end with the test that made them: the database is dropped and every
-  connection the relay accepted is closed, also one blocked writing to a server that stopped reading. Tests:
-  `testdb/testdb_database_test.go::TestDatabaseAndRelayEndWithTheirTest`,
-  `testdb/forwarder_test.go::TestRelayToAServerThatStoppedReadingEndsWithItsTest`
-- **error mapping**: Restore programs. `RestoreLikeInfra`'s server-side programs get no rows, so none can fail the
-  restore because it did not read its input; a program that fails fails the test, naming it. Tests:
-  `testdb/testdb_database_test.go::TestServerProgramsAreJudgedByTheirExitStatus`
-- **error mapping**: Run records. A `qa-linux` record says `pass` only for exit status 0, with go test packages
+  provider.
+- **cleanup**: G-8. Tests. A test database and a relay end with the test that made them: the database is dropped and every
+  connection the relay accepted is closed, also one blocked writing to a server that stopped reading.
+- **error mapping**: G-9. Restore programs. `RestoreLikeInfra`'s server-side programs get no rows, so none can fail the
+  restore because it did not read its input; a program that fails fails the test, naming it.
+- **error mapping**: G-10. Run records. A `qa-linux` record says `pass` only for exit status 0, with go test packages
   passed and none failed, on a clean tree; a non-zero exit, a failure go test counted, no package tested, a dirty
   tree (the repository's or a workspace module's) or a tree that changed during the run is recorded with its reason,
-  never as a pass. Tests:
-  `cmd/qa-linux/record_test.go::TestVerdictIsPassOnlyForACleanGreenRun`,
-  `cmd/qa-linux/record_test.go::TestCountsReadGoTestsOwnLines`
-- **cleanup**: Image retention. `sbom-retention` deletes only package versions that no surviving tag reaches and that
+  never as a pass.
+- **cleanup**: G-11. Image retention. `sbom-retention` deletes only package versions that no surviving tag reaches and that
   are older than an hour, judged from the listing and tag list the registry gives; any doubt (a read that fails while its tag is present or
   listed again at the end, a malformed manifest, a tag list missing a tag GitHub lists, a listed version without id,
   name, creation time or a tag list in its container metadata) stops it before it deletes anything.
   Without `-delete` it deletes nothing; `-keep` is at least 3, and with `-delete` the image and package must name one
-  GHCR package. Tests:
-  `cmd/sbom-retention/retention_test.go::TestKeepsTheNewestReleasesWithTheirSBOMsAndRetiresTheNext`,
-  `cmd/sbom-retention/retention_test.go::TestUnreferencedOldVersionsGoAndYoungOnesStay`,
-  `cmd/sbom-retention/retention_test.go::TestPlatformSharedByKeptAndRetiredReleaseIsKept`,
-  `cmd/sbom-retention/retention_test.go::TestTagListMissingAListedTagDeletesNothing`,
-  `cmd/sbom-retention/retention_test.go::TestFailedReadWhoseTagIsPresentStops`,
-  `cmd/sbom-retention/retention_test.go::TestNestedIndexIsFollowed`,
-  `cmd/sbom-retention/retention_test.go::TestMalformedManifestStops`,
-  `cmd/sbom-retention/retention_test.go::TestListingWithoutRequiredFieldsStops`,
-  `cmd/sbom-retention/retention_test.go::TestPlanOnlyNeverCallsTheDeleter`,
-  `cmd/sbom-retention/main_test.go::TestArgumentsThatCannotStart`
-- **trust**: Secrets in commits. A push to main or a pull request fails at the Secrets workflow when a commit since
-  `SCAN_SINCE` adds a secret the scanner recognises, in an added, a modified or a merge commit's file. Tests:
-  `scripts/check-allowlists.sh::probe`
+  GHCR package.
+- **trust**: G-12. Secrets in commits. A push to main or a pull request fails at the Secrets workflow when a commit since
+  `SCAN_SINCE` adds a secret the scanner recognises, in an added, a modified or a merge commit's file.
+- **error mapping**: G-13. Test map. `test-map` exits 0 when `TESTS.md` matches the repository, 1 when it finds a
+  difference (a missing map included), and 2 only when it cannot run (no Git work tree, an unknown argument).
+- **trust**: G-14. Test map reads. `test-map` changes nothing, reads only through tracked paths inside the repository it
+  runs in (a link among them is followed only while it stays inside; one leaving it is a finding), and starts only
+  `git` with fixed arguments, waiting for each git it starts; Git reads its own metadata and configuration as usual.
