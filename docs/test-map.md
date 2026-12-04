@@ -74,7 +74,8 @@ The ids that are built, one bullet each, continued on lines indented by two spac
   project; it needs a covering row at a test level, not only a run row;
 - a README guarantee (`G-n`) appears here only with the mark; every README guarantee counts as built anyway.
 
-An id that is no `G-n` must occur in `spec/REQUIREMENTS.md` or `spec/SPEC.md`, whichever the repository tracks.
+An id that is no `G-n` must occur in `spec/REQUIREMENTS.md` or `spec/SPEC.md`: the check reads each of them the
+repository tracks and takes the ids of both.
 
 ### Tests
 

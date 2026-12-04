@@ -21,7 +21,8 @@ func fixture() map[string]string {
 			"## Kept\n\n| Id | Levels | Reason |\n|---|---|---|\n| FR-001 | unit, database | the database finds the lost row |\n\n" +
 			"## Rules\n\n- **R-1**: the script checks names.\n",
 		"README.md":            "# x\n\n## Guarantees\n\n- **trust**: G-1. Reads only.\n- **cleanup**: G-2. Ends what it starts.\n",
-		"spec/REQUIREMENTS.md": "FR-001 and FR-002 to FR-004.\n",
+		"spec/REQUIREMENTS.md": "FR-001.\n",
+		"spec/SPEC.md":         "FR-002 to FR-004.\n",
 		"a/a_test.go":          "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\n",
 		"a/b_test.go":          "//go:build database\n\npackage a\n\nimport \"testing\"\n\nfunc TestB(t *testing.T) {}\n",
 		"a/helper_test.go":     "package a\n",
@@ -137,7 +138,7 @@ func TestCheckFindings(t *testing.T) {
 			replace(f, "TESTS.md", "| FR-001 | unit, database |", "| FR-007 | unit, database |")
 		}, nil,
 			"FR-007 is not a known id"},
-		{"a feature not in the specification", func(f map[string]string) { f["spec/REQUIREMENTS.md"] = "FR-001.\n" }, nil,
+		{"a feature not in the specification", func(f map[string]string) { delete(f, "spec/SPEC.md") }, nil,
 			"FR-002 is not in spec/REQUIREMENTS.md"},
 		{"a critical guarantee not in the README", func(f map[string]string) {
 			replace(f, "TESTS.md", "- **FR-002**: Sign out\n", "- **FR-002**: Sign out\n- **G-5** (critical): Gone\n")
