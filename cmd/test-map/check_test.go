@@ -118,8 +118,20 @@ func TestCheckFindings(t *testing.T) {
 			replace(f, "TESTS.md", "| TestA | a/a_test.go | unit |", "| TestA | a/a_test.go | database |")
 		}, nil,
 			"the Go reader places it at unit"},
-		{"an empty id cell", func(f map[string]string) { replace(f, "TESTS.md", "| script | R-1 | — |", "| script |  | — |") }, nil,
+		{"an empty id cell beside the only row of a guarantee", func(f map[string]string) { replace(f, "TESTS.md", "| — | G-2 |", "|  | G-2 |") }, nil,
 			"ids not filled"},
+		{"a placed file's row naming a test", func(f map[string]string) {
+			replace(f, "TESTS.md", "|  | scripts/check-x.sh |", "| check | scripts/check-x.sh |")
+		}, nil,
+			"a files line places scripts/check-x.sh, so its row leaves Test empty"},
+		{"a requirement under Guarantees", func(f map[string]string) { replace(f, "TESTS.md", "| FR-001 | — |", "| FR-001 | R-1 |") }, nil,
+			"R-1 belongs in the Requirements column"},
+		{"a row whose file is gone", func(f map[string]string) { addRow(f, "| fuzz | tools/gone.sh | scan | — | — |") }, nil,
+			"tools/gone.sh is not in Git and not on disk"},
+		{"a test file whose constraint does not parse", func(f map[string]string) {
+			f["a/c_test.go"] = "//go:build (database\n\npackage a\n\nimport \"testing\"\n\nfunc TestC(t *testing.T) {}\n"
+			addRow(f, "| TestC | a/c_test.go | unit | FR-001 | — |")
+		}, nil, "a/c_test.go"},
 		{"a Kept level without a test row", func(f map[string]string) {
 			replace(f, "TESTS.md", "| FR-001 | unit, database |", "| FR-002 | unit, database |")
 		}, nil,
@@ -178,12 +190,22 @@ func TestCheckFindings(t *testing.T) {
 	}
 }
 
+// TestCheckNamesTheRowsToExtend wants a missing row to name the rows of tests its file still holds, and no other.
 func TestCheckNamesTheRowsToExtend(t *testing.T) {
 	files := fixture()
 	files["a/a_test.go"] += "func TestC(t *testing.T) {}\n"
 	findings := runCheck(t, files)
 	if len(findings) != 1 || !strings.Contains(printed(findings[0]), "extend TestA (FR-001)") {
 		t.Errorf("check = %v, want the missing row to name TestA's ids to extend", findings)
+	}
+	files = fixture()
+	replace(files, "a/a_test.go", "TestA", "TestZ")
+	var all strings.Builder
+	for _, f := range runCheck(t, files) {
+		all.WriteString(printed(f) + "\n")
+	}
+	if !strings.Contains(all.String(), "TestZ has no row") || strings.Contains(all.String(), "extend") {
+		t.Errorf("check(TestA renamed) =\n%s\nwant TestZ missing, with no test to extend", all.String())
 	}
 }
 

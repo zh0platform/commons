@@ -180,7 +180,7 @@ func parseRows(lines []markdownLine) ([]row, []finding) {
 		case entry.file == "":
 			findings = append(findings, finding{line: line.number, message: "File is empty: every row names the file its test is in"})
 		case seen[key]:
-			findings = append(findings, finding{line: line.number, message: fmt.Sprintf("a second row for %s in %s: one row per test", entry.test, entry.file)})
+			findings = append(findings, finding{line: line.number, message: fmt.Sprintf("a second row for %s: one row per test, or per file a files line places", strings.TrimSpace(entry.test+" in "+entry.file))})
 		default:
 			seen[key] = true
 			rows = append(rows, entry)
@@ -352,14 +352,16 @@ func specIDs(text string) map[string]bool {
 			ids[run] = true
 		}
 	}
-	for _, match := range specRange.FindAllStringSubmatch(text, -1) {
-		members, err := expandRange(match[1], match[2])
-		if err != nil {
-			continue
+	// Each search starts again at the last range's second end, which may begin the next range ("UTF-8 to K-1 to K-3").
+	for rest := text; ; {
+		match := specRange.FindStringSubmatchIndex(rest)
+		if match == nil {
+			return ids
 		}
+		members, _ := expandRange(rest[match[2]:match[3]], rest[match[4]:match[5]])
 		for _, id := range members {
 			ids[id] = true
 		}
+		rest = rest[match[4]:]
 	}
-	return ids
 }

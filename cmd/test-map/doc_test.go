@@ -44,12 +44,12 @@ func repositoryOf(t *testing.T, text string) map[string]string {
 	files := map[string]string{"TESTS.md": text}
 	cited := map[string]bool{}
 	for _, entry := range tests.rows {
-		file := strings.Trim(entry.file, "`")
+		file := entry.file
 		if isGoTestFile(file) {
 			if files[file] == "" {
 				files[file] = tags[entry.level] + "package x\n\nimport \"testing\"\n"
 			}
-			files[file] += "\nfunc " + strings.Trim(entry.test, "`") + "(t *testing.T) {}\n"
+			files[file] += "\nfunc " + entry.test + "(t *testing.T) {}\n"
 		} else {
 			files[file] = "x\n"
 		}

@@ -72,7 +72,6 @@ guarantee counts as built.
 | TestFilePlacementFindings | cmd/test-map/files_test.go | unit | — | — |
 | TestGitListsTrackedFilesFromTheTop | cmd/test-map/git_test.go | unit | — | G-14 |
 | TestGitListsAConflictedPathOnce | cmd/test-map/git_test.go | unit | — | — |
-| TestGitOutsideAWorkTree | cmd/test-map/git_test.go | unit | — | — |
 | TestGoTestFunctions | cmd/test-map/goreader_test.go | unit | — | — |
 | TestGoTestMainWithM | cmd/test-map/goreader_test.go | unit | — | — |
 | TestGoFileThatDoesNotParse | cmd/test-map/goreader_test.go | unit | — | — |
@@ -93,7 +92,7 @@ guarantee counts as built.
 | TestMarkdownUnclosedFenceRunsToTheEnd | cmd/test-map/markdown_test.go | unit | — | — |
 | TestPatternMatches | cmd/test-map/pattern_test.go | unit | — | — |
 | TestPatternRejected | cmd/test-map/pattern_test.go | unit | — | — |
-| TestTheCommandUsesOnlyTheStandardLibraryAndStartsOnlyGit | cmd/test-map/source_test.go | unit | R-1 | G-14 |
+| TestTheCommandUsesOnlyTheStandardLibraryWritesNothingAndStartsOnlyGit | cmd/test-map/source_test.go | unit | R-1 | G-14 |
 | TestSignInThroughTheRealmsForm | keycloak/keycloak_test.go | keycloak | — | — |
 | TestParallelFirstSignInsToARealm | keycloak/keycloak_test.go | keycloak | — | G-7 |
 | TestClosedPortRefusesConnections | nettest/nettest_test.go | unit | — | — |

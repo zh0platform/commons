@@ -233,8 +233,8 @@ func (c *comparison) reportIrregular(file string) bool {
 // compareRow checks one row against the reader that claims its file, then its id cells.
 func (c *comparison) compareRow(entry row) {
 	level, counts := c.rowLevel(entry)
-	ids, filled := c.rowIDs(entry)
-	if !counts || !filled {
+	ids := c.rowIDs(entry)
+	if !counts {
 		return
 	}
 	for _, id := range ids {
@@ -254,8 +254,11 @@ func (c *comparison) rowLevel(entry row) (string, bool) {
 	case !c.repo.tracked[file]:
 		c.add(finding{line: entry.line, message: fmt.Sprintf("%s is not in Git and not on disk: the file was removed; remove the row", file)})
 	case !c.tests.runLevels[entry.level]:
-		runLevels := strings.Join(slices.Sorted(maps.Keys(c.tests.runLevels)), ", ")
-		c.add(finding{line: entry.line, message: fmt.Sprintf("no line places %s and %s is no run level (run levels: %s): add a files line for it, fix the level, or remove the row", file, entry.level, runLevels)})
+		runLevels := "the block names none"
+		if len(c.tests.runLevels) > 0 {
+			runLevels = "run levels: " + strings.Join(slices.Sorted(maps.Keys(c.tests.runLevels)), ", ")
+		}
+		c.add(finding{line: entry.line, message: fmt.Sprintf("no line places %s and %s is no run level (%s): add a files line for it, fix the level, or remove the row", file, entry.level, runLevels)})
 	case entry.test == "":
 		c.add(finding{line: entry.line, message: fmt.Sprintf("a run row names its run in Test: no reader claims %s", file)})
 		return entry.level, true
@@ -290,14 +293,12 @@ func (c *comparison) claimedLevel(entry row, claimed claim) (string, bool) {
 	return "", false
 }
 
-// rowIDs reads both id cells of a row; false when a cell is not filled in yet.
-func (c *comparison) rowIDs(entry row) ([]string, bool) {
+// rowIDs reads both id cells of a row; an empty cell is reported, and the other still counts.
+func (c *comparison) rowIDs(entry row) []string {
 	if entry.requirements.empty || entry.guarantees.empty {
 		c.add(finding{line: entry.line, message: "ids not filled: write the ids this test proves, or — when it pins none"})
-		return nil, false
 	}
-	requirements := c.cellIDs(entry, entry.requirements, false)
-	return append(requirements, c.cellIDs(entry, entry.guarantees, true)...), true
+	return append(c.cellIDs(entry, entry.requirements, false), c.cellIDs(entry, entry.guarantees, true)...)
 }
 
 // cellIDs returns the known ids of one id cell that stand in their column, and reports the others.
@@ -340,15 +341,18 @@ func (c *comparison) known(id string) bool {
 	return slices.ContainsFunc(c.tests.features, func(f feature) bool { return f.id == id })
 }
 
-// reportMissingRows asks for a row for every test and placed file the map lacks.
+// reportMissingRows asks for a row for every test and placed file the map lacks. A placed file any row names has its
+// row: a wrong Test cell there is that row's finding.
 func (c *comparison) reportMissingRows(tracked []string) {
 	rows := map[rowKey]bool{}
+	named := map[string]bool{}
 	for _, entry := range c.tests.rows {
 		rows[rowKey{entry.test, entry.file}] = true
+		named[entry.file] = true
 	}
 	for _, file := range tracked {
 		claimed := c.claims[file]
-		if claimed.reported || len(claimed.tests) == 0 {
+		if claimed.reported || len(claimed.tests) == 0 || (claimed.by == byFilesLine && named[file]) {
 			continue
 		}
 		if strings.ContainsAny(file, "|\n\r") {
@@ -358,7 +362,7 @@ func (c *comparison) reportMissingRows(tracked []string) {
 		first := true
 		for _, test := range claimed.tests {
 			if !rows[rowKey{test, file}] {
-				c.add(c.missingRow(file, test, claimed.level, first))
+				c.add(c.missingRow(file, test, claimed, first))
 				first = false
 			}
 		}
@@ -367,22 +371,23 @@ func (c *comparison) reportMissingRows(tracked []string) {
 
 // missingRow asks for the row of one test; the first missing one of a file names the rows there that already carry
 // ids, which it may belong in.
-func (c *comparison) missingRow(file, test, level string, first bool) finding {
+func (c *comparison) missingRow(file, test string, claimed claim, first bool) finding {
 	message := "no row for this file: paste it from the rows below and fill its ids"
 	if test != "" {
 		message = test + " has no row: paste it from the rows below and fill its ids"
 	}
-	if extend := c.extendHint(file, level); first && extend != "" {
+	if extend := c.extendHint(file, claimed.tests); first && extend != "" {
 		message += "; first check whether it belongs in " + extend
 	}
-	return finding{path: file, message: message, row: fmt.Sprintf("| %s | %s | %s |  |  |", test, file, level)}
+	return finding{path: file, message: message, row: fmt.Sprintf("| %s | %s | %s |  |  |", test, file, claimed.level)}
 }
 
-// extendHint names the rows of one file and level that carry ids: "extend TestA (FR-001), extend TestB (G-2)".
-func (c *comparison) extendHint(file, level string) string {
+// extendHint names the rows of tests the file still holds that carry ids: "extend TestA (FR-001), extend TestB (G-2)".
+// One Go file has one level, so these rows are at the missing test's level.
+func (c *comparison) extendHint(file string, tests []string) string {
 	var hints []string
 	for _, entry := range c.tests.rows {
-		if entry.file != file || entry.level != level {
+		if entry.file != file || entry.test == "" || !slices.Contains(tests, entry.test) {
 			continue
 		}
 		ids := slices.Concat(entry.requirements.fields, entry.guarantees.fields)

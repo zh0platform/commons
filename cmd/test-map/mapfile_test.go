@@ -136,9 +136,9 @@ func TestReadmeGuarantees(t *testing.T) {
 }
 
 func TestSpecIDs(t *testing.T) {
-	spec := "FR-001 and FR-009B; limits NFR-010 to NFR-012, faults H-1–H-3; it applies to E-1 to E-3.\n```\nD-7\n```\nnot-an id: x-\n"
+	spec := "FR-001 and FR-009B; limits NFR-010 to NFR-012, faults H-1–H-3; it applies to E-1 to E-3, from UTF-8 to K-1 to K-3.\n```\nD-7\n```\nnot-an id: x-\n"
 	got := specIDs(spec)
-	for _, id := range []string{"FR-001", "FR-009B", "NFR-010", "NFR-011", "NFR-012", "H-1", "H-2", "H-3", "E-2", "D-7", "not-an"} {
+	for _, id := range []string{"FR-001", "FR-009B", "NFR-010", "NFR-011", "NFR-012", "H-1", "H-2", "H-3", "E-2", "K-2", "D-7", "not-an"} {
 		if !got[id] {
 			t.Errorf("specIDs lacks %s: %v", id, got)
 		}

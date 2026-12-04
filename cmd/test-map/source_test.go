@@ -11,10 +11,10 @@ import (
 	"testing"
 )
 
-// TestTheCommandUsesOnlyTheStandardLibraryAndStartsOnlyGit reads the command's own source: any repository can run it
-// with go run only while every import is the standard library's, and it starts no program but git, with fixed
-// arguments.
-func TestTheCommandUsesOnlyTheStandardLibraryAndStartsOnlyGit(t *testing.T) {
+// TestTheCommandUsesOnlyTheStandardLibraryWritesNothingAndStartsOnlyGit reads the command's own source: any repository
+// can run it with go run only while every import is the standard library's; it calls nothing that writes, and it
+// starts no program but git, with fixed arguments.
+func TestTheCommandUsesOnlyTheStandardLibraryWritesNothingAndStartsOnlyGit(t *testing.T) {
 	names, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +42,15 @@ func TestTheCommandUsesOnlyTheStandardLibraryAndStartsOnlyGit(t *testing.T) {
 	}
 }
 
-// programsStarted lists each exec.Command call of a file as its words; an argument that is not a literal is an error.
+// writing and starting are the standard library's calls that change files or start a program other than through
+// exec.Command.
+var (
+	writing  = []string{"Chmod", "Chown", "Chtimes", "Create", "CreateTemp", "Lchown", "Link", "Mkdir", "MkdirAll", "MkdirTemp", "OpenFile", "Remove", "RemoveAll", "Rename", "Symlink", "Truncate", "WriteFile"}
+	starting = []string{"CommandContext", "Exec", "ForkExec", "StartProcess"}
+)
+
+// programsStarted lists each exec.Command call of a file as its words; an argument that is not a literal, a call that
+// writes or one that starts a program otherwise is an error.
 func programsStarted(t *testing.T, name string, file *ast.File) []string {
 	t.Helper()
 	var started []string
@@ -52,6 +60,9 @@ func programsStarted(t *testing.T, name string, file *ast.File) []string {
 			return true
 		}
 		selector, isSelector := call.Fun.(*ast.SelectorExpr)
+		if isSelector && slices.Contains(slices.Concat(writing, starting), selector.Sel.Name) {
+			t.Errorf("%s calls %s: the command changes nothing and starts git only through exec.Command", name, selector.Sel.Name)
+		}
 		if !isSelector || selector.Sel.Name != "Command" {
 			return true
 		}

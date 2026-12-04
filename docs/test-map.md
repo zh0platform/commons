@@ -15,6 +15,10 @@ README guarantee is covered.
   `cache: false`, then `go run github.com/zh0platform/commons/cmd/test-map@<tag>`. Locally the same command runs with
   the host's Go.
 
+`go run` compiles the command on its first run: about 2 s with an empty build cache, under 0.1 s once it is cached
+(commons' own checkout, Go 1.27.4 in a linux/arm64 container with 12 cores; a runner with fewer cores takes longer,
+and `@<tag>` adds the download of one module).
+
 It takes no argument and checks the repository holding the working directory, from its top. A default checkout is
 enough (it reads the index and the working tree, no history); a sparse one is not. It needs the module proxy and a Go
 at or above commons' `go` line.
@@ -25,8 +29,10 @@ rows ready to paste into the table, then a count; a missing `TESTS.md` is a find
 argument, no Git work tree, Git failing), with the reason on standard error. Under `go run` a caller sees only 0 or
 non-zero: Go reports 2 as 1 and prints `exit status 2`.
 
-What it promises (commons' README): it changes nothing, reads only tracked files inside the repository (a link leaving
-it is a finding, never followed), and starts only `git`, with fixed arguments.
+What it promises (commons' README, G-13 and G-14): it changes nothing, reads only tracked files inside the repository
+(a link among them is followed only while it stays inside; one leaving it is a finding), and starts only `git`, with
+fixed arguments. Git itself reads its own metadata and configuration as usual, as every `git` command in the
+repository does.
 
 ## The format
 
@@ -45,7 +51,8 @@ line (there are no comments at the end of a line).
 - `files <level>: <pattern>`: the files a pattern places at a level, one row each. `!` before the pattern excludes
   from that level only.
 - `runs: <level> ...`: run levels, which hold hand-listed rows of runs no reader sees (a scanner, a fuzzer, a model
-  check).
+  check). A `go` or `files` line may also name a run level: its tests are still found and checked, and their rows
+  count as run rows.
 - `spec: <prefix> ...`: the id prefixes the planned report reads from the specification; checked for form only.
 
 A level name is letters, digits, `_` and `-`; the levels are the ones these lines name.
@@ -74,8 +81,10 @@ The ids that are built, one bullet each, continued on lines indented by two spac
   project; it needs a covering row at a test level, not only a run row;
 - a README guarantee (`G-n`) appears here only with the mark; every README guarantee counts as built anyway.
 
-An id that is no `G-n` must occur in `spec/REQUIREMENTS.md` or `spec/SPEC.md`: the check reads each of them the
-repository tracks and takes the ids of both.
+An id that is no `G-n` must occur in `spec/REQUIREMENTS.md` or `spec/SPEC.md`, as a whole id or as a member of a range
+written there (`NFR-010 to NFR-016`, `H-1–H-3`): the check reads each of the two the repository tracks and takes the
+ids of both. A specification is foreign text, so a range there that these rules cannot expand is skipped. With
+neither file tracked, the Features list is its own source.
 
 ### Tests
 
@@ -88,7 +97,9 @@ One table, `| Test | File | Level | Requirements | Guarantees |`. Who claims a r
 | claimed by no reader | the run's name | a run level |
 
 Requirements and Guarantees hold ids separated by commas, ranges joined by an en dash (`G-9–G-14`, `NFR-010–NFR-016`:
-a leading zero keeps its width), or `—` when the row pins none. `G-n` stands only under Guarantees. An empty cell is a
+a leading zero keeps its width; at most 1,000 members), or `—` when the row pins none. `G-n` stands only under
+Guarantees, and a rule's `R-n` under Requirements. Backticks around Test and File are optional; a pipe never stands
+inside a cell, not even in code. An empty cell is a
 finding ("ids not filled"), so a pasted row stays red until someone fills it. Every id a row names must be known: a
 Features id, a README guarantee or a rule.
 
@@ -251,6 +262,24 @@ findings; a Go file that does not parse is reported once, and its rows are not r
 
 ## The report (planned)
 
-`test-map report [-base <ref>]` will list, without failing: the critical ids with the levels of their test rows; one
-id at one level in several test rows; one id at several levels unless Kept names them; rows pinning nothing; and
-specification ids no Features entry lists. With `-base` it marks what changed since that ref.
+`test-map report [-base <ref>]` will show where tests overlap or are missing; its form is fixed now:
+
+- It exits 0 whatever it finds, and 2 when it cannot start, which includes a map that does not read as the format.
+  Missing rows do not stop it.
+- Plain text. First the critical ids, each with the levels of its test rows; then one count line per kind of
+  candidate; then the candidates: (1) one id at one level in several test rows, (2) one id at several levels unless
+  Kept names those levels, (3) rows pinning nothing, (4) with a base, rows whose base version cited an `R-n` that
+  Rules no longer lists, (5) specification ids no Features entry lists. A disposition cites a line by its key: (1)
+  by (1, id, level), (2) by (2, id), (3) and (4) by (section, Test, File), (5) by (5, id).
+- Run rows never make a test a candidate. A test row that is the only test row of a critical id is never listed as a
+  candidate under any of its ids; it still counts when another row's duplicate is judged.
+- Specification ids for (5) are whole ids of the form `<prefix>-<digits>`, with an optional capital letter, in the
+  two specification files, whose prefix the block's `spec:` line names, else the prefixes of the Features ids that
+  are no `G-n`.
+- `-base <ref>`: the ref is verified first; a ref the clone lacks is reported as that. The ref is resolved to an
+  object id, and only that id reaches `git cat-file blob`. The base report comes from the base tree alone. A base
+  without `TESTS.md`, or whose `TESTS.md` has no `testmap` block, counts as an empty map, so every line is new; a base
+  map with the block that does not read is reported as that. A line is marked when it is new or a row contributing to
+  it changed since the base; critical marks removed since the base are listed.
+- With a ref given, the trust promise reads: it starts only read-only `git` commands, with the ref only after
+  `--end-of-options`.

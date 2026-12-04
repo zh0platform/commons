@@ -56,7 +56,7 @@ func expandRange(start, end string) ([]string, error) {
 	if last <= first {
 		return nil, fmt.Errorf("%s%s%s: the second end must be larger than the first", start, rangeDash, end)
 	}
-	if last-first+1 > maxRangeMembers {
+	if last-first >= maxRangeMembers {
 		return nil, fmt.Errorf("%s%s%s: a range holds at most %d ids", start, rangeDash, end, maxRangeMembers)
 	}
 	width := 0
@@ -66,9 +66,10 @@ func expandRange(start, end string) ([]string, error) {
 	if fmt.Sprintf("%0*d", width, last) != endDigits {
 		return nil, fmt.Errorf("%s%s%s: the end must be written in the start's width (%s-%0*d)", start, rangeDash, end, prefix, width, last)
 	}
+	// Counted up from first, so a range ending at the largest int ends instead of wrapping around.
 	ids := make([]string, 0, last-first+1)
-	for number := first; number <= last; number++ {
-		ids = append(ids, fmt.Sprintf("%s-%0*d", prefix, width, number))
+	for offset := range last - first + 1 {
+		ids = append(ids, fmt.Sprintf("%s-%0*d", prefix, width, first+offset))
 	}
 	return ids, nil
 }

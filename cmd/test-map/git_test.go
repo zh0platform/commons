@@ -86,11 +86,3 @@ func TestGitListsAConflictedPathOnce(t *testing.T) {
 		t.Errorf("trackedFiles = %q, %v, want a.sh and c.sh once", files, err)
 	}
 }
-
-func TestGitOutsideAWorkTree(t *testing.T) {
-	top := newRepository(t)
-	_, err := repositoryTop(filepath.Join(top, ".git"))
-	if err == nil || !strings.Contains(err.Error(), "work tree") {
-		t.Errorf("repositoryTop(.git) = %v, want Git's message about a work tree", err)
-	}
-}

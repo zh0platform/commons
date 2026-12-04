@@ -81,7 +81,11 @@ func opensFence(text string) (marker, info string, ok bool) {
 	if run < 3 {
 		return "", "", false
 	}
-	return trimmed[:run], strings.TrimSpace(trimmed[run:]), true
+	info = strings.TrimSpace(trimmed[run:])
+	if trimmed[0] == '`' && strings.Contains(info, "`") {
+		return "", "", false // a backtick fence's info string holds no backtick: this line starts a code span
+	}
+	return trimmed[:run], info, true
 }
 
 func closesFence(text, marker string) bool {

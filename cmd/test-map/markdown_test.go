@@ -7,7 +7,7 @@ import (
 
 func TestMarkdownFencesHideHeadingsAndBlocks(t *testing.T) {
 	text := "\ufeff# Test map\r\n" +
-		"Prose, then an example of the format:\n" +
+		"```testmap``` in prose is a code span, then an example of the format:\n" +
 		"````markdown\n" +
 		"```testmap\n" +
 		"go unit:\n" +
