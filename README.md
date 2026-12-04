@@ -209,7 +209,7 @@ toolchain (Makefile and `.github/workflows/ci.yml`).
   `cmd/sbom-retention/retention_test.go::TestPlatformSharedByKeptAndRetiredReleaseIsKept`,
   `cmd/sbom-retention/retention_test.go::TestTagListMissingAListedTagDeletesNothing`,
   `cmd/sbom-retention/retention_test.go::TestFailedReadWhoseTagIsPresentStops`,
-  `cmd/sbom-retention/retention_test.go::TestListingWithoutAnIDOrCreationTimeStops`,
+  `cmd/sbom-retention/retention_test.go::TestListingWithoutAnIDNameOrCreationTimeStops`,
   `cmd/sbom-retention/retention_test.go::TestPlanOnlyNeverCallsTheDeleter`,
   `cmd/sbom-retention/main_test.go::TestArgumentsThatCannotStart`
 - **trust**: Secrets in commits. A push to main or a pull request fails at the Secrets workflow when a commit since
