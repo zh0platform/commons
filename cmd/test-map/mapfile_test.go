@@ -84,6 +84,7 @@ func TestMapFormatFindings(t *testing.T) {
 		{"unclosed block", "```\n\n## Features", "\n## Features", "not closed"},
 		{"bad block line", "runs: scan\n", "levels: scan\n", "not a line of the block"},
 		{"no Tests", "## Tests\n", "## Rows\n", "no `## Tests` section"},
+		{"Tests without a table", "## Tests\n", "## Tests\n\nNone yet.\n\n## Rows\n", "`## Tests` holds no table"},
 		{"section twice", "## Kept\n", "## Rules\n", "`## Rules` appears twice"},
 		{"bad bullet", "- **FR-001**: Sign in\n", "- FR-001: Sign in\n", "a Features bullet reads"},
 		{"misplaced mark", "- **FR-001**: Sign in\n", "- **FR-001**: Sign in (critical)\n", "(critical)"},

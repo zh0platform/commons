@@ -16,7 +16,7 @@ func fileLinesOf(t *testing.T, block string) []fileLine {
 }
 
 func TestFilePlacement(t *testing.T) {
-	lines := fileLinesOf(t, "files host: test/**/*_test.dart\nfiles host: !test/guards/**\nfiles guard: test/guards/**/*_test.dart\nfiles script: scripts/check-{a,b}.sh")
+	lines := fileLinesOf(t, "files host: test/**/*_test.dart\nfiles host: !test/guards/**\nfiles host: !test/guards/g_test.dart\nfiles guard: test/guards/**/*_test.dart\nfiles script: scripts/check-{a,b}.sh")
 	tracked := []string{"test/a_test.dart", "test/x/b_test.dart", "test/guards/g_test.dart", "test/helper.dart", "scripts/check-a.sh", "lib/a.dart"}
 	placed, findings := placeFiles(lines, tracked)
 	want := map[string]string{"test/a_test.dart": "host", "test/x/b_test.dart": "host", "test/guards/g_test.dart": "guard", "scripts/check-a.sh": "script"}

@@ -99,8 +99,10 @@ func parseMap(text string) (testMap, []finding) {
 			sections[part.name] = part
 		}
 	}
-	if _, ok := sections["Tests"]; !ok {
+	if tests, ok := sections["Tests"]; !ok {
 		findings = append(findings, finding{line: 1, message: "no `## Tests` section: the rows go in its table"})
+	} else if !slices.ContainsFunc(tests.body, func(line markdownLine) bool { return strings.HasPrefix(strings.TrimSpace(line.text), "|") }) {
+		findings = append(findings, finding{line: tests.line, message: "`## Tests` holds no table: write the header `| " + testsHeader + " |` and its separator row"})
 	}
 	var more []finding
 	tests.features, more = parseFeatures(sections["Features"].body)

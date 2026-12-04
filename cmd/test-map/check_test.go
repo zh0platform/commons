@@ -80,6 +80,15 @@ func TestCheckFindings(t *testing.T) {
 		}, []string{"tools/fuzz.sh"}, "not in Git: stage it with git add"},
 		{"a run row in a file the Go reader claims", func(f map[string]string) { addRow(f, "| fuzz | a/helper_test.go | scan | — | G-2 |") }, nil,
 			"the Go reader claims a/helper_test.go"},
+		{"a Go row without its test name", func(f map[string]string) { addRow(f, "|  | a/a_test.go | unit | FR-002 | — |") }, nil,
+			"a row for a/a_test.go names its test"},
+		{"a mistyped run level", func(f map[string]string) { addRow(f, "| smoke | .zap/rules.tsv | scna | — | G-2 |") }, nil,
+			"scna is no run level (run levels: scan)"},
+		{"a file name a row cannot hold", func(f map[string]string) { f["scripts/check-a|b.sh"] = "" }, nil,
+			"scripts/check-a|b.sh: its name holds a pipe or a line break"},
+		{"a test file for another platform by its name", func(f map[string]string) {
+			f["a/w_windows_test.go"] = "package a\n\nimport \"testing\"\n\nfunc TestW(t *testing.T) {}\n"
+		}, nil, "builds under no go line (its file name's platform suffix)"},
 		{"a per-file row no line places", func(f map[string]string) {
 			f["docs/x.sh"] = ""
 			addRow(f, "|  | docs/x.sh | script | R-1 | — |")

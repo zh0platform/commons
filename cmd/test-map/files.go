@@ -33,19 +33,28 @@ func placeFiles(lines []fileLine, tracked []string) (map[string]string, []findin
 			levelFiles[line.level][file] = true
 		}
 	}
+	// Every exclude is judged against its level's positive matches, so their order does not matter.
+	excluded := map[string]map[string]bool{}
 	for index, line := range lines {
 		if !line.exclude {
 			continue
 		}
-		removed := 0
+		if excluded[line.level] == nil {
+			excluded[line.level] = map[string]bool{}
+		}
+		removes := false
 		for _, file := range matchedBy[index] {
 			if levelFiles[line.level][file] {
-				delete(levelFiles[line.level], file)
-				removed++
+				excluded[line.level][file], removes = true, true
 			}
 		}
-		if removed == 0 {
+		if !removes {
 			findings = append(findings, finding{line: line.line, message: fmt.Sprintf("!%s removes nothing from level %s: remove the exclude", line.text, line.level)})
+		}
+	}
+	for level, files := range excluded {
+		for file := range files {
+			delete(levelFiles[level], file)
 		}
 	}
 	placed := map[string]string{}

@@ -191,7 +191,7 @@ func buildConstraint(src string) string {
 			return line
 		}
 	}
-	return "no constraint"
+	return "its file name's platform suffix"
 }
 
 func (c *comparison) placeFiles(tracked []string) {
@@ -225,6 +225,8 @@ func (c *comparison) rowLevel(entry row) (string, bool) {
 	switch {
 	case c.reported[file]:
 		return entry.level, true
+	case isGoTestFile(file) && c.repo.tracked[file] && entry.test == "":
+		c.add(finding{line: entry.line, message: fmt.Sprintf("a row for %s names its test: the Go reader claims the file and lists its tests one row each", file)})
 	case isGoTestFile(file) && c.repo.tracked[file]:
 		found := c.goFiles[file]
 		if !slices.Contains(found.tests, entry.test) {
@@ -247,7 +249,7 @@ func (c *comparison) rowLevel(entry row) (string, bool) {
 	case !c.repo.tracked[file]:
 		c.add(finding{line: entry.line, message: fmt.Sprintf("%s is not in Git and not on disk: the file was removed; remove the row", file)})
 	case !c.tests.runLevels[entry.level]:
-		c.add(finding{line: entry.line, message: fmt.Sprintf("no line places %s: add a files line for it, or remove the row", file)})
+		c.add(finding{line: entry.line, message: fmt.Sprintf("no line places %s and %s is no run level (run levels: %s): add a files line for it, fix the level, or remove the row", file, entry.level, strings.Join(c.runLevels(), ", "))})
 	case entry.test == "":
 		c.add(finding{line: entry.line, message: fmt.Sprintf("a run row names its run in Test: no reader claims %s", file)})
 		return entry.level, true
@@ -258,6 +260,15 @@ func (c *comparison) rowLevel(entry row) (string, bool) {
 		return entry.level, true
 	}
 	return "", false
+}
+
+func (c *comparison) runLevels() []string {
+	var levels []string
+	for level := range c.tests.runLevels {
+		levels = append(levels, level)
+	}
+	slices.Sort(levels)
+	return levels
 }
 
 func (c *comparison) checkLevel(entry row, derived, by string) {
@@ -326,6 +337,10 @@ func (c *comparison) reportMissingRows(tracked []string) {
 		if isGo {
 			level, tests = found.level, found.tests
 		} else if level == "" || c.reported[file] {
+			continue
+		}
+		if strings.ContainsAny(file, "|\n\r") {
+			c.add(finding{path: file, message: "its name holds a pipe or a line break, which a table row cannot hold: rename the file"})
 			continue
 		}
 		for _, test := range tests {
