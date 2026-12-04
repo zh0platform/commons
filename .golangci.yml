@@ -38,17 +38,17 @@ linters:
         - name: exported
   exclusions:
     rules:
-      # The runner's purpose is to run the product's command and Compose, qa-linux's to run git, go and docker; its tests
-      # run the runner.
+      # The runner's purpose is to run the product's command and Compose, qa-linux's to run git, go and docker,
+      # sbom-retention's to run oras, trivy and gh on validated arguments; its tests run the runner.
       - linters:
           - gosec
-        path: (^withdb/|^cmd/qa-linux/|_test\.go$)
+        path: (^withdb/|^cmd/qa-linux/|^cmd/sbom-retention/|_test\.go$)
         text: (G204|G702)
-      # A realm file, qa-linux's go.mod and run log, and the module's own files are read from paths the test, the product
-      # or the command names.
+      # A realm file, qa-linux's go.mod and run log, sbom-retention's SBOM file under RUNNER_TEMP, and the module's own
+      # files are read from paths the test, the product or the command names.
       - linters:
           - gosec
-        path: (^keycloak/keycloak\.go$|^cmd/qa-linux/|_test\.go$)
+        path: (^keycloak/keycloak\.go$|^cmd/qa-linux/|^cmd/sbom-retention/|_test\.go$)
         text: (G304|G703)
       # The stack test's stand-in for docker is a command, so it needs its execute bit.
       - linters:

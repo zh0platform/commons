@@ -218,3 +218,68 @@ jobs:
 The group branch expression is the caller's: Dependabot names a group branch `dependabot/<ecosystem>/<group>-<hash>`
 (with the directory between them when it is not `/`) and a grouped security update
 `dependabot/<ecosystem>/group-security-<ecosystem>-<hash>`.
+
+## Publishing: SBOM and retention
+
+A repository that publishes a private image to GHCR ends its publish job with one command, after it pushed one
+multi-platform index for the commit and checked it:
+
+```yaml
+      - uses: actions/setup-go@<full commit SHA> # v<release>
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: SBOM and retention
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          make install-trivy install-oras
+          go run github.com/zh0platform/commons/cmd/sbom-retention -image "$IMAGE" -package "$PACKAGE" \
+            -digest "$digest" -keep 15 -delete
+```
+
+`$IMAGE` is `ghcr.io/<owner>/<name>`, `$PACKAGE` `orgs/<owner>/packages/container/<name>` (`users/…` for a personal
+account; a `/` in the name written `%2F`), `$digest` the index the job pushed. The job needs `packages: write`. A
+module that imports no commons package keeps the requirement with a `tool` line (`go get -tool
+github.com/zh0platform/commons/cmd/sbom-retention`). A project without `go.mod` can run
+`go run github.com/zh0platform/commons/cmd/sbom-retention@<tag>`; untested until a template uses it.
+
+**What it does.** For each platform manifest of the index: when ORAS finds no CycloneDX referrer, Trivy writes one
+from the pushed manifest into `RUNNER_TEMP`, the command checks that it describes that manifest with its Go modules and
+Debian packages, and ORAS attaches it under the fallback tag `sha256-<hex>` (GHCR has no referrers API). An SBOM is
+never replaced. Then retention, whatever the SBOMs did: it keeps the newest `-keep` releases (versions whose tags are
+all 40-hex commit SHAs) and everything a surviving tag reaches, read from the registry's own tag list (platform
+manifests, SBOMs and their fallback indexes), deletes nothing younger than an hour, and stops before deleting anything
+when in doubt (a read that fails while its tag exists, a malformed manifest, a tag list without a tag GitHub lists, a
+listed version without id or creation time). A tag that appears during the run deletes nothing. Every line goes to
+standard output, prefixed `sbom:` or `retention:`.
+
+**Exit status.** 0: every platform has an SBOM and retention finished. 1: a platform has no SBOM (the last line names
+it; rerun the job) or retention stopped; retention runs either way. 2: it could not start, so nothing was attached or
+deleted: a bad flag, a missing tool or `RUNNER_TEMP`, an index it cannot read, or one that breaks the platform rule.
+Under `go run` every failure reaches the shell as 1, and Go prints the command's own status after its last line.
+
+**What the consumer provides.** `bin/oras` and `bin/trivy` in the top folder, pinned and installed by its own
+Makefile (tested with ORAS 1.4.0 and Trivy 0.76.2; moving either pin is rechecked on the first publish), `gh` on the
+runner, `GH_TOKEN`, and registry credentials in `DOCKER_CONFIG` (`docker/login-action` writes them).
+
+**Preconditions.**
+
+- One multi-platform index per run, built with `--provenance=false`: each entry a platform manifest with a plain `os`
+  and `architecture`, each architecture once. A single-platform digest or an attestation entry is refused (status 2).
+- A Go binary on a Debian-family base (such as `distroless/static-debian13`); another base fails the content check on
+  its first publish.
+- Release tags are the full lowercase commit SHA. Short SHAs or version tags are stray tags: kept forever, with what
+  they reach.
+- With `-delete`, `-image` and `-package` name the same GHCR package; otherwise status 2. Retention walks the tags of
+  one and deletes in the other, and a job token may delete in every package linked to its repository.
+- The publish job has `concurrency` per commit and a time limit well under an hour, so a parallel run's push is younger
+  than the hour retention never touches.
+- Never move a tag by hand and attach nothing by hand; rerun only a recent failed publish (one whose image was already
+  retired rebuilds it under a new digest). A stray tag retention cannot read stops every run until a person removes it.
+
+**Deriving `-keep`.** The storage limit divided by one release's distinct compressed size, with room left: for example
+500 MB of private package storage on GitHub Free and an image of 10 MB give at most 50; 15 uses 150 MB. The floor is
+3: whatever `-keep` says, the newest three releases stay (the newest, the one before it as the usual rollback target,
+and one more). A consumer's first run goes without `-delete`: its log shows the plan (`would delete` lines and
+`kept <n> releases (-keep N)`), and deleting is switched on once the plan is right.

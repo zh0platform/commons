@@ -238,11 +238,10 @@ type child struct {
 
 // childrenOf returns an index's entries, recognised by its manifests list (the media type is optional); a manifest
 // without one has none. Anything that does not read as such stops retention: what it reaches would be unknown.
-func childrenOf(ref string, raw []byte) ([]child, error) {
-	malformed := func(what string) error { return fmt.Errorf("cannot read %s (%s)", ref, what) }
+func childrenOf(raw []byte) ([]child, error) {
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
-		return nil, malformed("not a JSON object")
+		return nil, errors.New("not a JSON object")
 	}
 	list, ok := doc["manifests"]
 	if !ok {
@@ -250,7 +249,7 @@ func childrenOf(ref string, raw []byte) ([]child, error) {
 	}
 	var entries []json.RawMessage
 	if err := json.Unmarshal(list, &entries); err != nil || entries == nil {
-		return nil, malformed("its manifests are not a list")
+		return nil, errors.New("its manifests are not a list")
 	}
 	children := make([]child, 0, len(entries))
 	for _, entry := range entries {
@@ -260,7 +259,7 @@ func childrenOf(ref string, raw []byte) ([]child, error) {
 			Platform  json.RawMessage
 		}
 		if err := json.Unmarshal(entry, &e); err != nil || !digestForm.MatchString(e.Digest) || e.MediaType == nil {
-			return nil, malformed("its manifests are not descriptors with a digest and a media type")
+			return nil, errors.New("its manifests are not descriptors with a digest and a media type")
 		}
 		c := child{Digest: e.Digest, MediaType: *e.MediaType}
 		var p struct{ OS, Architecture string }
@@ -348,9 +347,9 @@ func (w *walk) reach(digest string, raw []byte) error {
 		return nil
 	}
 	w.wanted[digest] = true
-	children, err := childrenOf(digest, raw)
+	children, err := childrenOf(raw)
 	if err != nil {
-		return err
+		return fmt.Errorf("cannot read %s (%w)", digest, err)
 	}
 	w.children[digest] = children
 	for _, c := range children {
