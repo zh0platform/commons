@@ -91,11 +91,11 @@ func (r retention) run(store packageStore, log func(string)) error {
 	var valid []version
 	seen, listed := map[int64]bool{}, map[string]bool{}
 	for _, v := range listing {
-		listed[v.Name] = true
 		if seen[v.ID] {
 			continue
 		}
 		seen[v.ID] = true
+		listed[v.Name] = true
 		if digestForm.MatchString(v.Name) {
 			valid = append(valid, v)
 		} else {
@@ -177,6 +177,11 @@ func (r retention) run(store packageStore, log func(string)) error {
 	secondTags, err := store.listTags()
 	if err != nil {
 		return fmt.Errorf("retention: %w; nothing deleted", err)
+	}
+	for _, t := range w.skipped {
+		if slices.Contains(secondTags, t) {
+			return fmt.Errorf("retention: cannot read %s (its read failed, and the last tag list has it); nothing deleted", t)
+		}
 	}
 	if slices.ContainsFunc(secondTags, func(t string) bool { return !w.tags[t] }) {
 		log("::warning::retention: a tag appeared during the run (another writer is active); nothing deleted")
@@ -279,6 +284,7 @@ type walk struct {
 	visited  map[string]bool
 	children map[string][]child
 	digestOf map[string]string // tag to the digest of what was read under it
+	skipped  []string          // tags whose read failed while a tag list no longer had them
 }
 
 func newWalk(tags []string, store packageStore, log func(string)) *walk {
@@ -317,6 +323,7 @@ func (w *walk) visit(tag string) error {
 			return fmt.Errorf("cannot read %s (%w)", tag, err)
 		}
 		w.log(fmt.Sprintf("retention: skipped %s: it is gone (a parallel run removed it)", tag))
+		w.skipped = append(w.skipped, tag)
 		return nil
 	}
 	digest := digestFor(raw)
@@ -326,12 +333,15 @@ func (w *walk) visit(tag string) error {
 
 // want marks an index entry; one declared as an index is read and followed.
 func (w *walk) want(c child) error {
-	if w.wanted[c.Digest] {
-		return nil
-	}
 	if !indexTypes[c.MediaType] {
+		if w.wanted[c.Digest] {
+			return nil
+		}
 		w.wanted[c.Digest] = true
 		return w.followFallback(c.Digest)
+	}
+	if _, read := w.children[c.Digest]; read {
+		return nil
 	}
 	raw, err := w.store.read(c.Digest)
 	if err != nil {
@@ -340,9 +350,10 @@ func (w *walk) want(c child) error {
 	return w.reach(c.Digest, raw)
 }
 
-// reach marks a digest whose content was read, and what its entries reach.
+// reach marks a digest whose content was read, and what its entries reach. Its children are recorded before they are
+// followed, so a cycle ends; a digest marked earlier without being read is followed now.
 func (w *walk) reach(digest string, raw []byte) error {
-	if w.wanted[digest] {
+	if _, read := w.children[digest]; read {
 		return nil
 	}
 	w.wanted[digest] = true
@@ -401,8 +412,8 @@ func (w *walk) sbomStates(index string) string {
 }
 
 // parseListing reads GitHub's listing, one JSON version per line (gh api --jq '.[]'). Every version needs a positive
-// id, a name and an RFC 3339 created_at: without them its identity or age is unknown, so retention may not start. A
-// missing or null tag list reads as no tags.
+// id, a name, an RFC 3339 created_at and a metadata.container object: without them its identity, age or tags are
+// unknown, so retention may not start. A missing or null tag list reads as no tags.
 func parseListing(raw []byte) ([]version, error) {
 	var versions []version
 	for i, line := range bytes.Split(bytes.TrimSpace(raw), []byte("\n")) {
@@ -413,7 +424,7 @@ func parseListing(raw []byte) ([]version, error) {
 			ID        int64
 			Name      string
 			CreatedAt string `json:"created_at"`
-			Metadata  struct{ Container struct{ Tags []string } }
+			Metadata  *struct{ Container *struct{ Tags []string } }
 		}
 		if err := json.Unmarshal(line, &v); err != nil {
 			return nil, fmt.Errorf("GitHub's listing line %d is not a version (%w)", i+1, err)
@@ -427,6 +438,9 @@ func parseListing(raw []byte) ([]version, error) {
 		created, err := time.Parse(time.RFC3339, v.CreatedAt)
 		if err != nil {
 			return nil, fmt.Errorf("GitHub's listing has version %d without a valid created_at", v.ID)
+		}
+		if v.Metadata == nil || v.Metadata.Container == nil {
+			return nil, fmt.Errorf("GitHub's listing has version %d without metadata.container", v.ID)
 		}
 		versions = append(versions, version{ID: v.ID, Name: v.Name, Created: created, Tags: v.Metadata.Container.Tags})
 	}

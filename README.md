@@ -200,8 +200,9 @@ toolchain (Makefile and `.github/workflows/ci.yml`).
   `cmd/qa-linux/record_test.go::TestVerdictIsPassOnlyForACleanGreenRun`,
   `cmd/qa-linux/record_test.go::TestCountsReadGoTestsOwnLines`
 - **cleanup**: Image retention. `sbom-retention` deletes only package versions that no surviving tag reaches and that
-  are older than an hour, judged from the listing and tag list the registry gives; any doubt (a read that fails while its tag is present, a malformed manifest, a tag list
-  missing a tag GitHub lists, a listed version without id, name or creation time) stops it before it deletes anything.
+  are older than an hour, judged from the listing and tag list the registry gives; any doubt (a read that fails while its tag is present or
+  listed again at the end, a malformed manifest, a tag list missing a tag GitHub lists, a listed version without id,
+  name, creation time or container metadata) stops it before it deletes anything.
   Without `-delete` it deletes nothing; `-keep` is at least 3, and with `-delete` the image and package must name one
   GHCR package. Tests:
   `cmd/sbom-retention/retention_test.go::TestKeepsTheNewestReleasesWithTheirSBOMsAndRetiresTheNext`,
@@ -209,7 +210,9 @@ toolchain (Makefile and `.github/workflows/ci.yml`).
   `cmd/sbom-retention/retention_test.go::TestPlatformSharedByKeptAndRetiredReleaseIsKept`,
   `cmd/sbom-retention/retention_test.go::TestTagListMissingAListedTagDeletesNothing`,
   `cmd/sbom-retention/retention_test.go::TestFailedReadWhoseTagIsPresentStops`,
-  `cmd/sbom-retention/retention_test.go::TestListingWithoutAnIDNameOrCreationTimeStops`,
+  `cmd/sbom-retention/retention_test.go::TestNestedIndexIsFollowed`,
+  `cmd/sbom-retention/retention_test.go::TestMalformedManifestStops`,
+  `cmd/sbom-retention/retention_test.go::TestListingWithoutRequiredFieldsStops`,
   `cmd/sbom-retention/retention_test.go::TestPlanOnlyNeverCallsTheDeleter`,
   `cmd/sbom-retention/main_test.go::TestArgumentsThatCannotStart`
 - **trust**: Secrets in commits. A push to main or a pull request fails at the Secrets workflow when a commit since

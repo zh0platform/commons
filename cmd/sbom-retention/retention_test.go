@@ -43,6 +43,8 @@ type fakeRegistry struct {
 	attempts     []string
 	failRead     map[string]bool
 	vanishOnRead map[string]bool
+	relistMisses string // its read fails, and the tag list right after it omits it
+	missPending  bool
 	failDelete   map[string]error
 	listedTwice  map[string]bool
 	unlisted     map[string]bool
@@ -164,10 +166,11 @@ func (r *fakeRegistry) listTags() ([]string, error) {
 	r.tagReads++
 	var out []string
 	for tag := range r.tags {
-		if !r.hidden[tag] {
+		if !r.hidden[tag] && (!r.missPending || tag != r.relistMisses) {
 			out = append(out, tag)
 		}
 	}
+	r.missPending = false
 	slices.Sort(out)
 	if r.lateTag != "" && r.tagReads > 1 {
 		out = append(out, r.lateTag)
@@ -185,6 +188,10 @@ func (r *fakeRegistry) read(ref string) ([]byte, error) {
 		return nil, errors.New("not found")
 	}
 	if r.failRead[ref] {
+		return nil, errors.New("unreadable")
+	}
+	if ref == r.relistMisses {
+		r.missPending = true
 		return nil, errors.New("unreadable")
 	}
 	raw, ok := r.blobs[digest]
@@ -366,15 +373,28 @@ func TestStrayAndMixedTagsAreRoots(t *testing.T) {
 }
 
 func TestNestedIndexIsFollowed(t *testing.T) {
-	reg := registry(t)
-	inner := reg.release("inner", aged, true, ociIndexType)
-	delete(reg.tags, commitTag("inner"))
-	reg.versions[len(reg.versions)-1].Tags = nil
-	reg.put(descriptor{"mediaType": ociIndexType, "manifests": []descriptor{{"mediaType": ociIndexType, "digest": inner}}},
-		aged, "outer")
-	log, _ := reg.run(reg.release("new", young, true, ociIndexType), 15, true)
-	if len(reg.deleted) > 0 {
-		t.Errorf("deleted %q: %q", reg.deleted, log)
+	for _, tc := range []struct {
+		name, entryType string
+		innerTagged     bool
+	}{
+		{"declared as an index", ociIndexType, false},
+		// The tag "0" sorts first, so the entry is met before the inner index's own release tag is read.
+		{"also tagged, met first under a manifest entry", manifestType, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reg := registry(t)
+			inner := reg.release("inner", aged, true, ociIndexType)
+			if !tc.innerTagged {
+				delete(reg.tags, commitTag("inner"))
+				reg.versions[len(reg.versions)-1].Tags = nil
+			}
+			reg.put(descriptor{"mediaType": ociIndexType, "manifests": []descriptor{{"mediaType": tc.entryType, "digest": inner}}},
+				aged, "0")
+			log, _ := reg.run(reg.release("new", young, true, ociIndexType), 15, true)
+			if len(reg.deleted) > 0 {
+				t.Errorf("deleted %q: %q", reg.deleted, log)
+			}
+		})
 	}
 }
 
@@ -420,9 +440,12 @@ func TestFailedReadWhoseTagIsPresentStops(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		ref  func(inner string) string
+		fail func(reg *fakeRegistry, ref string)
 	}{
-		{"tag", func(string) string { return commitTag("c05") }},
-		{"index under an index", func(inner string) string { return inner }},
+		{"tag", func(string) string { return commitTag("c05") }, failRead},
+		{"index under an index", func(inner string) string { return inner }, failRead},
+		{"tag the next tag list misses", func(string) string { return commitTag("c05") },
+			func(reg *fakeRegistry, ref string) { reg.relistMisses = ref }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reg := registry(t)
@@ -430,7 +453,7 @@ func TestFailedReadWhoseTagIsPresentStops(t *testing.T) {
 			inner := reg.put(descriptor{"mediaType": ociIndexType, "manifests": []any{}}, aged)
 			reg.put(descriptor{"mediaType": ociIndexType, "manifests": []descriptor{{"mediaType": ociIndexType, "digest": inner}}},
 				aged, "outer")
-			reg.failRead[tc.ref(inner)] = true
+			tc.fail(reg, tc.ref(inner))
 			log, err := reg.run(old[15], 15, true)
 			if err == nil || len(reg.deleted) > 0 {
 				t.Errorf("run = %v, deleted %q, want a stop and nothing deleted", err, reg.deleted)
@@ -441,6 +464,8 @@ func TestFailedReadWhoseTagIsPresentStops(t *testing.T) {
 		})
 	}
 }
+
+func failRead(reg *fakeRegistry, ref string) { reg.failRead[ref] = true }
 
 func TestMalformedManifestStops(t *testing.T) {
 	zero := "sha256:" + strings.Repeat("0", 64)
@@ -557,15 +582,11 @@ func TestVersionWhoseNameIsNotADigestIsKeptWithAWarning(t *testing.T) {
 	reg := registry(t)
 	reg.put(descriptor{"odd": 1}, aged)
 	reg.versions[len(reg.versions)-1].Name = "odd"
-	reg.put(descriptor{"null": 1}, aged)
-	reg.versions[len(reg.versions)-1].Name = ""
-	reg.versions[len(reg.versions)-1].Tags = nil
 	log, err := reg.run(reg.release("new", young, true, ociIndexType), 15, true)
 	if err != nil || len(reg.deleted) > 0 {
 		t.Errorf("run = %v, deleted %q, want nil and nothing", err, reg.deleted)
 	}
-	assertLines(t, log, `::warning::retention: version 1 is named "odd", not a digest; kept`,
-		`::warning::retention: version 2 is named "", not a digest; kept`)
+	assertLines(t, log, `::warning::retention: version 1 is named "odd", not a digest; kept`)
 }
 
 func TestUnreferencedOldVersionsGoAndYoungOnesStay(t *testing.T) {
@@ -646,7 +667,7 @@ func TestPlanOnlyNeverCallsTheDeleter(t *testing.T) {
 	}
 }
 
-func TestListingWithoutAnIDNameOrCreationTimeStops(t *testing.T) {
+func TestListingWithoutRequiredFieldsStops(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	for _, tc := range []struct{ name, line, want string }{
 		{"no creation time", `{"id": 7, "name": "` + digest + `"}`, "GitHub's listing has version 7 without a valid created_at"},
@@ -662,6 +683,10 @@ func TestListingWithoutAnIDNameOrCreationTimeStops(t *testing.T) {
 		{"not JSON", `{"id": 7`, "GitHub's listing line 1 is not a version"},
 		{"metadata not an object", `{"id": 7, "name": "` + digest + `", "created_at": "2026-12-01T00:00:00Z", "metadata": "x"}`,
 			"GitHub's listing line 1 is not a version"},
+		{"metadata null", `{"id": 7, "name": "` + digest + `", "created_at": "2026-12-01T00:00:00Z", "metadata": null}`,
+			"GitHub's listing has version 7 without metadata.container"},
+		{"container null", `{"id": 7, "name": "` + digest + `", "created_at": "2026-12-01T00:00:00Z", "metadata": {"container": null}}`,
+			"GitHub's listing has version 7 without metadata.container"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := parseListing([]byte(tc.line + "\n")); err == nil || !strings.HasPrefix(err.Error(), tc.want) {
