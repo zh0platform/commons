@@ -97,3 +97,11 @@ func TestReadTextStopsAtANulByteInTheProbe(t *testing.T) {
 		t.Errorf("ReadText(late) = %d bytes, %v, want all %d: the NUL lies past the probe", len(text), err, len(late))
 	}
 }
+
+// A failed command's error is one line, however many lines it wrote on standard error (G-15).
+func TestGitErrorIsOneLine(t *testing.T) {
+	_, err := Git(exec.Command("sh", "-c", "printf 'fatal: one\\r\\nhint: two\\n' >&2; exit 1"))
+	if err == nil || err.Error() != "git -c: fatal: one hint: two" {
+		t.Errorf("Git(two lines on stderr) = %q, want them on one line", err)
+	}
+}

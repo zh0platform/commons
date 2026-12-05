@@ -41,6 +41,7 @@ func TestMarkersInComments(t *testing.T) {
 	}{
 		{"a marker over two lines after a sentence", "a.ts", "// Exit statuses. workaround: `go run` reports 2 as 1, so a caller\n// sees only 0 or non-zero; remove when a consumer builds the binary instead.\n",
 			[]string{"1: `go run` reports 2 as 1, so a caller sees only 0 or non-zero; remove when a consumer builds the binary instead"}, nil},
+		{"a word that only starts with when", "a.sh", "# workaround: x; remove whenever ready\n", nil, []string{"1: workaround has no exit"}},
 		{"the exit ends at its sentence", "a.sh", "# workaround: x; remove when y ships. Then more text.\n", []string{"1: x; remove when y ships"}, nil},
 		{"a first marker does not borrow the second's exit", "a.sh", "# workaround: a.\n# Workaround: b; remove when c.\n", []string{"2: b; remove when c"}, []string{"1: no exit"}},
 		{"remove when inside the limit", "a.sh", "# workaround: we cannot remove when busy; remove when x ships\n", []string{"1: we cannot remove when busy; remove when x ships"}, nil},

@@ -63,7 +63,7 @@ var (
 	markerWord  = regexp.MustCompile(`(?i)\bworkaround:`)
 	afterEnd    = regexp.MustCompile(`[.!?]\s+$`)
 	exitEnd     = regexp.MustCompile(`[.!?]\s+\p{Lu}`)
-	removeWhen  = regexp.MustCompile(`(?i)remove when`)
+	removeWhen  = regexp.MustCompile(`(?i)remove when\b`)
 	notePattern = regexp.MustCompile(`(?i)\b(measured|derived)( \d{4}-\d{2}-\d{2})?:`)
 	noteWord    = regexp.MustCompile(`(?i)\b(measured|derived)\b`)
 	listMarker  = regexp.MustCompile(`^([-*+]|\d+[.)])(\s+|$)`)

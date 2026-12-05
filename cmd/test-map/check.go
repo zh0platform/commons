@@ -123,30 +123,30 @@ func compare(root *os.Root, tracked []string) (*comparison, []finding) {
 	for _, file := range tracked {
 		repo.tracked[file] = true
 	}
-	if !repo.tracked[mapFile] {
-		if repo.onDisk(mapFile) {
-			return nil, []finding{{path: mapFile, message: "TESTS.md is not in Git: stage it with git add"}}
-		}
-		return nil, []finding{{path: mapFile, message: "no TESTS.md at the repository's top: write one (docs/test-map.md in commons)"}}
-	}
-	text, problem := repo.read(mapFile)
-	if problem != nil {
-		return nil, []finding{*problem}
-	}
-	tests, findings := parseMap(text)
 	guarantees := map[string]int{}
-	var parts []finding // not a format error: the comparison runs and reports them
+	var findings, parts []finding // parts are no format error: they are reported whether the comparison runs or not
 	if repo.tracked["README.md"] {
 		readme, problem := repo.read("README.md")
 		if problem != nil {
-			return nil, append(findings, *problem)
+			findings = append(findings, *problem)
+		} else {
+			guarantees, findings, parts = parseGuarantees(readme)
 		}
-		var more []finding
-		guarantees, more, parts = parseGuarantees(readme)
-		findings = append(findings, more...)
 	}
-	if len(findings) > 0 {
-		return nil, findings
+	if !repo.tracked[mapFile] {
+		message := "no TESTS.md at the repository's top: write one (docs/test-map.md in commons)"
+		if repo.onDisk(mapFile) {
+			message = "TESTS.md is not in Git: stage it with git add"
+		}
+		return nil, append(append(findings, finding{path: mapFile, message: message}), parts...)
+	}
+	text, problem := repo.read(mapFile)
+	if problem != nil {
+		return nil, append(append(findings, *problem), parts...)
+	}
+	tests, more := parseMap(text)
+	if findings = append(more, findings...); len(findings) > 0 {
+		return nil, append(findings, parts...)
 	}
 	c := &comparison{repo: repo, tests: tests, guarantees: guarantees, claims: map[string]claim{}, cited: map[string][]string{}}
 	for _, part := range parts {

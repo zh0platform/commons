@@ -206,7 +206,7 @@ func workflowLimits(lines []string) []limitLine {
 			continue
 		}
 		value, trailing := trailingComment(found[1], "#")
-		if value = strings.TrimSpace(value); value != "" && !strings.HasPrefix(value, "${{") {
+		if value = strings.Trim(strings.TrimSpace(value), `'"`); value != "" && !strings.HasPrefix(value, "${{") {
 			limits = append(limits, limitLine{"timeout-minutes", index + 1, trailing})
 		}
 	}

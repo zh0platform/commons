@@ -49,3 +49,12 @@ func TestMarkdownUnclosedFenceRunsToTheEnd(t *testing.T) {
 		t.Errorf("readMarkdown(unclosed) = %+v, want one unclosed fence and no section", doc)
 	}
 }
+
+// A code span ends at a backtick run of its opening run's length; a longer or shorter run inside it does not end it.
+func TestCodeSpansCloseOnARunOfTheSameLength(t *testing.T) {
+	text := "`a`` Tests: b` and ``c`d``"
+	want := [][2]int{{0, 14}, {19, 26}}
+	if got := CodeSpans(text); !reflect.DeepEqual(got, want) {
+		t.Errorf("CodeSpans(%q) = %v, want %v", text, got, want)
+	}
+}

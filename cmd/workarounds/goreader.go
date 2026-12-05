@@ -45,7 +45,7 @@ func goMarkers(src string) reading {
 			result.problems, result.limits = append(result.problems, wrong...), result.limits+limits
 		}
 	}
-	bounds := inlineBounds(file, timeName, importName(file, "context"), importName(file, "net/http"))
+	bounds := inlineBounds(file, timeName, importName(file, "context"))
 	for _, bound := range bounds {
 		line := files.Position(bound.at).Line
 		if wrong := judge(goKind, "the inline bound of "+bound.call, line, lineComment(files, file.Comments, line)); wrong != nil {
@@ -63,24 +63,32 @@ type inlineBound struct {
 }
 
 // inlineBounds finds duration expressions written in place as a bound: passed to context.WithTimeout, time.After or
-// time.NewTimer, to context.WithDeadline as time.Now().Add(<duration>), or set as an http.Client's Timeout. A bound
-// held by a name is judged where the name is declared; a `<-time.After(d)` statement is a pause, not a bound.
-func inlineBounds(file *ast.File, timeName, contextName, httpName string) []inlineBound {
+// time.NewTimer, to context.WithDeadline as time.Now().Add(<duration>), or set as a Timeout field (an http.Client's, a net.Dialer's), in a literal or by assignment. A bound
+// held by a name is judged where the name is declared; a `<-time.After(d)` statement is a pause, not a bound, while
+// the same receive as a select case bounds the other cases.
+func inlineBounds(file *ast.File, timeName, contextName string) []inlineBound {
 	var bounds []inlineBound
 	isDuration := func(expr ast.Expr) bool {
 		ok, timed := durationExpr(expr, timeName)
 		return ok && timed
 	}
+	cases := map[ast.Stmt]bool{}
+	pauses := map[*ast.CallExpr]bool{}
 	ast.Inspect(file, func(node ast.Node) bool {
 		switch n := node.(type) {
+		case *ast.CommClause:
+			cases[n.Comm] = true
 		case *ast.ExprStmt:
 			// `<-time.After(d)` on its own waits for nothing but the time: a pause, as time.Sleep, not a bound.
-			if receive, ok := n.X.(*ast.UnaryExpr); ok && receive.Op == token.ARROW {
+			if receive, ok := n.X.(*ast.UnaryExpr); ok && receive.Op == token.ARROW && !cases[n] {
 				if call, ok := receive.X.(*ast.CallExpr); ok && isTimeName(call.Fun, timeName, "After") {
-					return false
+					pauses[call] = true
 				}
 			}
 		case *ast.CallExpr:
+			if pauses[n] {
+				break
+			}
 			for _, call := range []struct {
 				pkg, name, label string
 				arg              int
@@ -98,17 +106,14 @@ func inlineBounds(file *ast.File, timeName, contextName, httpName string) []inli
 					}
 				}
 			}
-		case *ast.CompositeLit:
-			if !isTimeName(n.Type, httpName, "Client") {
-				break
+		case *ast.KeyValueExpr:
+			if key, ok := n.Key.(*ast.Ident); ok && key.Name == "Timeout" && isDuration(n.Value) {
+				bounds = append(bounds, inlineBound{"the Timeout field", n.Pos()})
 			}
-			for _, element := range n.Elts {
-				field, ok := element.(*ast.KeyValueExpr)
-				if !ok {
-					continue
-				}
-				if key, ok := field.Key.(*ast.Ident); ok && key.Name == "Timeout" && isDuration(field.Value) {
-					bounds = append(bounds, inlineBound{"http.Client's Timeout", field.Pos()})
+		case *ast.AssignStmt:
+			for index, target := range n.Lhs {
+				if field, ok := target.(*ast.SelectorExpr); ok && field.Sel.Name == "Timeout" && len(n.Rhs) == len(n.Lhs) && isDuration(n.Rhs[index]) {
+					bounds = append(bounds, inlineBound{"the Timeout field", target.Pos()})
 				}
 			}
 		}

@@ -132,3 +132,18 @@ func TestCommandCouldNotRun(t *testing.T) {
 		})
 	}
 }
+
+// A test map Git holds as a link places no file, whatever the disk holds at its path (G-16).
+func TestAMapIndexedAsALinkPlacesNoFile(t *testing.T) {
+	top := gittest.New(t)
+	gittest.Write(t, top, "bench/load.ts", "export const RETRY_LIMIT = 5;\n")
+	gittest.Write(t, top, "TESTS.md", gittest.LinkTo+"elsewhere.md")
+	gittest.Git(t, top, "add", ".")
+	if err := os.Remove(filepath.Join(top, "TESTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Write(t, top, "TESTS.md", "# Tests\n\n```testmap\nfiles bench: bench/*.ts\n```\n")
+	if _, out, _ := runIn(t, top); !strings.Contains(out, "bench/load.ts:1: RETRY_LIMIT has no basis") {
+		t.Errorf("run(map indexed as a link) = %q, want bench/load.ts judged", out)
+	}
+}

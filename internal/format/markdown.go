@@ -131,13 +131,32 @@ func CodeSpans(text string) [][2]int {
 		for end < len(text) && text[end] == '`' {
 			end++
 		}
-		closing := strings.Index(text[end:], text[start:end])
+		closing := closingRun(text, end, end-start)
 		if closing < 0 {
 			start = end
 			continue
 		}
-		spans = append(spans, [2]int{start, end + closing + end - start})
-		start = end + closing + end - start
+		spans = append(spans, [2]int{start, closing})
+		start = closing
 	}
 	return spans
+}
+
+// closingRun is the end of the first backtick run of exactly length at or after from, or -1.
+func closingRun(text string, from, length int) int {
+	for at := from; at < len(text); {
+		if text[at] != '`' {
+			at++
+			continue
+		}
+		end := at
+		for end < len(text) && text[end] == '`' {
+			end++
+		}
+		if end-at == length {
+			return end
+		}
+		at = end
+	}
+	return -1
 }

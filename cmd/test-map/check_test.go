@@ -274,3 +274,26 @@ func TestGuaranteeEntryNamingItsTestsIsAFinding(t *testing.T) {
 		t.Errorf("README findings = %q, comparison ran = %v; want lines 6 and 13 and the comparison's finding", readme, gone)
 	}
 }
+
+// The README's finding survives a map that stops the comparison: one that is missing or does not read as its format.
+func TestGuaranteeEntryFindingSurvivesAStoppedComparison(t *testing.T) {
+	for name, change := range map[string]func(map[string]string){
+		"missing map":            func(files map[string]string) { delete(files, "TESTS.md") },
+		"map that does not read": func(files map[string]string) { files["TESTS.md"] = "no table\n" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := fixture()
+			replace(files, "README.md", "- **trust**: G-1. Reads only.\n", "- **trust**: G-1. Reads only.\n  Tests: TestB.\n")
+			change(files)
+			var readme []string
+			for _, f := range runCheck(t, files) {
+				if f.path == "README.md" {
+					readme = append(readme, f.String())
+				}
+			}
+			if len(readme) != 1 || !strings.HasPrefix(readme[0], "README.md:6: ") {
+				t.Errorf("README findings = %q, want the one at line 6", readme)
+			}
+		})
+	}
+}

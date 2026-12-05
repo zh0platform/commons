@@ -93,12 +93,12 @@ func check(args []string) (*report, error) {
 		}
 	}
 	var fileLines []format.FileLine
-	if slices.ContainsFunc(entries, func(entry repo.Entry) bool { return entry.Path == "TESTS.md" }) {
+	if slices.ContainsFunc(entries, func(entry repo.Entry) bool { return entry.Path == "TESTS.md" && !linked(entry) }) {
 		fileLines = declaredFiles(root)
 	}
 	found := &report{limits: map[kind]int{}, ceiling: ceiling}
 	for _, entry := range entries {
-		if entry.Mode == "120000" || entry.Mode == "160000" || ownedElsewhere(entry.Path) {
+		if linked(entry) || ownedElsewhere(entry.Path) {
 			continue
 		}
 		read, err := readEntry(root, entry.Path, below[entry.Path], fileLines)
@@ -157,6 +157,11 @@ func generated(text string, sql bool) bool {
 		}
 	}
 	return false
+}
+
+// linked reports whether Git holds the entry as a link or a submodule, which are never read, whatever the disk holds.
+func linked(entry repo.Entry) bool {
+	return entry.Mode == "120000" || entry.Mode == "160000"
 }
 
 // declaredFiles returns the `files` lines of the tracked test map's declaration block, which place TypeScript test

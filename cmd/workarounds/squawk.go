@@ -16,6 +16,9 @@ var (
 	leadingNumber = regexp.MustCompile(`^[0-9]+`)
 )
 
+// directive is a squawk ignore: the word squawk-ignore or squawk-ignore-file, then a space or the line's end.
+var directive = regexp.MustCompile(`^squawk-ignore(-file)?(\s|$)`)
+
 // squawkMarkers reads a SQL comment block. Each squawk ignore, in line order, owns its reason: the text after a
 // second `--` on its line, or else the nearest sentence holding `; remove when` that no earlier ignore claimed above
 // it. The block's unclaimed lines are then read for markers of their own.
@@ -25,13 +28,13 @@ func squawkMarkers(block []textLine) ([]marker, []problem) {
 	var problems []problem
 	previous := 0
 	for index, line := range block {
-		if !strings.HasPrefix(line.text, "squawk-ignore") {
+		if !directive.MatchString(line.text) {
 			continue
 		}
 		claimed[index] = true
 		candidates := block[previous:index]
 		_, reason, own := strings.Cut(line.text, " -- ")
-		if own {
+		if own = own && removeWhen.MatchString(reason); own {
 			candidates = []textLine{{number: line.number, text: reason}}
 		}
 		found, wrong, from := squawkReason(candidates, line.number)
@@ -41,8 +44,8 @@ func squawkMarkers(block []textLine) ([]marker, []problem) {
 			markers = append(markers, *found)
 		}
 		// A reason on the ignore's own line claims no other line; one above claims the lines it uses.
-		for claim := from; !own && claim >= 0 && claim < len(candidates); claim++ {
-			claimed[previous+claim] = true
+		for claim, candidate := range candidates {
+			claimed[previous+claim] = claimed[previous+claim] || !own && from >= 0 && candidate.number >= from
 		}
 		previous = index + 1
 	}
@@ -63,9 +66,9 @@ func squawkMarkers(block []textLine) ([]marker, []problem) {
 
 // squawkReason reads an ignore's reason from its candidate lines: the last sentence holding `; remove when`, from a
 // `workaround:` word in it if there is one. It returns the marker listed at the ignore's line, or the finding, and
-// the index of the first candidate line the reason uses (-1 when none).
+// the number of the first line the reason uses (-1 when none).
 func squawkReason(lines []textLine, line int) (*marker, *problem, int) {
-	text, starts, _ := joinLines(lines)
+	text, starts, numbers := joinLines(lines)
 	matches := removeWhen.FindAllStringIndex(text, -1)
 	if len(matches) == 0 {
 		return nil, &problem{line, squawkKind, "squawk-ignore gives no reason in the one form <limit>; remove when <exit>; write it on the comment lines beside it, or after a second -- on its line"}, -1
@@ -79,7 +82,7 @@ func squawkReason(lines []textLine, line int) (*marker, *problem, int) {
 	}
 	found, wrong := parseMarker(text[start:], line, squawkKind)
 	first, _ := slices.BinarySearch(starts, start+1)
-	return found, wrong, first - 1
+	return found, wrong, numbers[first-1]
 }
 
 // squawkDirectives returns a migration's squawk ignores as written, without a reason after a second `--`.
@@ -87,7 +90,7 @@ func squawkDirectives(text string) []textLine {
 	var directives []textLine
 	for _, block := range commentBlocks(format.Lines(text), true) {
 		for _, line := range block {
-			if strings.HasPrefix(line.text, "squawk-ignore") {
+			if directive.MatchString(line.text) {
 				directive, _, _ := strings.Cut(line.text, " -- ")
 				directives = append(directives, textLine{number: line.number, text: directive})
 			}

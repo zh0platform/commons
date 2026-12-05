@@ -34,10 +34,13 @@ func TestGoLimits(t *testing.T) {
 			"\tctx, cancel := context.WithTimeout(ctx, 5*time.Second)\n\tdefer cancel()\n\t_ = time.After(time.Minute)\n" +
 			"\t_ = time.NewTimer(2 * time.Second)\n\t_, _ = context.WithDeadline(ctx, time.Now().Add(time.Second))\n" +
 			"\t_ = &http.Client{Timeout: 30 * time.Second}\n}\n", nil,
-			[]string{"11: context.WithTimeout", "13: time.After", "14: time.NewTimer", "15: context.WithDeadline", "16: http.Client"}},
+			[]string{"11: context.WithTimeout", "13: time.After", "14: time.NewTimer", "15: context.WithDeadline", "16: the Timeout field"}},
 		{"inline bounds noted or named", "import \"context\"\n\nfunc f(ctx context.Context, wait time.Duration) {\n" +
 			"\t// derived: x\n\tctx, cancel := context.WithTimeout(ctx, 5*time.Second)\n\tdefer cancel()\n\t<-time.After(wait)\n" +
 			"\tselect {\n\tcase <-time.After(time.Second): // measured: y\n\t}\n\t_ = time.Now().Add(time.Hour)\n}\n", nil, nil},
+		{"a select timeout is a bound", "func f(done chan int) {\n\tselect {\n\tcase <-done:\n\tcase <-time.After(time.Second):\n\t}\n}\n", nil, []string{"8: time.After"}},
+		{"a Timeout field however it is set", "func f(c *http.Client) {\n\tc.Timeout = 30 * time.Second\n\t_ = []*http.Client{{Timeout: time.Second}}\n\t_ = net.Dialer{Timeout: time.Second}\n}\n", nil,
+			[]string{"6: the Timeout field", "7: the Timeout field", "8: the Timeout field"}},
 		{"a pause is no bound", "func f() {\n\t<-time.After(5 * time.Millisecond)\n}\n", nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

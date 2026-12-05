@@ -138,7 +138,7 @@ func Git(command *exec.Cmd) (string, error) {
 	command.Env = append(environment, "GIT_NO_LAZY_FETCH=1")
 	err := command.Run()
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
-		message := strings.TrimSpace(stderr.String())
+		message := strings.Join(strings.Fields(stderr.String()), " ")
 		if message == "" {
 			message = fmt.Sprintf("exit status %d", exit.ExitCode())
 		}
