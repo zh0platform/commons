@@ -62,10 +62,11 @@ type inlineBound struct {
 	at   token.Pos
 }
 
-// inlineBounds finds duration expressions written in place as a bound: passed to context.WithTimeout, time.After or
-// time.NewTimer, to context.WithDeadline as time.Now().Add(<duration>), or set as a Timeout field (an http.Client's, a net.Dialer's), in a literal or by assignment. A bound
-// held by a name is judged where the name is declared; a `<-time.After(d)` statement is a pause, not a bound, while
-// the same receive as a select case bounds the other cases.
+// inlineBounds finds duration expressions written in place as a bound: passed to context.WithTimeout(Cause),
+// time.After or time.NewTimer, to context.WithDeadline(Cause) as time.Now().Add(<duration>), or set as a Timeout field
+// (an http.Client's, a net.Dialer's) in a literal or by assignment. A bound held by a name is judged where the name is
+// declared; a `<-time.After(d)` statement is a pause, not a bound, while the same receive as a select case bounds the
+// other cases.
 func inlineBounds(file *ast.File, timeName, contextName string) []inlineBound {
 	var bounds []inlineBound
 	isDuration := func(expr ast.Expr) bool {
@@ -92,16 +93,20 @@ func inlineBounds(file *ast.File, timeName, contextName string) []inlineBound {
 			for _, call := range []struct {
 				pkg, name, label string
 				arg              int
-			}{{contextName, "WithTimeout", "context.WithTimeout", 1}, {timeName, "After", "time.After", 0}, {timeName, "NewTimer", "time.NewTimer", 0}} {
+			}{{contextName, "WithTimeout", "context.WithTimeout", 1}, {contextName, "WithTimeoutCause", "context.WithTimeoutCause", 1},
+				{timeName, "After", "time.After", 0}, {timeName, "NewTimer", "time.NewTimer", 0}} {
 				if isTimeName(n.Fun, call.pkg, call.name) && len(n.Args) > call.arg && isDuration(n.Args[call.arg]) {
 					bounds = append(bounds, inlineBound{call.label, n.Pos()})
 				}
 			}
-			if isTimeName(n.Fun, contextName, "WithDeadline") && len(n.Args) == 2 {
+			for _, name := range []string{"WithDeadline", "WithDeadlineCause"} {
+				if !isTimeName(n.Fun, contextName, name) || len(n.Args) < 2 {
+					continue
+				}
 				if add, ok := n.Args[1].(*ast.CallExpr); ok && len(add.Args) == 1 && isDuration(add.Args[0]) {
 					if selector, ok := add.Fun.(*ast.SelectorExpr); ok && selector.Sel.Name == "Add" {
 						if now, ok := selector.X.(*ast.CallExpr); ok && isTimeName(now.Fun, timeName, "Now") {
-							bounds = append(bounds, inlineBound{"context.WithDeadline", n.Pos()})
+							bounds = append(bounds, inlineBound{"context." + name, n.Pos()})
 						}
 					}
 				}

@@ -10,16 +10,30 @@ Additive:
 - `cmd/workarounds`: lists a repository's workaround markers and squawk ignores, and fails on a marker without its
   exit (`remove when …`) and on a limit without a `measured:` or `derived:` note. Its report keeps workarounds and
   limits without a stated basis in separate sections and counts, never one total. It also reads bounds written in
-  place (Go: `context.WithTimeout`, `context.WithDeadline`, `time.After`, `time.NewTimer`, `http.Client`'s `Timeout`;
-  Dart: `Duration(...)` passed to `.timeout`, `Future.delayed`, `Timer` or a `*timeout`/`*limit` argument), and
-  `-limits-max <count>` fails when the repository has more limits than the count. docs/workarounds.md; README G-15 and
-  G-16.
+  place (Go: `context.WithTimeout` and `WithDeadline` and their `Cause` forms, `time.After` and `time.NewTimer`, a
+  `select` case included, any `Timeout` field set in a literal or by assignment; Dart: `Duration(...)` passed to
+  `.timeout`, `Future.delayed`, `Timer` or a `*timeout`/`*limit` argument), and `-limits-max <count>` fails when the
+  repository has more limits than the count. docs/workarounds.md; README G-15 and G-16.
 
 Changed (products running `test-map` follow):
 
 - `test-map`: a README `## Guarantees` entry that names its tests (`Tests:`) is a finding; `TESTS.md` maps them.
 - `test-map report`: a row with an empty Test cell is keyed `(3, <File>)` and `(4, <File>)`, no longer
   `(3, , <File>)`; a disposition citing the old key cites the new one.
+
+Changed bounds (no exported name changes; every product using `withdb`, `testdb` or `keycloak` gets them by updating
+the module, and every product syncing `scripts/` runs `make sync-scripts`):
+
+- `withdb`: the setup has one bound, 8 minutes, over the leftovers listing, Compose's health wait, provisioning and the
+  login forms; Compose's own `--wait-timeout` and the per-step and per-call bounds are gone. A setup that runs over
+  fails with `setup failed: <step>: the setup took longer than 8m0s: ...`. A Docker call gives up its output pipes
+  2 s after it ended, so a Compose plugin holding them no longer stalls the runner.
+- `testdb`: its database calls in a test and in its cleanup are bound by `go test -timeout`, no longer by a minute or
+  30 s each.
+- `keycloak.Browser`: the client has no 30 s `Timeout` of its own; a request is bound by its context, else by
+  `go test -timeout`.
+- `scripts/install-release.sh`: one download attempt is bound (120 s) and retried; the connect bound and the bound on
+  all retries are gone, the job's `timeout-minutes` ends them.
 
 ## v0.11.0
 

@@ -66,6 +66,7 @@ guarantee counts as built.
 | TestCheckFindings | cmd/test-map/check_test.go | unit | — | — |
 | TestCheckNamesTheRowsToExtend | cmd/test-map/check_test.go | unit | — | — |
 | TestGuaranteeEntryNamingItsTestsIsAFinding | cmd/test-map/check_test.go | unit | — | — |
+| TestGuaranteeEntryFindingSurvivesAStoppedComparison | cmd/test-map/check_test.go | unit | — | — |
 | TestCheckRefusesLinksOutOfTheRepository | cmd/test-map/check_test.go | unit | — | G-14 |
 | TestDeclarationBlock | internal/format/declaration_test.go | unit | — | — |
 | TestDeclarationBlockRejected | internal/format/declaration_test.go | unit | — | — |
@@ -75,6 +76,7 @@ guarantee counts as built.
 | TestEntriesCarryTheIndexModeOfEachPathOnce | internal/repo/repo_test.go | unit | — | — |
 | TestReadTextFollowsNoLinkAndOpensOnlyRegularFiles | internal/repo/repo_test.go | unit | — | — |
 | TestReadTextStopsAtANulByteInTheProbe | internal/repo/repo_test.go | unit | — | — |
+| TestGitErrorIsOneLine | internal/repo/repo_test.go | unit | — | — |
 | TestGoTestFunctions | cmd/test-map/goreader_test.go | unit | — | — |
 | TestGoTestMainWithM | cmd/test-map/goreader_test.go | unit | — | — |
 | TestGoFileThatDoesNotParse | cmd/test-map/goreader_test.go | unit | — | — |
@@ -93,11 +95,13 @@ guarantee counts as built.
 | TestSpecIDs | cmd/test-map/mapfile_test.go | unit | — | — |
 | TestMarkdownFencesHideHeadingsAndBlocks | internal/format/markdown_test.go | unit | — | — |
 | TestMarkdownUnclosedFenceRunsToTheEnd | internal/format/markdown_test.go | unit | — | — |
+| TestCodeSpansCloseOnARunOfTheSameLength | internal/format/markdown_test.go | unit | — | — |
 | TestPatternMatches | internal/format/pattern_test.go | unit | — | — |
 | TestPatternRejected | internal/format/pattern_test.go | unit | — | — |
 | TestReportLines | cmd/test-map/report_test.go | unit | — | — |
 | TestTheChecksUseOnlyTheStandardLibraryWriteNothingAndStartOnlyGit | internal/repo/source_test.go | unit | R-1, R-2 | G-14, G-16 |
 | TestCommandInARealRepository | cmd/workarounds/main_test.go | unit | — | G-15, G-16 |
+| TestAMapIndexedAsALinkPlacesNoFile | cmd/workarounds/main_test.go | unit | — | G-16 |
 | TestCommandCouldNotRun | cmd/workarounds/main_test.go | unit | — | G-15 |
 | TestGoLimits | cmd/workarounds/goreader_test.go | unit | — | — |
 | TestGoFileThatIsSkippedOrBroken | cmd/workarounds/goreader_test.go | unit | — | — |
@@ -141,6 +145,8 @@ guarantee counts as built.
 | TestPlaintextRuleNamesItsLogins | withdb/withdb_test.go | unit | — | G-5 |
 | TestInheritedDropsRunnerSettingsComposeAndRefusedVariables | withdb/withdb_test.go | unit | — | G-3 |
 | TestPublishedAddressFollowsTheNamedHost | withdb/withdb_test.go | unit | — | — |
+| TestAFormThatBreaksOffIsNotOpened | withdb/withdb_test.go | unit | — | — |
+| TestACallEndsAlthoughAChildHoldsItsOutput | withdb/withdb_test.go | unit | — | — |
 
 ## Rules
 

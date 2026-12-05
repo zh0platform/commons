@@ -59,8 +59,8 @@ finding.
 | Reader | A limit is | Its attached comment |
 |---|---|---|
 | Go (`.go`, tests included) | a package-level constant or variable typed `time.Duration`, valued by a duration expression (`30 * time.Second`), or a constant whose name ends in `Bound`, `Timeout`, `Limit`, `Max` or `Wait` in that case, unless its value is a text that reads as neither a number nor a duration (`"ADMISSION_LIMIT"`) | the specification's own comment above or on its line; a declaration's comment only without parentheses |
-| Go, inline | a duration expression written in place as a bound: passed to `context.WithTimeout`, `time.After` or `time.NewTimer`, to `context.WithDeadline` as `time.Now().Add(...)`, or set as an `http.Client`'s `Timeout`; a bound held by a name is judged where the name is declared, and a `<-time.After(d)` statement on its own is a pause, not a bound | the comment ending on the line above and a comment on its line |
-| Dart (`.dart`) | a column-0 `const` or an indented `static const` valued `Duration(...)`, and a `Duration(...)` written in place as a bound: passed to `.timeout(`, `Future.delayed(` or `Timer(`, or as a named argument ending in `timeout` or `limit` (any first letter's case); outside multi-line strings and comments. Date arithmetic (`now.add(Duration(days: 2))`) is no limit | the comment lines directly above, annotations skipped, and a `//` comment on its line |
+| Go, inline | a duration expression written in place as a bound: passed to `context.WithTimeout`, `context.WithTimeoutCause`, `time.After` or `time.NewTimer`, to `context.WithDeadline` or `context.WithDeadlineCause` as `time.Now().Add(...)`, or set as any `Timeout` field (an `http.Client`'s, a `net.Dialer`'s), in a literal or by assignment; a bound held by a name is judged where the name is declared, and a `<-time.After(d)` statement on its own is a pause, not a bound, while the same receive as a `select` case is one | the comment ending on the line above and a comment on its line |
+| Dart (`.dart`) | a column-0 `const` or an indented `static const` valued `Duration(...)`, and a `Duration(...)` written in place as a bound: passed to `.timeout(`, `Future.delayed(` or `Timer(`, or as a named argument ending in `timeout` or `limit` (any first letter's case); in code, not inside a string or a comment. Date arithmetic (`now.add(Duration(days: 2))`) is no limit | the comment lines directly above, annotations skipped, and a `//` comment on its line |
 | TypeScript (`.ts`, `.tsx`, not test files) | a column-0 `const` or `export const`, UPPER_SNAKE, last part `BOUND`, `TIMEOUT`, `LIMIT`, `MAX`, `MIN`, `WAIT`, `DELAY`, `INTERVAL`, `WINDOW` or `AFTER` (or `WATCHDOG`), with a numeric value | the comment lines directly above and a comment on its line |
 | Workflows (`.github/workflows/*.yml`, `*.yaml`) | a `timeout-minutes:` line whose value is no `${{ }}` expression | the `#` lines directly above and a `#` comment on its line |
 
@@ -112,7 +112,7 @@ and the ceiling when `-limits-max` names one:
 
 ```text
 workarounds: markers 1, squawk ignores 0, below the floor 0; findings 0
-limits without a stated basis: Go 0 of 5, Dart 0 of 0, TypeScript 0 of 0, workflow 0 of 5; limits 10, at most 10
+limits without a stated basis: Go 0 of 6, Dart 0 of 0, TypeScript 0 of 0, workflow 0 of 5; limits 11, at most 11
 files not read: missing 0, not parsing 0
 ```
 
@@ -124,7 +124,7 @@ printed.
 |---|---|
 | 0 | no finding |
 | 1 | at least one finding; a tracked file missing on disk and a Go file that does not parse are findings |
-| 2 | it could not run: no Git work tree, Git failing, an unknown argument, a bad floor, a `-limits-max` that is no count; one line on standard error, `workarounds: <reason>`, nothing on standard output |
+| 2 | it could not run: no Git work tree, Git failing, an unknown argument, a bad floor, a `-limits-max` that is no count, a tracked file that cannot be read; one line on standard error, `workarounds: <reason>`, nothing on standard output |
 
 Under `go run` a caller sees only 0 or non-zero.
 
@@ -132,5 +132,11 @@ Under `go run` a caller sees only 0 or non-zero.
 
 - Whether an exit is observable (a link, a version, a measurable condition): that is the reviewer's.
 - Shapes the line readers miss: a marker in a comment after code outside Go, unless that line is a limit a reader
-  judges; a declaration wrapped after `=`; a Dart multi-line string opened and closed mid-line in odd ways.
+  judges; a declaration wrapped after `=`.
+- Limit shapes no reader counts: a duration named inside a Go function, `net.DialTimeout`, `SetReadDeadline` and
+  `SetWriteDeadline`, an `exec.Cmd`'s `WaitDelay`, Dart's `Timer.periodic(`.
+- An exit that holds an abbreviation ends at it: `remove when e.g. Docker ships it` is read as `remove when e.g`.
+- Outside Go, a generated file's header is recognised on a line comment, not inside a multi-line `/* */` block.
+- A tracked path that is a folder on disk is skipped, not listed under files not read.
+- A tracked text file is read whole, whatever its size.
 - A `timeout-minutes:` line inside a workflow's `run: |` script is read as a limit (a false finding).
