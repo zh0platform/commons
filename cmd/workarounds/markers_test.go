@@ -80,6 +80,7 @@ func TestMarkersInMarkdown(t *testing.T) {
 		{"a code span keeps a marker from starting", "See `x. Workaround: a; remove when b` here.\n", nil, nil},
 		{"a code span inside a marker stays", "workaround: a `x` b; remove when c\n", []string{"1: a `x` b; remove when c"}, nil},
 		{"an HTML comment", "<!-- workaround: a; remove when b -->\n<!--\nworkaround: c; remove when d\n-->\n", []string{"1: a; remove when b", "3: c; remove when d"}, nil},
+		{"an HTML comment ends the paragraph above", "workaround: a\n<!-- ; remove when b -->\nworkaround: c; remove when d\n<!-- note: remove after v2 -->\n", []string{"3: c; remove when d"}, []string{"1: no exit"}},
 		{"an HTML comment above its paragraph", "<!-- workaround: e; remove when f -->\nThe install step uses v1.\n", []string{"1: e; remove when f"}, nil},
 		{"a comment's opening line is comment text", "<!-- #42 is open. Workaround: a; remove when b -->\n", []string{"1: a; remove when b"}, nil},
 		{"a comment ends where its line holds the end", "<!-- workaround: a; remove when b --> see below\nThe next paragraph.\n", []string{"1: a; remove when b"}, nil},

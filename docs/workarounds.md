@@ -26,10 +26,12 @@ or `GENERATED CODE - DO NOT MODIFY BY HAND`. A byte-order mark and CRLF line end
 **Comments.** In Go every comment the parser returns, one comment group being one block. In Markdown (`.md`) the prose:
 a block is a paragraph or a list item, ended by a blank line, a heading, the next list item or a fence; quote markers,
 the list marker and a task box are left out, and fences and code spans are not read. An HTML comment is CommonMark's
-HTML block: it opens on a line starting `<!--` outside a fence and closes on the line holding `-->`; its lines are its
-text without the two marks, none a heading or a list item, and its end ends its block. In every other file a comment
-line is one whose first text is `//`, `#`, `-- ` (with its space; in `.sql` any `--`), `/*` or `<!--`, or a line of a
-`/* */` or `<!-- -->` block still open; consecutive comment lines are one block.
+HTML block: it opens on a line starting `<!--` outside a fence, ending the block above, and closes on the line holding
+`-->`; its lines are its text without the two marks, none a heading or a list item, and its end ends its block. In
+Dart (`.dart`) the comments are those of Dart's own rules (its row under Limits): a nested block comment's lines are
+comment lines, a comment-like line inside a string is none. In every other file a comment line is one whose first text
+is `//`, `#`, `-- ` (with its space; in `.sql` any `--`), `/*` or `<!--`, or a line of a `/* */` or `<!-- -->` block
+still open; consecutive comment lines are one block.
 
 ## Markers
 
@@ -60,7 +62,7 @@ finding.
 | Reader | A limit is | Its attached comment |
 |---|---|---|
 | Go (`.go`, tests included) | a package-level constant or variable typed `time.Duration`, valued by a duration expression (`30 * time.Second`), or a constant whose name ends in `Bound`, `Timeout`, `Limit`, `Max` or `Wait` in that case, unless its value is a text that reads as neither a number nor a duration (`"ADMISSION_LIMIT"`) | the specification's own comment above or on its line; a declaration's comment only without parentheses |
-| Go, inline | a duration expression written in place as a bound: passed to `context.WithTimeout`, `context.WithTimeoutCause`, `time.After` or `time.NewTimer`, to `context.WithDeadline` or `context.WithDeadlineCause` as `time.Now().Add(...)`, or set as any `Timeout` field (an `http.Client`'s, a `net.Dialer`'s), in a literal or by assignment; a bound held by a name is judged where the name is declared, and a `<-time.After(d)` statement on its own is a pause, not a bound, while the same receive as a `select` case is one | the own-line comment (only blanks before it) ending on the line above and a comment starting on its line |
+| Go, inline | a duration expression written in place as a bound: passed to `context.WithTimeout`, `context.WithTimeoutCause`, `time.After` or `time.NewTimer`, to `context.WithDeadline` or `context.WithDeadlineCause` as `time.Now().Add(...)`, or set as any `Timeout` field (an `http.Client`'s, a `net.Dialer`'s), in a literal or by assignment; a bound held by a name is judged where the name is declared, and a `<-time.After(d)` statement on its own is a pause, not a bound, while the same receive as a `select` case is one | the comment alone on its lines (only blanks before and after it) ending on the line above and a comment starting on its line |
 | Dart (`.dart`) | a column-0 `const` or an indented `static const` valued `Duration(...)`, and a `Duration(...)` written in place as a bound: passed to `.timeout(`, `Future.delayed(` or `Timer(`, or as a named argument ending in `timeout` or `limit` (any first letter's case); in code, read by Dart's own rules: not inside a string (single, triple or raw, which takes no escapes) or a comment (block comments nest), but inside a string's `${...}` interpolation. Date arithmetic (`now.add(Duration(days: 2))`) is no limit | the comment lines directly above, annotations skipped, and a `//` or `/* */` comment on its line; a comment-like line inside a string is none |
 | TypeScript (`.ts`, `.tsx`, not test files) | a column-0 `const` or `export const`, UPPER_SNAKE, last part `BOUND`, `TIMEOUT`, `LIMIT`, `MAX`, `MIN`, `WAIT`, `DELAY`, `INTERVAL`, `WINDOW` or `AFTER` (or `WATCHDOG`), with a numeric value | the comment lines directly above and a comment on its line |
 | Workflows (`.github/workflows/*.yml`, `*.yaml`) | a `timeout-minutes:` line whose value is no `${{ }}` expression | the `#` lines directly above and a `#` comment on its line |
@@ -141,5 +143,5 @@ Under `go run` a caller sees only 0 or non-zero.
 - Outside Go, a generated file's header is recognised on a line comment, not inside a multi-line `/* */` block.
 - A tracked path that is a folder on disk is skipped, not listed under files not read.
 - A tracked text file is read whole, whatever its size.
-- A `Timeout` key of a map literal whose map type has a name of its own is read as a field (no type information).
+- A `Timeout` key of a map or slice literal whose type has a name of its own is read as a field (no type information).
 - A `timeout-minutes:` line inside a workflow's `run: |` script is read as a limit (a false finding).

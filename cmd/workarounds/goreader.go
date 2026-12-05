@@ -76,7 +76,8 @@ func inlineBounds(file *ast.File, timeName, contextName string) []inlineBound {
 	}
 	cases := map[ast.Stmt]bool{}
 	pauses := map[*ast.CallExpr]bool{}
-	mapKeys := map[*ast.KeyValueExpr]bool{} // a map literal's keys are no fields
+	keys := map[*ast.KeyValueExpr]bool{}       // a map's or an array's literal keys are no fields
+	elided := map[*ast.CompositeLit]ast.Expr{} // the type an inner literal leaves out
 	ast.Inspect(file, func(node ast.Node) bool {
 		switch n := node.(type) {
 		case *ast.CommClause:
@@ -114,15 +115,33 @@ func inlineBounds(file *ast.File, timeName, contextName string) []inlineBound {
 				}
 			}
 		case *ast.CompositeLit:
-			if _, ok := n.Type.(*ast.MapType); ok {
-				for _, element := range n.Elts {
-					if pair, ok := element.(*ast.KeyValueExpr); ok {
-						mapKeys[pair] = true
-					}
+			typed := n.Type
+			if typed == nil {
+				typed = elided[n]
+			}
+			var element ast.Expr // a map's or an array's element type; nil for a struct
+			switch typed := typed.(type) {
+			case *ast.MapType:
+				element = typed.Value
+			case *ast.ArrayType:
+				element = typed.Elt
+			}
+			if element == nil {
+				break
+			}
+			if star, ok := element.(*ast.StarExpr); ok {
+				element = star.X
+			}
+			for _, value := range n.Elts {
+				if pair, ok := value.(*ast.KeyValueExpr); ok {
+					keys[pair], value = true, pair.Value
+				}
+				if literal, ok := value.(*ast.CompositeLit); ok && literal.Type == nil {
+					elided[literal] = element
 				}
 			}
 		case *ast.KeyValueExpr:
-			if key, ok := n.Key.(*ast.Ident); ok && key.Name == "Timeout" && !mapKeys[n] && isDuration(n.Value) {
+			if key, ok := n.Key.(*ast.Ident); ok && key.Name == "Timeout" && !keys[n] && isDuration(n.Value) {
 				bounds = append(bounds, inlineBound{"the Timeout field", n.Pos()})
 			}
 		case *ast.AssignStmt:
@@ -138,13 +157,13 @@ func inlineBounds(file *ast.File, timeName, contextName string) []inlineBound {
 }
 
 // lineComment is the comment attached to a line inside a function: the comment group ending on the line above that
-// starts a line of its own (only blanks before it), and the comments that start on the line itself.
+// stands on lines of its own (only blanks before and after it), and the comments that start on the line itself.
 func lineComment(files *token.FileSet, groups []*ast.CommentGroup, lines []string, line int) []textLine {
 	var comment []textLine
 	for _, group := range groups {
-		start := files.PositionFor(group.Pos(), false)
-		own := strings.TrimSpace(lines[start.Line-1][:start.Column-1]) == ""
-		if own && files.PositionFor(group.End(), false).Line == line-1 || start.Line == line {
+		start, end := files.PositionFor(group.Pos(), false), files.PositionFor(group.End(), false)
+		own := strings.TrimSpace(lines[start.Line-1][:start.Column-1]+lines[end.Line-1][end.Column-1:]) == ""
+		if own && end.Line == line-1 || start.Line == line {
 			comment = append(comment, goComment(files, group)...)
 		}
 	}

@@ -32,19 +32,20 @@ var (
 // textMarkers reads a file that is not Go: the markers of its comments or prose, and the limits its line reader
 // judges. fileLines are the repository's declared test levels, which leave TypeScript test files unread.
 func textMarkers(name, text string, fileLines []format.FileLine) reading {
-	markers, problems := fileMarkers(name, text)
 	lines := format.Lines(text)
+	marked := text
 	var limits []limitLine
 	var reader kind
 	switch ext := path.Ext(name); {
 	case ext == ".dart":
-		limits, lines = dartLimits(lines) // Dart's limits are judged on its code view
-		reader = dartKind
+		limits, lines = dartLimits(lines) // Dart's markers and limits are read on its code view
+		marked, reader = strings.Join(lines, "\n"), dartKind
 	case (ext == ".ts" || ext == ".tsx") && !typeScriptTest(name, fileLines):
 		limits, reader = typeScriptLimits(lines), typeScriptKind
 	case (ext == ".yml" || ext == ".yaml") && path.Dir(name) == ".github/workflows":
 		limits, reader = workflowLimits(lines), workflowKind
 	}
+	markers, problems := fileMarkers(name, marked)
 	found, wrong := judgeLines(lines, limits, reader)
 	return reading{markers: append(markers, found...), problems: append(problems, wrong...), reader: reader, limits: len(limits)}
 }

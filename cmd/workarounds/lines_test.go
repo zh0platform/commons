@@ -41,6 +41,8 @@ func TestLineLimits(t *testing.T) {
 		{"a removed Dart block comment leaves a space", "lib/a.dart", "const/* x */wait = Duration(seconds: 1);\n", nil, []string{"1: wait has no basis"}},
 		{"a Dart note inside a string", "lib/a.dart", "void f() {\n  g('''\n// derived: x\n''', Timer(Duration(seconds: 1), h));\n}\n", nil, []string{"4: Timer"}},
 		{"a Dart doc comment on the limit's line", "lib/a.dart", "const wait = Duration(seconds: 1); /** workaround: a; remove when b */\n", []string{"1: a; remove when b"}, nil},
+		{"a Dart marker in a nested block comment", "lib/a.dart", "/*\n * /* nested */\n * workaround: a; remove when b\n */\nconst wait = Duration(seconds: 1);\n", []string{"3: a; remove when b"}, nil},
+		{"a Dart marker inside a string", "lib/a.dart", "const help = '''\n// workaround: broken\n''';\n", nil, nil},
 		{"a Dart note in a block comment above", "lib/a.dart", "/*\n * derived: x\n */\nconst wait = Duration(seconds: 1);\n", nil, nil},
 		{"a TypeScript line in a block comment", "src/a.ts", "/*\nconst X_WAIT = 5;\n*/\n", nil, nil},
 		{"a TypeScript watchdog with sign and parentheses", "src/a.ts", "const WATCHDOG = 30_000;\nconst X_WAIT = -(5e3); /* derived: x */\n", nil, []string{"1: WATCHDOG has no basis"}},

@@ -146,8 +146,9 @@ func commentText(text string, sql bool) (string, string, bool) {
 
 // markdownBlocks groups prose lines outside fences into blocks: a blank line, a heading, a fence and a list item's
 // first line end one. Each line's quote markers, one list marker and one task box are left out. An HTML comment
-// follows CommonMark's HTML block: it opens on a line starting `<!--` outside a fence and closes on the line holding
-// `-->`; every line of it is the comment's text, none a heading or a list item, and its end ends its block.
+// follows CommonMark's HTML block: it opens on a line starting `<!--` outside a fence, ending the block above, and
+// closes on the line holding `-->`; every line of it is the comment's text, none a heading or a list item, and its
+// end ends its block.
 func markdownBlocks(lines []string) [][]textLine {
 	fenced := map[int]bool{}
 	for _, fence := range format.ReadMarkdown(strings.Join(lines, "\n")).Fences {
@@ -180,7 +181,7 @@ func markdownBlocks(lines []string) [][]textLine {
 			text = strings.TrimSpace(strings.TrimPrefix(text[len(item):], taskBox.FindString(text[len(item):])))
 		}
 		prose := text != "" && (inComment || !fenced[index+1] && !strings.HasPrefix(text, "#"))
-		if (!prose || item != "") && len(current) > 0 {
+		if (!prose || item != "" || opens) && len(current) > 0 {
 			blocks, current = append(blocks, current), nil
 		}
 		if prose {
