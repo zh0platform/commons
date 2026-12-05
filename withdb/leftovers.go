@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -36,7 +35,7 @@ func owner(p Product) string {
 func reportLeftovers(ctx context.Context, p Product, environ []string) {
 	prefix := owner(p)
 	projects, folders := map[string]bool{}, map[string]bool{}
-	list := exec.CommandContext(ctx, "docker", "compose", "ls", "--all", "--format", "json")
+	list := command(ctx, "docker", "compose", "ls", "--all", "--format", "json")
 	list.Env = environ
 	if listed, err := list.Output(); err == nil {
 		var found []struct{ Name string }

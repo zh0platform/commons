@@ -243,7 +243,7 @@ func start(t *testing.T, runner, temp string, inherited []string, args ...string
 	r.cmd.Stdout = writer
 	r.cmd.Stderr = &lockedWriter{r: r}
 	// A runner killed hard leaves its command running, which holds the output pipes: Wait stops waiting for them.
-	r.cmd.WaitDelay = 2 * time.Second
+	r.cmd.WaitDelay = withdb.PipeWait
 	if err := r.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

@@ -1,7 +1,14 @@
 package withdb_test
 
 import (
+	"strconv"
+	"time"
+	"syscall"
+	"path/filepath"
+	"context"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
@@ -111,5 +118,43 @@ func TestPublishedAddressFollowsTheNamedHost(t *testing.T) {
 		if got := withdb.Published(c.address); got != c.want {
 			t.Errorf("with %s=%q, Published(%q) = %q, want %q", withdb.PublishedHostVariable, c.host, c.address, got, c.want)
 		}
+	}
+}
+
+// A login form whose answer breaks off is not opened: the realm's first form is not ready (G-7).
+func TestAFormThatBreaksOffIsNotOpened(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		_, _ = io.WriteString(w, "<html>")
+		connection, _, err := http.NewResponseController(w).Hijack()
+		if err == nil {
+			_ = connection.Close()
+		}
+	}))
+	t.Cleanup(server.Close)
+	if err := withdb.OpenForm(t.Context(), server.Client(), server.URL); err == nil {
+		t.Error("openForm(an answer that breaks off) = nil, want its read error")
+	}
+}
+
+// A Docker call the context ended returns although a child of it still holds its output, as Compose, run by docker
+// as a plugin, can: Wait gives the pipe up after PipeWait.
+func TestACallEndsAlthoughAChildHoldsItsOutput(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "child")
+	ctx, cancel := context.WithCancel(t.Context())
+	cmd := withdb.Command(ctx, "sh", "-c", "sleep 60 & echo $! > "+pidFile+"; wait")
+	t.Cleanup(func() {
+		if pid, err := os.ReadFile(pidFile); err == nil {
+			if child, err := strconv.Atoi(strings.TrimSpace(string(pid))); err == nil {
+				_ = syscall.Kill(child, syscall.SIGKILL)
+			}
+		}
+	})
+	stop := time.AfterFunc(100*time.Millisecond, cancel) // derived: only lets the shell start its child first
+	t.Cleanup(func() { stop.Stop() })
+	start := time.Now()
+	_, _ = cmd.Output()
+	if took := time.Since(start); took > withdb.PipeWait+10*time.Second {
+		t.Errorf("a call whose child holds its output returned after %v, want about %v", took, withdb.PipeWait)
 	}
 }

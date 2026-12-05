@@ -41,6 +41,7 @@ func TestGoLimits(t *testing.T) {
 		{"a select timeout is a bound", "func f(done chan int) {\n\tselect {\n\tcase <-done:\n\tcase <-time.After(time.Second):\n\t}\n}\n", nil, []string{"8: time.After"}},
 		{"a Timeout field however it is set", "func f(c *http.Client) {\n\tc.Timeout = 30 * time.Second\n\t_ = []*http.Client{{Timeout: time.Second}}\n\t_ = net.Dialer{Timeout: time.Second}\n}\n", nil,
 			[]string{"6: the Timeout field", "7: the Timeout field", "8: the Timeout field"}},
+		{"the comment after the line above is not attached", "func f() {\n\t_ = time.After(time.Second) // derived: x\n\t_ = time.NewTimer(time.Second)\n}\n", nil, []string{"7: time.NewTimer"}},
 		{"a pause is no bound", "func f() {\n\t<-time.After(5 * time.Millisecond)\n}\n", nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

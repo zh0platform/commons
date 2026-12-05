@@ -48,7 +48,7 @@ func goMarkers(src string) reading {
 	bounds := inlineBounds(file, timeName, importName(file, "context"))
 	for _, bound := range bounds {
 		line := files.Position(bound.at).Line
-		if wrong := judge(goKind, "the inline bound of "+bound.call, line, lineComment(files, file.Comments, line)); wrong != nil {
+		if wrong := judge(goKind, "the inline bound of "+bound.call, line, lineComment(files, file.Comments, strings.Split(src, "\n"), line)); wrong != nil {
 			result.problems = append(result.problems, *wrong)
 		}
 	}
@@ -122,12 +122,14 @@ func inlineBounds(file *ast.File, timeName, contextName string) []inlineBound {
 	return bounds
 }
 
-// lineComment is the comment attached to a line inside a function: the comment group ending on the line above and
-// the comments that start on the line itself.
-func lineComment(files *token.FileSet, groups []*ast.CommentGroup, line int) []textLine {
+// lineComment is the comment attached to a line inside a function: the comment group ending on the line above that
+// starts a line of its own, and the comments that start on the line itself.
+func lineComment(files *token.FileSet, groups []*ast.CommentGroup, lines []string, line int) []textLine {
 	var comment []textLine
 	for _, group := range groups {
-		if files.Position(group.End()).Line == line-1 || files.Position(group.Pos()).Line == line {
+		start := files.Position(group.Pos()).Line
+		own := strings.HasPrefix(strings.TrimSpace(lines[start-1]), "/")
+		if own && files.Position(group.End()).Line == line-1 || start == line {
 			comment = append(comment, goComment(files, group)...)
 		}
 	}

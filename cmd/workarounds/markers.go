@@ -144,7 +144,8 @@ func commentText(text string, sql bool) (string, string, bool) {
 }
 
 // markdownBlocks groups prose lines outside fences into blocks: a blank line, a heading, a fence and a list item's
-// first line end one. Each line's quote markers, one list marker and one task box are left out.
+// first line end one. Each line's quote markers, one list marker and one task box are left out. Inside a multi-line
+// HTML comment every line is the comment's text: none is a heading or a list item.
 func markdownBlocks(lines []string) [][]textLine {
 	fenced := map[int]bool{}
 	for _, fence := range format.ReadMarkdown(strings.Join(lines, "\n")).Fences {
@@ -154,17 +155,23 @@ func markdownBlocks(lines []string) [][]textLine {
 	}
 	var blocks [][]textLine
 	var current []textLine
+	open := false
 	for index, line := range lines {
 		text := strings.TrimSpace(line)
 		for quoted := true; quoted; {
 			text, quoted = strings.CutPrefix(text, ">")
 			text = strings.TrimLeft(text, " ")
 		}
+		inComment, opens := open, strings.HasPrefix(text, "<!--")
 		closes := strings.HasSuffix(text, "-->") // a comment's end ends its block: the paragraph below is not its text
+		open = (open || opens) && !closes
 		text = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(text, "<!--"), "-->"))
-		item := listMarker.FindString(text)
-		text = strings.TrimSpace(strings.TrimPrefix(text[len(item):], taskBox.FindString(text[len(item):])))
-		prose := !fenced[index+1] && text != "" && !strings.HasPrefix(text, "#")
+		item := ""
+		if !inComment {
+			item = listMarker.FindString(text)
+			text = strings.TrimSpace(strings.TrimPrefix(text[len(item):], taskBox.FindString(text[len(item):])))
+		}
+		prose := !fenced[index+1] && text != "" && (inComment || !strings.HasPrefix(text, "#"))
 		if (!prose || item != "") && len(current) > 0 {
 			blocks, current = append(blocks, current), nil
 		}

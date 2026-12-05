@@ -75,6 +75,11 @@ const (
 	// about 3 minutes (2026-11-23). 8 minutes is 2.5 times that, for a loaded host; a longer bound only delays the
 	// failure of a hung setup.
 	setupBound = 8 * time.Minute
+	// pipeWait is how long a Docker call's pipes stay open after the call ended: it bounds a wait on a process outside
+	// this one that can hang, the Compose plugin, which no outer bound ends (the setup's and the removal's end the call,
+	// not the plugin). derived 2026-12-05: pipes close within milliseconds of a call's end when no child holds them; 2
+	// seconds ends only a held pipe, and the output read before it is kept.
+	pipeWait = 2 * time.Second
 	// removeBound is the fresh bound of the removal, whatever ended the run; the logs printed before it share it. derived 2026-12-05: `compose down` took
 	// at most 2.1 s (n=18, GitHub runners; 1.6 s on the Mini, n=6), with the browser stack's built images under 10 s (2026-11-23); 2 minutes is
 	// 12 times the latter, for a loaded daemon.
@@ -273,8 +278,8 @@ func (s *stack) start(ctx context.Context) error {
 		s.commandEnv = append(s.commandEnv,
 			"COMPOSE_PROJECT_NAME="+s.name, "COMPOSE_FILE="+strings.Join(s.files, string(os.PathListSeparator)))
 	}
-	if s.stop.Err() != nil {
-		return errStopped
+	if err := ctx.Err(); err != nil {
+		return s.setupError("handing over to the command", err)
 	}
 	return nil
 }
@@ -520,9 +525,17 @@ func quoted(path string) string {
 	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
 }
 
+// command is a call bound to ctx that gives up its output pipes pipeWait after it ended: docker runs Compose as a
+// plugin, a child that can keep them after docker is killed, and Wait would wait for it.
+func command(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = pipeWait
+	return cmd
+}
+
 // compose runs one Compose command on the project, from the product's root, in the run's Compose environment.
 func (s *stack) compose(ctx context.Context, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "docker", append([]string{"compose", "--project-name", s.name}, args...)...)
+	cmd := command(ctx, "docker", append([]string{"compose", "--project-name", s.name}, args...)...)
 	cmd.Dir, cmd.Env, cmd.Stderr = s.product.Root, slices.Concat(s.base, s.composeEnv), os.Stderr
 	output, err := cmd.Output()
 	if err != nil && ctx.Err() != nil {

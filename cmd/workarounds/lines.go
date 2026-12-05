@@ -61,6 +61,7 @@ func judgeLines(lines []string, limits []limitLine, reader kind) ([]marker, []pr
 	}
 	var markers []marker
 	var problems []problem
+	listed := map[int]bool{} // a line's own comment is listed once, however many limits the line holds
 	for _, limit := range limits {
 		end := limit.line - 1
 		for end > 0 && strings.HasPrefix(strings.TrimSpace(lines[end-1]), "@") {
@@ -69,8 +70,11 @@ func judgeLines(lines []string, limits []limitLine, reader kind) ([]marker, []pr
 		comment := above[end]
 		if limit.trailing != "" {
 			own := []textLine{{number: limit.line, text: limit.trailing}}
-			found, wrong := blockMarkers(own, false)
-			markers, problems = append(markers, found...), append(problems, wrong...)
+			if !listed[limit.line] {
+				found, wrong := blockMarkers(own, false)
+				markers, problems = append(markers, found...), append(problems, wrong...)
+				listed[limit.line] = true
+			}
 			comment = append(slices.Clone(comment), own...)
 		}
 		if wrong := judge(reader, limit.name, limit.line, comment); wrong != nil {
@@ -82,44 +86,68 @@ func judgeLines(lines []string, limits []limitLine, reader kind) ([]marker, []pr
 
 // dartLimits finds Duration constants, a column-0 `const` or an indented `static const` valued `Duration(...)`, and
 // inline bounds, a `Duration(...)` passed to `.timeout(`, `Future.delayed(` or `Timer(` or as a named argument ending in
-// timeout or limit, outside multi-line strings and comments.
+// timeout or limit, in code: not in strings or comments.
 func dartLimits(lines []string) []limitLine {
-	code := slices.Clone(lines) // the lines inside a multi-line string blanked, so the comment rule skips them too
-	open := ""
-	for index, line := range lines {
-		if open != "" {
-			code[index] = ""
-		}
-		for _, quote := range []string{"'''", `"""`} {
-			if (open == "" || open == quote) && strings.Count(line, quote)%2 == 1 {
-				open = toggle(open, quote)
-			}
-		}
-	}
-	inComment := commentLines(code)
+	code, comments := dartCode(lines)
 	var limits []limitLine
 	for index, line := range code {
-		if inComment[index+1] {
-			continue
-		}
-		statement, trailing := trailingComment(line, "//")
 		if found := dartConst.FindStringSubmatch(line); found != nil {
-			limits = append(limits, limitLine{found[1], index + 1, trailing})
+			limits = append(limits, limitLine{found[1], index + 1, comments[index]})
 			continue
 		}
-		for _, found := range dartInline.FindAllStringSubmatch(statement, -1) {
-			limits = append(limits, limitLine{"the inline bound of " + found[1] + found[2], index + 1, trailing})
+		for _, found := range dartInline.FindAllStringSubmatch(line, -1) {
+			limits = append(limits, limitLine{"the inline bound of " + found[1] + found[2], index + 1, comments[index]})
 		}
 	}
 	return limits
 }
 
-// toggle opens a string with quote when none is open and closes it otherwise.
-func toggle(open, quote string) string {
-	if open == "" {
-		return quote
+// dartCode reads strings and comments together, so a quote in a comment opens no string and a comment leader in a
+// string starts no comment. It returns each line's code, with string contents blanked, and its comments' text.
+func dartCode(lines []string) (code, comments []string) {
+	quote, depth := "", 0 // the open string's quote; how many block comments are open (Dart nests them)
+	for _, line := range lines {
+		var text, note strings.Builder
+		for at := 0; at < len(line); {
+			rest := line[at:]
+			switch {
+			case depth > 0 && strings.HasPrefix(rest, "*/"):
+				depth, at = depth-1, at+2
+				note.WriteByte(' ')
+			case strings.HasPrefix(rest, "/*") && quote == "":
+				depth, at = depth+1, at+2
+			case depth > 0:
+				note.WriteByte(line[at])
+				at++
+			case quote != "" && rest[0] == '\\' && len(rest) > 1:
+				text.WriteString("  ")
+				at += 2
+			case quote != "" && strings.HasPrefix(rest, quote):
+				text.WriteString(quote)
+				at, quote = at+len(quote), ""
+			case quote != "":
+				text.WriteByte(' ')
+				at++
+			case strings.HasPrefix(rest, "//"):
+				note.WriteString(strings.TrimLeft(rest, "/"))
+				at = len(line)
+			case strings.HasPrefix(rest, "'''") || strings.HasPrefix(rest, `"""`):
+				quote, at = rest[:3], at+3
+				text.WriteString(quote)
+			case rest[0] == '\'' || rest[0] == '"':
+				quote, at = rest[:1], at+1
+				text.WriteString(quote)
+			default:
+				text.WriteByte(line[at])
+				at++
+			}
+		}
+		if len(quote) == 1 {
+			quote = "" // a single-quoted string ends with its line
+		}
+		code, comments = append(code, text.String()), append(comments, strings.TrimSpace(note.String()))
 	}
-	return ""
+	return code, comments
 }
 
 // typeScriptLimits finds column-0 constants with a limit's name and a numeric value: numbers, arithmetic and
