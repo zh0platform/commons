@@ -226,7 +226,7 @@ func (t tree) unlistedSpecIDs() []string {
 	if len(prefixes) == 0 {
 		return nil
 	}
-	form := regexp.MustCompile(`^(?:` + strings.Join(distinct(prefixes), "|") + `)-[0-9]+[A-Z]?$`)
+	form := regexp.MustCompile(`^(?:` + strings.Join(prefixes, "|") + `)-[0-9]+[A-Z]?$`)
 	var unlisted []string
 	for _, id := range slices.Sorted(maps.Keys(t.spec)) {
 		if form.MatchString(id) && !listed[id] {

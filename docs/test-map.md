@@ -275,10 +275,11 @@ in Git, a map or README guarantees that do not read as their format), a specific
 a base it cannot read. Other findings of the check do not stop it; its first lines then say how many there are, since
 its lines may move once they are fixed.
 
-It counts each test row once, at the level the check derives, with the ids the check knows; a row the check finds
-covers nothing (its test or file is gone) counts nowhere. Run rows take no part. A row's ids are a set. Then it prints
-the critical ids, each with the levels of its test rows in map order; one count line per kind of candidate; and the
-candidates, each by the key a disposition cites, with its rows below (map line, Test, File, level):
+Its first line names the map's rows. It counts each test row once, at the level the check derives, with the ids the
+check knows; a row whose test the check does not find in its file (the test or file is gone, the Test cell is one the
+check refuses, or the file's own finding is printed) counts nowhere. Run rows take no part. A row's ids are a set. Then
+it prints the critical ids, each with the levels of its test rows in map order; one count line per kind of candidate;
+and the candidates, each by the key a disposition cites, with its rows below (map line, Test, File, level):
 
 - (1) one id cited by several test rows at one level: `(1, <id>, <level>)`;
 - (2) one id cited at several levels, unless its Kept entry names every one: `(2, <id>)`; rows at levels Kept names
@@ -333,10 +334,10 @@ ref and its commit, each count line adds how many are new and changed, and each 
 A last line lists the critical marks removed since the base, in the base's order, or `none`. The ref is verified as a
 commit first (a ref the clone lacks, an empty one or one that names no commit stops it); only the commit's id reaches
 `git ls-tree` and only the object ids it lists reach `git cat-file blob`. A link at one of the three files is followed
-inside the base tree, from file to file; one leaving it, missing, not written as a plain path (`a/../b`), passing
-through a linked folder, or more than 40 in a row stops it, as does a folder or submodule at one of the paths. A base
-map whose `testmap` block does not read, or comes after the first heading, stops it, with its findings as
-`<ref>:TESTS.md:<line>: ...`.
+inside the base tree, from file to file; one leaving it, missing, written with `..` after a folder name (`a/../b`) or a
+closing slash, passing through a linked folder, or more than 40 in a row stops it, as does a folder or submodule at one
+of the paths. A base map that has a `testmap` fence and does not read as the format (a block after the first heading
+included) stops it, with its findings as `<ref>:TESTS.md:<line>: ...`.
 
 Every `git` it starts runs with `GIT_NO_LAZY_FETCH=1`, so in a partial clone a base object the clone lacks stops it
 instead of being fetched; that needs Git 2.45 or later, and in a partial clone `-base` refuses an older Git. With a

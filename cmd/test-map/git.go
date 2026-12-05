@@ -18,7 +18,7 @@ const maxLinkHops = 40
 
 // partialCloneKey matches the configuration names (Git lowers section and key) that make a clone partial: a promisor
 // remote, a remote's filter, or the partial-clone extension.
-var partialCloneKey = regexp.MustCompile(`(?s)^(remote\..+\.(promisor|partialclonefilter)|extensions\.partialclone)$`)
+var partialCloneKey = regexp.MustCompile(`^(remote\..+\.(promisor|partialclonefilter)|extensions\.partialclone)$`)
 
 // repositoryTop asks Git for the top of the work tree that holds dir.
 func repositoryTop(dir string) (string, error) {
@@ -108,8 +108,8 @@ func baseFile(top, commit, name string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if target != path.Clean(target) {
-			return "", fmt.Errorf("%s links to %q, which is not a plain path inside the tree: write the link as a clean relative path", name, target)
+		if !plainLink(target) {
+			return "", fmt.Errorf("%s links to %q, which is not a plain path inside the tree: write the link without .. after a folder name and without a closing slash", name, target)
 		}
 		next := path.Join(path.Dir(name), target)
 		if path.IsAbs(target) || next == ".." || strings.HasPrefix(next, "../") {
@@ -118,6 +118,29 @@ func baseFile(top, commit, name string) (string, error) {
 		name, linked = next, true
 	}
 	return "", fmt.Errorf("%s: more than %d links in a row", name, maxLinkHops)
+}
+
+// plainLink reports whether a link target can be resolved by joining it to the link's folder: a checkout passes
+// through every folder a target names, so a .. after a folder name, which a join cancels without looking, or a closing
+// slash, which a file cannot have, would read another file than a checkout does. Leading .. climb folders the tree
+// lookup already found.
+func plainLink(target string) bool {
+	if target == "" || strings.HasSuffix(target, "/") {
+		return false
+	}
+	named := false
+	for part := range strings.SplitSeq(target, "/") {
+		switch part {
+		case "", ".":
+		case "..":
+			if named {
+				return false
+			}
+		default:
+			named = true
+		}
+	}
+	return true
 }
 
 // treeEntry finds name among ls-tree -z records ("<mode> <type> <object>\t<path>") and returns its mode and object.

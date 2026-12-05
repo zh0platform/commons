@@ -202,7 +202,7 @@ toolchain (Makefile and `.github/workflows/ci.yml`).
   difference (a missing map included), and 2 only when it cannot run (no Git work tree, an unknown argument);
   `test-map report` exits 0 whatever it finds and 2 only when it cannot start (`docs/test-map.md`, "The report").
 - **trust**: G-14. Test map reads. `test-map` changes nothing, reads only through tracked paths inside the repository it
-  runs in (a link among them is followed only while it stays inside; one leaving it is a finding of the check and stops
-  `report -base`), and starts only `git`, waiting for each git it starts: with fixed arguments, and for
-  `report -base <ref>` only read-only commands, with the ref only after `--end-of-options`, that never fetch; Git reads
-  its own metadata and configuration as usual.
+  runs in (a link among them is followed only while it stays inside), and starts only `git`, waiting for each git it
+  starts: with fixed arguments, and for `report -base <ref>` only read-only commands, with the ref only after
+  `--end-of-options`, that never fetch; Git reads its own metadata and configuration as usual, except that `GIT_CONFIG`
+  is not passed on.

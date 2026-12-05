@@ -63,7 +63,7 @@ func TestCommandInARealRepository(t *testing.T) {
 	// lists one more specification id.
 	writeFile(t, top, "docs/spec.md", fixture()["spec/SPEC.md"])
 	gitIn(t, top, "rm", "-qf", "spec/SPEC.md")
-	writeFile(t, top, "spec/SPEC.md", linkTo+"../docs/spec.md")
+	writeFile(t, top, "spec/SPEC.md", linkTo+"./../docs/./spec.md")
 	gitIn(t, top, "add", ".")
 	commitAll(t, top, "base")
 	writeFile(t, top, "docs/spec.md", "FR-002 to FR-005.\n")
