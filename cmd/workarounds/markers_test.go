@@ -42,6 +42,7 @@ func TestMarkersInComments(t *testing.T) {
 		{"a marker over two lines after a sentence", "a.ts", "// Exit statuses. workaround: `go run` reports 2 as 1, so a caller\n// sees only 0 or non-zero; remove when a consumer builds the binary instead.\n",
 			[]string{"1: `go run` reports 2 as 1, so a caller sees only 0 or non-zero; remove when a consumer builds the binary instead"}, nil},
 		{"a word that only starts with when", "a.sh", "# workaround: x; remove whenever ready\n", nil, []string{"1: workaround has no exit"}},
+		{"a word that only ends with remove", "a.sh", "# workaround: x; theremove when ready\n", nil, []string{"1: workaround has no exit"}},
 		{"a heading's mark inside an HTML comment", "a.md", "<!--\nworkaround: x; remove when the\n#42 fix ships\n-->\n", []string{"2: x; remove when the #42 fix ships"}, nil},
 		{"the exit ends at its sentence", "a.sh", "# workaround: x; remove when y ships. Then more text.\n", []string{"1: x; remove when y ships"}, nil},
 		{"a first marker does not borrow the second's exit", "a.sh", "# workaround: a.\n# Workaround: b; remove when c.\n", []string{"2: b; remove when c"}, []string{"1: no exit"}},
@@ -80,7 +81,10 @@ func TestMarkersInMarkdown(t *testing.T) {
 		{"a code span inside a marker stays", "workaround: a `x` b; remove when c\n", []string{"1: a `x` b; remove when c"}, nil},
 		{"an HTML comment", "<!-- workaround: a; remove when b -->\n<!--\nworkaround: c; remove when d\n-->\n", []string{"1: a; remove when b", "3: c; remove when d"}, nil},
 		{"an HTML comment above its paragraph", "<!-- workaround: e; remove when f -->\nThe install step uses v1.\n", []string{"1: e; remove when f"}, nil},
+		{"a comment's opening line is comment text", "<!-- #42 is open. Workaround: a; remove when b -->\n", []string{"1: a; remove when b"}, nil},
+		{"a comment ends where its line holds the end", "<!-- workaround: a; remove when b --> see below\nThe next paragraph.\n", []string{"1: a; remove when b"}, nil},
 		{"a fence is not read", "```\nworkaround: a; remove when b\n```\n", nil, nil},
+		{"a comment opener in a fence opens nothing", "```\n<!--\n```\nworkaround: a\n# remove when b\n", nil, []string{"4: no exit"}},
 		{"a list marker starts a new block", "- workaround: a\n- remove when b\n", nil, []string{"1: no exit"}},
 		{"a heading ends a block", "workaround: a\n## remove when b\n", nil, []string{"1: no exit"}},
 	} {

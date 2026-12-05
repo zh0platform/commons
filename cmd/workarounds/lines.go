@@ -38,7 +38,8 @@ func textMarkers(name, text string, fileLines []format.FileLine) reading {
 	var reader kind
 	switch ext := path.Ext(name); {
 	case ext == ".dart":
-		limits, reader = dartLimits(lines), dartKind
+		limits, lines = dartLimits(lines) // Dart's limits are judged on its code view
+		reader = dartKind
 	case (ext == ".ts" || ext == ".tsx") && !typeScriptTest(name, fileLines):
 		limits, reader = typeScriptLimits(lines), typeScriptKind
 	case (ext == ".yml" || ext == ".yaml") && path.Dir(name) == ".github/workflows":
@@ -86,68 +87,152 @@ func judgeLines(lines []string, limits []limitLine, reader kind) ([]marker, []pr
 
 // dartLimits finds Duration constants, a column-0 `const` or an indented `static const` valued `Duration(...)`, and
 // inline bounds, a `Duration(...)` passed to `.timeout(`, `Future.delayed(` or `Timer(` or as a named argument ending in
-// timeout or limit, in code: not in strings or comments.
-func dartLimits(lines []string) []limitLine {
-	code, comments := dartCode(lines)
+// timeout or limit, in code: not in strings or comments. It also returns the lines the limits are judged on: each
+// line's code with its comments as one line comment, so a note-like line inside a string or a comment is no note.
+func dartLimits(lines []string) ([]limitLine, []string) {
 	var limits []limitLine
-	for index, line := range code {
-		if found := dartConst.FindStringSubmatch(line); found != nil {
-			limits = append(limits, limitLine{found[1], index + 1, comments[index]})
+	view := make([]string, len(lines))
+	for index, line := range dartCode(lines) {
+		view[index] = line.code
+		if line.commented {
+			view[index] += " // " + line.note
+		}
+		if found := dartConst.FindStringSubmatch(line.code); found != nil {
+			limits = append(limits, limitLine{found[1], index + 1, line.note})
 			continue
 		}
-		for _, found := range dartInline.FindAllStringSubmatch(line, -1) {
-			limits = append(limits, limitLine{"the inline bound of " + found[1] + found[2], index + 1, comments[index]})
+		for _, found := range dartInline.FindAllStringSubmatch(line.code, -1) {
+			limits = append(limits, limitLine{"the inline bound of " + found[1] + found[2], index + 1, line.note})
 		}
 	}
-	return limits
+	return limits, view
 }
 
-// dartCode reads strings and comments together, so a quote in a comment opens no string and a comment leader in a
-// string starts no comment. It returns each line's code, with string contents blanked, and its comments' text.
-func dartCode(lines []string) (code, comments []string) {
-	quote, depth := "", 0 // the open string's quote; how many block comments are open (Dart nests them)
+// dartLine is one line as dartCode reads it: its code, string contents blanked and comments removed, and the text of
+// its comments.
+type dartLine struct {
+	code, note string
+	commented  bool // the line holds a comment or a part of one, perhaps without text
+}
+
+// dartFrame is an open string or, inside a string, an open `${...}` interpolation, whose code may hold strings again.
+type dartFrame struct {
+	quote  string // the string's quote; empty for an interpolation
+	raw    bool   // an `r` string: no escapes, no interpolation
+	braces int    // the braces open inside an interpolation
+}
+
+// dartCode reads Dart's strings and comments by its lexical rules: single, triple and raw strings, escapes, `${...}`
+// interpolations (code, holding strings of their own) and nesting block comments. A quote in a comment opens no
+// string, a comment leader in a string starts no comment.
+func dartCode(lines []string) []dartLine {
+	var open []dartFrame // innermost last; empty in plain code
+	depth := 0           // the block comments open
+	read := make([]dartLine, 0, len(lines))
 	for _, line := range lines {
-		var text, note strings.Builder
-		for at := 0; at < len(line); {
+		var code, note strings.Builder
+		commented, at := depth > 0, 0
+		if depth > 0 { // a block comment's line: its leading blanks and stars are no text
+			at = len(line) - len(strings.TrimLeft(line, " \t"))
+			at += leadingStars(line[at:])
+		}
+		for at < len(line) {
 			rest := line[at:]
+			var top dartFrame
+			if len(open) > 0 {
+				top = open[len(open)-1]
+			}
 			switch {
 			case depth > 0 && strings.HasPrefix(rest, "*/"):
 				depth, at = depth-1, at+2
 				note.WriteByte(' ')
-			case strings.HasPrefix(rest, "/*") && quote == "":
+				if depth == 0 && code.Len() > 0 && !strings.HasSuffix(code.String(), " ") {
+					code.WriteByte(' ') // `const/* x */wait` is two words
+				}
+			case depth > 0 && strings.HasPrefix(rest, "/*"):
 				depth, at = depth+1, at+2
 			case depth > 0:
-				note.WriteByte(line[at])
+				note.WriteByte(rest[0])
 				at++
-			case quote != "" && rest[0] == '\\' && len(rest) > 1:
-				text.WriteString("  ")
+			case top.quote != "" && !top.raw && rest[0] == '\\' && len(rest) > 1:
+				code.WriteString("  ")
 				at += 2
-			case quote != "" && strings.HasPrefix(rest, quote):
-				text.WriteString(quote)
-				at, quote = at+len(quote), ""
-			case quote != "":
-				text.WriteByte(' ')
+			case top.quote != "" && strings.HasPrefix(rest, top.quote):
+				code.WriteString(top.quote)
+				at, open = at+len(top.quote), open[:len(open)-1]
+			case top.quote != "" && !top.raw && strings.HasPrefix(rest, "${"):
+				code.WriteString("${")
+				at, open = at+2, append(open, dartFrame{})
+			case top.quote != "":
+				code.WriteByte(' ')
 				at++
 			case strings.HasPrefix(rest, "//"):
 				note.WriteString(strings.TrimLeft(rest, "/"))
-				at = len(line)
-			case strings.HasPrefix(rest, "'''") || strings.HasPrefix(rest, `"""`):
-				quote, at = rest[:3], at+3
-				text.WriteString(quote)
-			case rest[0] == '\'' || rest[0] == '"':
-				quote, at = rest[:1], at+1
-				text.WriteString(quote)
-			default:
-				text.WriteByte(line[at])
+				commented, at = true, len(line)
+			case strings.HasPrefix(rest, "/*"):
+				depth, commented = 1, true
+				at += 2 + leadingStars(rest[2:])
+			case len(open) > 0 && (rest[0] == '{' || rest[0] == '}'):
+				switch {
+				case rest[0] == '{':
+					open[len(open)-1].braces++
+				case top.braces == 0:
+					open = open[:len(open)-1] // the interpolation ends; its string goes on
+				default:
+					open[len(open)-1].braces--
+				}
+				code.WriteByte(rest[0])
 				at++
+			default:
+				quote, raw := dartQuote(line, at)
+				if quote == "" {
+					code.WriteByte(rest[0])
+					at++
+					continue
+				}
+				start := len(quote)
+				if raw {
+					start++
+				}
+				code.WriteString(rest[:start])
+				at, open = at+start, append(open, dartFrame{quote: quote, raw: raw})
 			}
 		}
-		if len(quote) == 1 {
-			quote = "" // a single-quoted string ends with its line
+		for len(open) > 0 && len(open[len(open)-1].quote) == 1 {
+			open = open[:len(open)-1] // a single-quoted string ends with its line
 		}
-		code, comments = append(code, text.String()), append(comments, strings.TrimSpace(note.String()))
+		read = append(read, dartLine{code.String(), strings.TrimSpace(note.String()), commented})
 	}
-	return code, comments
+	return read
+}
+
+// dartQuote is the quote of a string that starts at a line's offset, and whether the string is raw (`r'...'`).
+func dartQuote(line string, at int) (string, bool) {
+	rest := line[at:]
+	raw := rest[0] == 'r' && (at == 0 || !isDartWordByte(line[at-1]))
+	if raw {
+		rest = rest[1:]
+	}
+	for _, quote := range []string{"'''", `"""`, "'", `"`} {
+		if strings.HasPrefix(rest, quote) {
+			return quote, raw
+		}
+	}
+	return "", false
+}
+
+// isDartWordByte reports whether b can be part of a Dart identifier.
+func isDartWordByte(b byte) bool {
+	return b == '_' || b == '$' || b < 0x80 && (unicode.IsLetter(rune(b)) || unicode.IsDigit(rune(b)))
+}
+
+// leadingStars counts the stars that lead a block comment's text, leaving the star of a closing `*/`.
+func leadingStars(text string) int {
+	stars := len(text) - len(strings.TrimLeft(text, "*"))
+	if stars > 0 && stars < len(text) && text[stars] == '/' {
+		stars--
+	}
+	return stars
 }
 
 // typeScriptLimits finds column-0 constants with a limit's name and a numeric value: numbers, arithmetic and
@@ -234,7 +319,7 @@ func workflowLimits(lines []string) []limitLine {
 			continue
 		}
 		value, trailing := trailingComment(found[1], "#")
-		if value = strings.Trim(strings.TrimSpace(value), `'"`); value != "" && !strings.HasPrefix(value, "${{") {
+		if value = strings.TrimSpace(strings.Trim(strings.TrimSpace(value), `'"`)); value != "" && !strings.HasPrefix(value, "${{") {
 			limits = append(limits, limitLine{"timeout-minutes", index + 1, trailing})
 		}
 	}

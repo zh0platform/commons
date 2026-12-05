@@ -111,6 +111,10 @@ func TestCommandCouldNotRun(t *testing.T) {
 	gittest.Write(t, top, "db/notes.sql", "SELECT 1;\n")
 	gittest.Write(t, top, "db/003_c.sql", "SELECT 1;\n")
 	gittest.Git(t, top, "add", ".")
+	unreadable := gittest.New(t) // a tracked name too long for the file system, holding a line break
+	gittest.Write(t, unreadable, "a.go", "package a\n")
+	blob := strings.TrimSpace(gittest.Git(t, unreadable, "hash-object", "-w", "a.go"))
+	gittest.Git(t, unreadable, "update-index", "--add", "--cacheinfo", "100644,"+blob+",a\n"+strings.Repeat("b", 300)+".go")
 	for _, tc := range []struct {
 		name, dir string
 		args      []string
@@ -123,6 +127,7 @@ func TestCommandCouldNotRun(t *testing.T) {
 		{"an untracked floor", top, []string{"-squawk-floor", "db/004_d.sql"}, `workarounds: -squawk-floor db/004_d.sql is not a tracked .sql file: name the newest frozen migration`},
 		{"a floor without a number", top, []string{"-squawk-floor", "db/notes.sql"}, "workarounds: -squawk-floor db/notes.sql has no leading number"},
 		{"a ceiling that is no count", top, []string{"-limits-max", "-1"}, `workarounds: invalid value "-1" for flag -limits-max: give the number of limits the repository has`},
+		{"a tracked file that cannot be read", unreadable, nil, "workarounds: a tracked file cannot be read: "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			status, out, errOut := runIn(t, tc.dir, tc.args...)

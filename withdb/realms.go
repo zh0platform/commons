@@ -58,10 +58,10 @@ func openForm(ctx context.Context, client *http.Client, authorization string) er
 		return err
 	}
 	defer func() { _ = response.Body.Close() }()
+	_, err = io.Copy(io.Discard, response.Body) // read to its end, so the next poll reuses the connection
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("answered %s, want the form", response.Status)
 	}
-	_, err = io.Copy(io.Discard, response.Body)
 	return err
 }
 

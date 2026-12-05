@@ -45,6 +45,11 @@ func TestGoLimits(t *testing.T) {
 		{"the cause forms", "import \"context\"\n\nfunc f(ctx context.Context) {\n\t_, _ = context.WithTimeoutCause(ctx, time.Second, nil)\n\t_, _ = context.WithDeadlineCause(ctx, time.Now().Add(time.Second), nil)\n}\n", nil,
 			[]string{"8: context.WithTimeoutCause", "9: context.WithDeadlineCause"}},
 		{"a pause is no bound", "func f() {\n\t<-time.After(5 * time.Millisecond)\n}\n", nil, nil},
+		{"a line directive changes no line read", "//line g.go:1000\nfunc f() {\n\t// note\n\t_ = time.After(time.Second)\n}\n", nil, []string{"8: time.After"}},
+		{"a comment after code lends no note", "func f() {\n\t/* a */ g() // derived: x\n\t_ = time.After(time.Second)\n}\n", nil, []string{"7: time.After"}},
+		{"a map key is no field", "func f() {\n\tconst Timeout = \"t\"\n\t_ = map[string]time.Duration{Timeout: time.Second}\n}\n", nil, nil},
+		{"a bound inside a pause's argument", "func f() {\n\t<-time.After(d(time.NewTimer(time.Second)))\n}\n", nil, []string{"6: time.NewTimer"}},
+		{"a pause in parentheses", "func f() {\n\t(<-time.After(5 * time.Millisecond))\n}\n", nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			found := goMarkers(head + tc.src)

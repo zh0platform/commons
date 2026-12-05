@@ -20,8 +20,8 @@ var (
 var directive = regexp.MustCompile(`^squawk-ignore(-file)?(\s|$)`)
 
 // squawkMarkers reads a SQL comment block. Each squawk ignore, in line order, owns its reason: the text after a
-// second `--` on its line, or else the nearest sentence holding `; remove when` that no earlier ignore claimed above
-// it. The block's unclaimed lines are then read for markers of their own.
+// second `--` on its line when it holds `; remove when`, or else the nearest sentence holding `; remove when` that no
+// earlier ignore claimed above it. The block's unclaimed lines are then read for markers of their own.
 func squawkMarkers(block []textLine) ([]marker, []problem) {
 	claimed := make([]bool, len(block))
 	var markers []marker
@@ -34,7 +34,7 @@ func squawkMarkers(block []textLine) ([]marker, []problem) {
 		claimed[index] = true
 		candidates := block[previous:index]
 		_, reason, own := strings.Cut(line.text, " -- ")
-		if own = own && removeWhen.MatchString(reason); own {
+		if own = own && formMiddle.MatchString(reason); own {
 			candidates = []textLine{{number: line.number, text: reason}}
 		}
 		found, wrong, from := squawkReason(candidates, line.number)

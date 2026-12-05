@@ -18,6 +18,7 @@ func TestSquawkIgnores(t *testing.T) {
 			[]string{"2: Dropping is safe; remove when the backfill ends"}, nil},
 		{"a word that only starts with the directive", "-- squawk-ignored in CI because x\n", nil, nil},
 		{"a note after the second dash pair that is no reason", "-- Safe; remove when v2.\n-- squawk-ignore r -- see notes\n", []string{"2: Safe; remove when v2"}, nil},
+		{"a note after the second dash pair not in the one form", "-- Safe; remove when v2.\n-- squawk-ignore r -- never remove when busy\n", []string{"2: Safe; remove when v2"}, nil},
 		{"a bare comment line above the reason", "--\n-- workaround: w; remove when z.\n-- Reason a; remove when b.\n-- squawk-ignore r\n",
 			[]string{"4: Reason a; remove when b", "2: w; remove when z"}, nil},
 		{"no reason", "-- the reason is elsewhere\n-- squawk-ignore-file\n", nil, []string{"2: second --"}},

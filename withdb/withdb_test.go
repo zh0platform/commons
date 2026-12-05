@@ -2,6 +2,7 @@ package withdb_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -126,14 +127,16 @@ func TestAFormThatBreaksOffIsNotOpened(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Length", "100")
 		_, _ = io.WriteString(w, "<html>")
-		connection, _, err := http.NewResponseController(w).Hijack()
+		controller := http.NewResponseController(w)
+		_ = controller.Flush() // the answer starts, then breaks off
+		connection, _, err := controller.Hijack()
 		if err == nil {
 			_ = connection.Close()
 		}
 	}))
 	t.Cleanup(server.Close)
-	if err := withdb.OpenForm(t.Context(), server.Client(), server.URL); err == nil {
-		t.Error("openForm(an answer that breaks off) = nil, want its read error")
+	if err := withdb.OpenForm(t.Context(), server.Client(), server.URL); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("openForm(an answer that breaks off) = %v, want its read error", err)
 	}
 }
 
@@ -142,7 +145,8 @@ func TestAFormThatBreaksOffIsNotOpened(t *testing.T) {
 func TestACallEndsAlthoughAChildHoldsItsOutput(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "child")
 	ctx, cancel := context.WithCancel(t.Context())
-	cmd := withdb.Command(ctx, "sh", "-c", "sleep 60 & echo $! > "+pidFile+"; wait")
+	defer cancel()
+	cmd := withdb.Command(ctx, "sh", "-c", `sleep 60 & echo $! > "$1"; wait`, "sh", pidFile)
 	t.Cleanup(func() {
 		if pid, err := os.ReadFile(pidFile); err == nil {
 			if child, err := strconv.Atoi(strings.TrimSpace(string(pid))); err == nil {
@@ -150,11 +154,24 @@ func TestACallEndsAlthoughAChildHoldsItsOutput(t *testing.T) {
 			}
 		}
 	})
-	stop := time.AfterFunc(100*time.Millisecond, cancel) // derived: only lets the shell start its child first
-	t.Cleanup(func() { stop.Stop() })
+	ended := make(chan error, 1)
+	go func() {
+		_, err := cmd.Output()
+		ended <- err
+	}()
+	poll := time.NewTicker(10 * time.Millisecond)
+	defer poll.Stop()
+	for pid, _ := os.ReadFile(pidFile); !strings.HasSuffix(string(pid), "\n"); pid, _ = os.ReadFile(pidFile) {
+		select { // the child holds the output once the shell wrote its pid
+		case <-poll.C:
+		case err := <-ended:
+			t.Fatalf("the call ended before its child started: %v", err)
+		}
+	}
+	cancel()
 	start := time.Now()
-	_, _ = cmd.Output()
-	if took := time.Since(start); took > withdb.PipeWait+10*time.Second {
-		t.Errorf("a call whose child holds its output returned after %v, want about %v", took, withdb.PipeWait)
+	err := <-ended
+	if took := time.Since(start); err == nil || took > withdb.PipeWait+10*time.Second {
+		t.Errorf("a call whose child holds its output returned %v after %v, want an error after about %v", err, took, withdb.PipeWait)
 	}
 }

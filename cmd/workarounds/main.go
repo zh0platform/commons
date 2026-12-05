@@ -39,7 +39,8 @@ func main() {
 func run(args []string, stdout, stderr io.Writer) int {
 	found, err := check(args)
 	if err != nil {
-		_, _ = fmt.Fprintf(stderr, "workarounds: %v\n", err) // nowhere left to report a lost line
+		reason := strings.ReplaceAll(err.Error(), "\n", " ")    // a path or Git's message may break the one line
+		_, _ = fmt.Fprintf(stderr, "workarounds: %s\n", reason) // nowhere left to report a lost line
 		return repo.ExitCouldNotRun
 	}
 	_, _ = io.WriteString(stdout, found.String()) // nowhere left to report a lost line

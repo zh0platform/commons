@@ -63,7 +63,8 @@ var (
 	markerWord  = regexp.MustCompile(`(?i)\bworkaround:`)
 	afterEnd    = regexp.MustCompile(`[.!?]\s+$`)
 	exitEnd     = regexp.MustCompile(`[.!?]\s+\p{Lu}`)
-	removeWhen  = regexp.MustCompile(`(?i)remove when\b`)
+	removeWhen  = regexp.MustCompile(`(?i)\bremove when\b`)
+	formMiddle  = regexp.MustCompile(`(?i); remove when\b`) // the one form's middle
 	notePattern = regexp.MustCompile(`(?i)\b(measured|derived)( \d{4}-\d{2}-\d{2})?:`)
 	noteWord    = regexp.MustCompile(`(?i)\b(measured|derived)\b`)
 	listMarker  = regexp.MustCompile(`^([-*+]|\d+[.)])(\s+|$)`)
@@ -144,8 +145,9 @@ func commentText(text string, sql bool) (string, string, bool) {
 }
 
 // markdownBlocks groups prose lines outside fences into blocks: a blank line, a heading, a fence and a list item's
-// first line end one. Each line's quote markers, one list marker and one task box are left out. Inside a multi-line
-// HTML comment every line is the comment's text: none is a heading or a list item.
+// first line end one. Each line's quote markers, one list marker and one task box are left out. An HTML comment
+// follows CommonMark's HTML block: it opens on a line starting `<!--` outside a fence and closes on the line holding
+// `-->`; every line of it is the comment's text, none a heading or a list item, and its end ends its block.
 func markdownBlocks(lines []string) [][]textLine {
 	fenced := map[int]bool{}
 	for _, fence := range format.ReadMarkdown(strings.Join(lines, "\n")).Fences {
@@ -162,16 +164,22 @@ func markdownBlocks(lines []string) [][]textLine {
 			text, quoted = strings.CutPrefix(text, ">")
 			text = strings.TrimLeft(text, " ")
 		}
-		inComment, opens := open, strings.HasPrefix(text, "<!--")
-		closes := strings.HasSuffix(text, "-->") // a comment's end ends its block: the paragraph below is not its text
-		open = (open || opens) && !closes
-		text = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(text, "<!--"), "-->"))
+		opens := !open && !fenced[index+1] && strings.HasPrefix(text, "<!--")
+		inComment, closes := open || opens, false
+		if opens {
+			text = text[len("<!--"):]
+		}
+		if inComment {
+			text, _, closes = strings.Cut(text, "-->")
+		}
+		open = inComment && !closes
+		text = strings.TrimSpace(text)
 		item := ""
 		if !inComment {
 			item = listMarker.FindString(text)
 			text = strings.TrimSpace(strings.TrimPrefix(text[len(item):], taskBox.FindString(text[len(item):])))
 		}
-		prose := !fenced[index+1] && text != "" && (inComment || !strings.HasPrefix(text, "#"))
+		prose := text != "" && (inComment || !fenced[index+1] && !strings.HasPrefix(text, "#"))
 		if (!prose || item != "") && len(current) > 0 {
 			blocks, current = append(blocks, current), nil
 		}
@@ -244,19 +252,18 @@ func joinLines(block []textLine) (string, []int, []int) {
 // followed by a capital letter. Both are counted as the given kind. A marker that explains the format gives neither a
 // marker nor a problem.
 func parseMarker(text string, line int, counted kind) (*marker, *problem) {
-	all := removeWhen.FindAllStringIndex(text, -1)
-	if all == nil {
+	if !removeWhen.MatchString(text) {
 		return nil, &problem{line, counted, "workaround has no exit; add it in the one form: " + oneForm}
 	}
-	found := slices.IndexFunc(all, func(at []int) bool { return strings.HasSuffix(text[:at[0]], "; ") })
-	if found < 0 {
+	middle := formMiddle.FindStringIndex(text)
+	if middle == nil {
 		return nil, &problem{line, counted, "workaround is not in the one form; write it as " + oneForm}
 	}
-	before, rest := text[:all[found][0]], text[all[found][1]:]
+	before, rest := text[:middle[0]], text[middle[1]:]
 	if end := exitEnd.FindStringIndex(rest); end != nil {
 		rest = rest[:end[0]]
 	}
-	limit := strings.TrimSpace(strings.TrimSuffix(before, "; "))
+	limit := strings.TrimSpace(before)
 	exit := strings.TrimSpace(strings.TrimRight(strings.TrimSpace(rest), ".!?"))
 	switch {
 	case limit == "<limit>" && exit == "<exit>":

@@ -46,9 +46,10 @@ func goMarkers(src string) reading {
 		}
 	}
 	bounds := inlineBounds(file, timeName, importName(file, "context"))
+	lines := strings.Split(src, "\n")
 	for _, bound := range bounds {
-		line := files.Position(bound.at).Line
-		if wrong := judge(goKind, "the inline bound of "+bound.call, line, lineComment(files, file.Comments, strings.Split(src, "\n"), line)); wrong != nil {
+		line := files.PositionFor(bound.at, false).Line
+		if wrong := judge(goKind, "the inline bound of "+bound.call, line, lineComment(files, file.Comments, lines, line)); wrong != nil {
 			result.problems = append(result.problems, *wrong)
 		}
 	}
@@ -75,14 +76,15 @@ func inlineBounds(file *ast.File, timeName, contextName string) []inlineBound {
 	}
 	cases := map[ast.Stmt]bool{}
 	pauses := map[*ast.CallExpr]bool{}
+	mapKeys := map[*ast.KeyValueExpr]bool{} // a map literal's keys are no fields
 	ast.Inspect(file, func(node ast.Node) bool {
 		switch n := node.(type) {
 		case *ast.CommClause:
 			cases[n.Comm] = true
 		case *ast.ExprStmt:
 			// `<-time.After(d)` on its own waits for nothing but the time: a pause, as time.Sleep, not a bound.
-			if receive, ok := n.X.(*ast.UnaryExpr); ok && receive.Op == token.ARROW && !cases[n] {
-				if call, ok := receive.X.(*ast.CallExpr); ok && isTimeName(call.Fun, timeName, "After") {
+			if receive, ok := ast.Unparen(n.X).(*ast.UnaryExpr); ok && receive.Op == token.ARROW && !cases[n] {
+				if call, ok := ast.Unparen(receive.X).(*ast.CallExpr); ok && isTimeName(call.Fun, timeName, "After") {
 					pauses[call] = true
 				}
 			}
@@ -111,8 +113,16 @@ func inlineBounds(file *ast.File, timeName, contextName string) []inlineBound {
 					}
 				}
 			}
+		case *ast.CompositeLit:
+			if _, ok := n.Type.(*ast.MapType); ok {
+				for _, element := range n.Elts {
+					if pair, ok := element.(*ast.KeyValueExpr); ok {
+						mapKeys[pair] = true
+					}
+				}
+			}
 		case *ast.KeyValueExpr:
-			if key, ok := n.Key.(*ast.Ident); ok && key.Name == "Timeout" && isDuration(n.Value) {
+			if key, ok := n.Key.(*ast.Ident); ok && key.Name == "Timeout" && !mapKeys[n] && isDuration(n.Value) {
 				bounds = append(bounds, inlineBound{"the Timeout field", n.Pos()})
 			}
 		case *ast.AssignStmt:
@@ -128,13 +138,13 @@ func inlineBounds(file *ast.File, timeName, contextName string) []inlineBound {
 }
 
 // lineComment is the comment attached to a line inside a function: the comment group ending on the line above that
-// starts a line of its own, and the comments that start on the line itself.
+// starts a line of its own (only blanks before it), and the comments that start on the line itself.
 func lineComment(files *token.FileSet, groups []*ast.CommentGroup, lines []string, line int) []textLine {
 	var comment []textLine
 	for _, group := range groups {
-		start := files.Position(group.Pos()).Line
-		own := strings.HasPrefix(strings.TrimSpace(lines[start-1]), "/")
-		if own && files.Position(group.End()).Line == line-1 || start == line {
+		start := files.PositionFor(group.Pos(), false)
+		own := strings.TrimSpace(lines[start.Line-1][:start.Column-1]) == ""
+		if own && files.PositionFor(group.End(), false).Line == line-1 || start.Line == line {
 			comment = append(comment, goComment(files, group)...)
 		}
 	}
@@ -167,7 +177,7 @@ func declarationProblems(files *token.FileSet, gen *ast.GenDecl, timeName string
 				continue
 			}
 			limits++
-			if wrong := judge(goKind, name.Name, files.Position(name.Pos()).Line, comment); wrong != nil {
+			if wrong := judge(goKind, name.Name, files.PositionFor(name.Pos(), false).Line, comment); wrong != nil {
 				problems = append(problems, *wrong)
 			}
 		}
@@ -264,7 +274,7 @@ func goComment(files *token.FileSet, group *ast.CommentGroup) []textLine {
 	}
 	var lines []textLine
 	for _, comment := range group.List {
-		start := files.Position(comment.Pos()).Line
+		start := files.PositionFor(comment.Pos(), false).Line
 		if text, line := strings.CutPrefix(comment.Text, "//"); line {
 			lines = append(lines, textLine{number: start, text: strings.TrimSpace(strings.TrimLeft(text, "/"))})
 			continue
