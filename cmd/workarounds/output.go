@@ -49,36 +49,56 @@ func (r *report) sort() {
 	}
 }
 
-// String prints the marker list, the ignores below the floor, the findings, then one count line per kind and the
-// total of findings.
+// String prints three sections, each only when it has a line: the workarounds (the markers and complete squawk
+// ignores, the ignores below the floor, the findings on them), the limits without a stated basis, and the files not
+// read. Then one count line for each; workarounds and limits are never added into one number.
 func (r *report) String() string {
 	var out strings.Builder
-	for _, list := range [][]entry{r.markers, r.frozen, r.problems} {
-		for _, e := range list {
+	workaround := func(e entry) bool { return e.kind == markerKind || e.kind == squawkKind }
+	limit := func(e entry) bool {
+		return e.kind == goKind || e.kind == dartKind || e.kind == typeScriptKind || e.kind == workflowKind
+	}
+	unread := func(e entry) bool { return !workaround(e) && !limit(e) }
+	for _, section := range []struct {
+		title string
+		lists [][]entry
+	}{
+		{"Workarounds", [][]entry{r.markers, r.frozen, only(r.problems, workaround)}},
+		{"Limits without a stated basis", [][]entry{only(r.problems, limit)}},
+		{"Files not read", [][]entry{only(r.problems, unread)}},
+	} {
+		lines := slices.Concat(section.lists...)
+		if len(lines) == 0 {
+			continue
+		}
+		out.WriteString(section.title + ":\n")
+		for _, e := range lines {
 			place := quoted(e.path)
 			if e.line > 0 {
 				place += ":" + strconv.Itoa(e.line)
 			}
 			out.WriteString(place + ": " + e.text + "\n")
 		}
-	}
-	count := func(list []entry, k kind) int {
-		return len(slices.DeleteFunc(slices.Clone(list), func(e entry) bool { return e.kind != k }))
-	}
-	if out.Len() > 0 {
 		out.WriteString("\n")
 	}
-	fmt.Fprintf(&out, "markers: listed %d, findings %d\n", count(r.markers, markerKind), count(r.problems, markerKind))
-	fmt.Fprintf(&out, "squawk ignores: listed %d, below the floor %d, findings %d\n", count(r.markers, squawkKind), len(r.frozen), count(r.problems, squawkKind))
+	count := func(list []entry, k kind) int { return len(only(list, func(e entry) bool { return e.kind == k })) }
+	fmt.Fprintf(&out, "workarounds: markers %d, squawk ignores %d, below the floor %d; findings %d\n",
+		count(r.markers, markerKind), count(r.markers, squawkKind), len(r.frozen), len(only(r.problems, workaround)))
+	var limits []string
 	for _, reader := range []struct {
 		name string
 		kind kind
 	}{{"Go", goKind}, {"Dart", dartKind}, {"TypeScript", typeScriptKind}, {"workflow", workflowKind}} {
-		fmt.Fprintf(&out, "%s limits: found %d, findings %d\n", reader.name, r.limits[reader.kind], count(r.problems, reader.kind))
+		limits = append(limits, fmt.Sprintf("%s %d of %d", reader.name, count(r.problems, reader.kind), r.limits[reader.kind]))
 	}
+	fmt.Fprintf(&out, "limits without a stated basis: %s\n", strings.Join(limits, ", "))
 	fmt.Fprintf(&out, "files not read: missing %d, not parsing %d\n", count(r.problems, missingKind), count(r.problems, parseKind))
-	fmt.Fprintf(&out, "findings: %d\n", len(r.problems))
 	return out.String()
+}
+
+// only returns the entries of a list that keep holds, in their order.
+func only(list []entry, keep func(entry) bool) []entry {
+	return slices.DeleteFunc(slices.Clone(list), func(e entry) bool { return !keep(e) })
 }
 
 // quoted gives a path as it is printed: unchanged, or in Go's quoted form when a control character would split or

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var (
@@ -81,7 +82,8 @@ func declarationProblems(files *token.FileSet, gen *ast.GenDecl, timeName string
 }
 
 // isLimit reports whether a name is a limit: typed time.Duration, valued by a duration expression, or, for a
-// constant, named with one of the suffixes in exactly their case.
+// constant, named with one of the suffixes in exactly their case and not valued by a text that is no number or
+// duration (a code such as "ADMISSION_LIMIT" is no limit; "240" and "30s" are).
 func isLimit(tok token.Token, name string, declared, value ast.Expr, timeName string) bool {
 	if isTimeName(declared, timeName, "Duration") {
 		return true
@@ -89,7 +91,23 @@ func isLimit(tok token.Token, name string, declared, value ast.Expr, timeName st
 	if ok, timed := durationExpr(value, timeName); ok && timed {
 		return true
 	}
-	return tok == token.CONST && slices.ContainsFunc(limitSuffixes, func(suffix string) bool { return strings.HasSuffix(name, suffix) })
+	return tok == token.CONST && !isWord(value) &&
+		slices.ContainsFunc(limitSuffixes, func(suffix string) bool { return strings.HasSuffix(name, suffix) })
+}
+
+// isWord reports whether an expression is a string literal whose text reads as neither a number nor a duration.
+func isWord(expr ast.Expr) bool {
+	literal, ok := expr.(*ast.BasicLit)
+	if !ok || literal.Kind != token.STRING {
+		return false
+	}
+	text, err := strconv.Unquote(literal.Value)
+	if err != nil {
+		return false
+	}
+	_, number := strconv.ParseFloat(text, 64)
+	_, duration := time.ParseDuration(text)
+	return number != nil && duration != nil
 }
 
 // durationExpr reports whether an expression is built only from numbers, time units, time.Duration conversions of

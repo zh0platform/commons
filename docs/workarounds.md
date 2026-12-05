@@ -58,7 +58,7 @@ finding.
 
 | Reader | A limit is | Its attached comment |
 |---|---|---|
-| Go (`.go`, tests included) | a package-level constant or variable typed `time.Duration`, valued by a duration expression (`30 * time.Second`), or a constant whose name ends in `Bound`, `Timeout`, `Limit`, `Max` or `Wait` in that case | the specification's own comment above or on its line; a declaration's comment only without parentheses |
+| Go (`.go`, tests included) | a package-level constant or variable typed `time.Duration`, valued by a duration expression (`30 * time.Second`), or a constant whose name ends in `Bound`, `Timeout`, `Limit`, `Max` or `Wait` in that case, unless its value is a text that reads as neither a number nor a duration (`"ADMISSION_LIMIT"`) | the specification's own comment above or on its line; a declaration's comment only without parentheses |
 | Dart (`.dart`) | a column-0 `const` or an indented `static const` valued `Duration(...)`, outside multi-line strings | the comment lines directly above, annotations skipped, and a `//` comment on its line |
 | TypeScript (`.ts`, `.tsx`, not test files) | a column-0 `const` or `export const`, UPPER_SNAKE, last part `BOUND`, `TIMEOUT`, `LIMIT`, `MAX`, `MIN`, `WAIT`, `DELAY`, `INTERVAL`, `WINDOW` or `AFTER` (or `WATCHDOG`), with a numeric value | the comment lines directly above and a comment on its line |
 | Workflows (`.github/workflows/*.yml`, `*.yaml`) | a `timeout-minutes:` line whose value is no `${{ }}` expression | the `#` lines directly above and a `#` comment on its line |
@@ -94,10 +94,20 @@ file with a leading number stops the command.
 
 ## Output and exit statuses
 
-Standard output, each list sorted by path bytewise, then by line: the markers and complete squawk ignores; the
-ignores below the floor; the findings, `path:line: what is wrong; the fix` (`path: ...` for a file missing on disk);
-then one count line per kind, also at zero, and the total of findings. A path holding a control character is printed
-in Go's quoted form. A passing limit, file text other than a marker's own and anything of an untracked file are never
+Standard output keeps workarounds and limits apart, in three sections, each printed under its title only when it has a
+line, each list sorted by path bytewise, then by line: `Workarounds:` (the markers and complete squawk ignores, the
+ignores below the floor, then the findings on markers and ignores), `Limits without a stated basis:` and `Files not
+read:`. A finding reads `path:line: what is wrong; the fix` (`path: ...` for a file missing on disk). Then one count
+line for each section, also at zero:
+
+```text
+workarounds: markers 1, squawk ignores 0, below the floor 0; findings 0
+limits without a stated basis: Go 5 of 13, Dart 0 of 0, TypeScript 0 of 0, workflow 0 of 5
+files not read: missing 0, not parsing 0
+```
+
+The counts are never added into one number: a limit without its note is not a workaround. A path holding a control
+character is printed in Go's quoted form. A passing limit, file text other than a marker's own and anything of an untracked file are never
 printed.
 
 | Status | When |

@@ -59,22 +59,22 @@ func TestCommandInARealRepository(t *testing.T) {
 	}
 	top := fixture(t, outside)
 	want := strings.Join([]string{
+		"Workarounds:",
 		"a.go:5: workaround: the runner is slow; remove when it is replaced",
 		"db/001_a.sql:1: squawk-ignore: the column is unused; remove when v2 ships",
 		`"tab\tname.sh":1: workaround: a; remove when b`,
-		"broken.go:3: the file does not parse; fix it, so its comments and limits can be read",
 		"db/002_b.sql:1: squawk-ignore gives no reason in the one form <limit>; remove when <exit>; write it on the comment lines beside it, or after a second -- on its line",
-		"missing.go: missing on disk: the check needs a full checkout",
+		"",
+		"Limits without a stated basis:",
 		"web/retry.ts:1: RETRY_LIMIT has no basis; record its basis beside it (measured: ... or derived: ...), or mark it workaround: <limit>; remove when <exit>",
 		"",
-		"markers: listed 2, findings 0",
-		"squawk ignores: listed 1, below the floor 0, findings 1",
-		"Go limits: found 2, findings 0",
-		"Dart limits: found 0, findings 0",
-		"TypeScript limits: found 1, findings 1",
-		"workflow limits: found 1, findings 0",
+		"Files not read:",
+		"broken.go:3: the file does not parse; fix it, so its comments and limits can be read",
+		"missing.go: missing on disk: the check needs a full checkout",
+		"",
+		"workarounds: markers 2, squawk ignores 1, below the floor 0; findings 1",
+		"limits without a stated basis: Go 0 of 2, Dart 0 of 0, TypeScript 1 of 1, workflow 0 of 1",
 		"files not read: missing 1, not parsing 1",
-		"findings: 4",
 		"",
 	}, "\n")
 	status, out, errOut := runIn(t, filepath.Join(top, "db"))
@@ -83,15 +83,16 @@ func TestCommandInARealRepository(t *testing.T) {
 	}
 
 	status, out, _ = runIn(t, top, "-squawk-floor", "db/002_b.sql")
-	if status != repo.ExitFindings || !strings.Contains(out, "\ndb/001_a.sql:1: squawk-ignore ban-drop-column (below the floor, not judged)\ndb/002_b.sql:1: squawk-ignore-file (below the floor, not judged)\nbroken.go:3:") ||
-		strings.Contains(out, "db/002_b.sql:1: squawk-ignore gives") || !strings.Contains(out, "squawk ignores: listed 0, below the floor 2, findings 0\n") {
+	if status != repo.ExitFindings || !strings.Contains(out, "\ndb/001_a.sql:1: squawk-ignore ban-drop-column (below the floor, not judged)\ndb/002_b.sql:1: squawk-ignore-file (below the floor, not judged)\n\nLimits") ||
+		strings.Contains(out, "db/002_b.sql:1: squawk-ignore gives") || !strings.Contains(out, "squawk ignores 0, below the floor 2; findings 0\n") {
 		t.Errorf("run(-squawk-floor db/002_b.sql) = %d, %q, want both ignores below the floor, not judged", status, out)
 	}
 
 	clean := gittest.New(t)
 	gittest.Write(t, clean, "a.go", "package a\n\n// workaround: x; remove when y\nvar a = 1\n")
 	gittest.Git(t, clean, "add", ".")
-	if status, out, _ := runIn(t, clean); status != repo.ExitClean || !strings.HasPrefix(out, "a.go:3: workaround: x; remove when y\n\nmarkers: listed 1, findings 0\n") || !strings.HasSuffix(out, "findings: 0\n") {
+	if status, out, _ := runIn(t, clean); status != repo.ExitClean || out != "Workarounds:\na.go:3: workaround: x; remove when y\n\nworkarounds: markers 1, squawk ignores 0, below the floor 0; findings 0\n"+
+		"limits without a stated basis: Go 0 of 0, Dart 0 of 0, TypeScript 0 of 0, workflow 0 of 0\nfiles not read: missing 0, not parsing 0\n" {
 		t.Errorf("run(clean repository) = %d, %q, want 0, the marker and the counts", status, out)
 	}
 }

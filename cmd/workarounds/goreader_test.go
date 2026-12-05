@@ -26,6 +26,7 @@ func TestGoLimits(t *testing.T) {
 		{"a sum of constants", "const exported = startBound + removeBound\n", nil, nil},
 		{"a blank line detaches the comment", "// measured: x\n\nconst a = time.Second\n", nil, []string{"7: a has no basis"}},
 		{"names in exactly the case", "const healthWait = \"240\"\nconst outbound = 3\nconst maxLinkHops = 40\nconst HTTPTimeout = 5\n", nil, []string{"5: healthWait has no basis", "8: HTTPTimeout has no basis"}},
+		{"a text that is no number or duration", "type Problem string\n\nconst AdmissionLimit Problem = \"ADMISSION_LIMIT\"\nconst callTimeout = \"30s\"\n", nil, []string{"8: callTimeout has no basis"}},
 		{"the note in prose", "// measured 3m on x64\nconst a = time.Second\n", nil, []string{"6: note is"}},
 		{"a conversion of a number", "const a = time.Duration(30) * time.Second\nconst b = time.Duration(n)\n", nil, []string{"5: a has no basis"}},
 		{"a constant inside a function", "func f() {\n\tconst a = time.Second\n\t_ = a\n}\n", nil, nil},
