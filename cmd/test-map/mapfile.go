@@ -5,12 +5,14 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/zh0platform/commons/internal/format"
 )
 
 // testMap is a repository's TESTS.md as read: the declaration block, the built ids, the rows, the kept duplicates
 // and the rules.
 type testMap struct {
-	declaration
+	format.Declaration
 	features []feature
 	rows     []row
 	kept     []keptEntry
@@ -70,109 +72,111 @@ var (
 // parseMap reads TESTS.md. The findings are format findings: a map that has any is not compared with the
 // repository.
 func parseMap(text string) (testMap, []finding) {
-	doc := readMarkdown(text)
+	doc := format.ReadMarkdown(text)
 	var tests testMap
-	var blocks []fence
-	for _, block := range doc.fences {
-		if block.info == "testmap" && (doc.firstHeading == 0 || block.line < doc.firstHeading) {
+	var blocks []format.Fence
+	for _, block := range doc.Fences {
+		if block.Info == "testmap" && (doc.FirstHeading == 0 || block.Line < doc.FirstHeading) {
 			blocks = append(blocks, block)
 		}
 	}
 	switch {
 	case len(blocks) == 0:
-		tests.noBlock = !slices.ContainsFunc(doc.fences, func(block fence) bool { return block.info == "testmap" })
+		tests.noBlock = !slices.ContainsFunc(doc.Fences, func(block format.Fence) bool { return block.Info == "testmap" })
 		return tests, []finding{{line: 1, message: "no `testmap` block before the first `## ` heading: declare the levels there (docs/test-map.md)"}}
-	case !blocks[0].closed:
-		return tests, []finding{{line: blocks[0].line, message: "the `testmap` block is not closed: end it with ```"}}
+	case !blocks[0].Closed:
+		return tests, []finding{{line: blocks[0].Line, message: "the `testmap` block is not closed: end it with ```"}}
 	}
 	var findings []finding
 	for _, extra := range blocks[1:] {
-		findings = append(findings, finding{line: extra.line, message: "a second `testmap` block: keep one, at the top"})
+		findings = append(findings, finding{line: extra.Line, message: "a second `testmap` block: keep one, at the top"})
 	}
-	block, blockFindings := parseDeclaration(blocks[0].body)
-	tests.declaration = block
-	findings = append(findings, blockFindings...)
+	block, blockFindings := format.ParseDeclaration(blocks[0].Body)
+	tests.Declaration = block
+	for _, problem := range blockFindings {
+		findings = append(findings, finding{line: problem.Line, message: problem.Message})
+	}
 
-	sections := map[string]section{}
-	for _, part := range doc.sections {
-		switch part.name {
+	sections := map[string]format.Section{}
+	for _, part := range doc.Sections {
+		switch part.Name {
 		case "Features", "Tests", "Kept", "Rules":
-			if _, seen := sections[part.name]; seen {
-				findings = append(findings, finding{line: part.line, message: fmt.Sprintf("`## %s` appears twice: merge the two", part.name)})
+			if _, seen := sections[part.Name]; seen {
+				findings = append(findings, finding{line: part.Line, message: fmt.Sprintf("`## %s` appears twice: merge the two", part.Name)})
 				continue
 			}
-			sections[part.name] = part
+			sections[part.Name] = part
 		}
 	}
 	if tests, ok := sections["Tests"]; !ok {
 		findings = append(findings, finding{line: 1, message: "no `## Tests` section: the rows go in its table"})
-	} else if !slices.ContainsFunc(tests.body, func(line markdownLine) bool { return strings.HasPrefix(strings.TrimSpace(line.text), "|") }) {
-		findings = append(findings, finding{line: tests.line, message: "`## Tests` holds no table: write the header `| " + testsHeader + " |` and its separator row"})
+	} else if !slices.ContainsFunc(tests.Body, func(line format.Line) bool { return strings.HasPrefix(strings.TrimSpace(line.Text), "|") }) {
+		findings = append(findings, finding{line: tests.Line, message: "`## Tests` holds no table: write the header `| " + testsHeader + " |` and its separator row"})
 	}
 	var more []finding
-	tests.features, more = parseFeatures(sections["Features"].body)
+	tests.features, more = parseFeatures(sections["Features"].Body)
 	findings = append(findings, more...)
-	tests.rows, more = parseRows(sections["Tests"].body)
+	tests.rows, more = parseRows(sections["Tests"].Body)
 	findings = append(findings, more...)
-	tests.kept, more = parseKept(sections["Kept"].body)
+	tests.kept, more = parseKept(sections["Kept"].Body)
 	findings = append(findings, more...)
-	tests.rules, more = parseRules(sections["Rules"].body)
+	tests.rules, more = parseRules(sections["Rules"].Body)
 	findings = append(findings, more...)
 	return tests, findings
 }
 
-func parseFeatures(lines []markdownLine) ([]feature, []finding) {
+func parseFeatures(lines []format.Line) ([]feature, []finding) {
 	var features []feature
 	var findings []finding
 	seen := map[string]bool{}
 	for _, line := range lines {
-		if !strings.HasPrefix(line.text, "- ") {
-			if strings.HasPrefix(line.text, "  ") && strings.Contains(line.text, "(critical)") {
-				findings = append(findings, finding{line: line.number, message: "`(critical)` stands before the colon, or the mark is not read"})
+		if !strings.HasPrefix(line.Text, "- ") {
+			if strings.HasPrefix(line.Text, "  ") && strings.Contains(line.Text, "(critical)") {
+				findings = append(findings, finding{line: line.Number, message: "`(critical)` stands before the colon, or the mark is not read"})
 			}
 			continue
 		}
-		parts := featureBullet.FindStringSubmatchIndex(line.text)
+		parts := featureBullet.FindStringSubmatchIndex(line.Text)
 		if parts == nil {
-			findings = append(findings, finding{line: line.number, message: "a Features bullet reads `- **ID**: label` or `- **A** to **B**: label`, with ` (critical)` before the colon"})
+			findings = append(findings, finding{line: line.Number, message: "a Features bullet reads `- **ID**: label` or `- **A** to **B**: label`, with ` (critical)` before the colon"})
 			continue
 		}
-		first, last, critical := line.text[parts[2]:parts[3]], "", parts[6] >= 0
+		first, last, critical := line.Text[parts[2]:parts[3]], "", parts[6] >= 0
 		if parts[4] >= 0 {
-			last = line.text[parts[4]:parts[5]]
+			last = line.Text[parts[4]:parts[5]]
 		}
-		if strings.Contains(line.text[parts[1]:], "(critical)") {
-			findings = append(findings, finding{line: line.number, message: "`(critical)` stands before the colon, or the mark is not read"})
+		if strings.Contains(line.Text[parts[1]:], "(critical)") {
+			findings = append(findings, finding{line: line.Number, message: "`(critical)` stands before the colon, or the mark is not read"})
 			continue
 		}
 		ids := []string{first}
 		if last != "" {
 			var err error
 			if ids, err = expandRange(first, last); err != nil {
-				findings = append(findings, finding{line: line.number, message: err.Error()})
+				findings = append(findings, finding{line: line.Number, message: err.Error()})
 				continue
 			}
 		}
 		for _, id := range ids {
 			switch {
 			case ruleID.MatchString(id):
-				findings = append(findings, finding{line: line.number, message: fmt.Sprintf("%s is a rule: rules are listed under Rules, never in Features", id)})
+				findings = append(findings, finding{line: line.Number, message: fmt.Sprintf("%s is a rule: rules are listed under Rules, never in Features", id)})
 			case guaranteeID.MatchString(id) && !critical:
-				findings = append(findings, finding{line: line.number, message: fmt.Sprintf("%s is a README guarantee: it is listed in Features only to mark it critical", id)})
+				findings = append(findings, finding{line: line.Number, message: fmt.Sprintf("%s is a README guarantee: it is listed in Features only to mark it critical", id)})
 			case seen[id]:
-				findings = append(findings, finding{line: line.number, message: fmt.Sprintf("%s is listed twice in Features", id)})
+				findings = append(findings, finding{line: line.Number, message: fmt.Sprintf("%s is listed twice in Features", id)})
 			case !idForm.MatchString(id):
-				findings = append(findings, finding{line: line.number, message: fmt.Sprintf("%q is not an id (letters, digits and hyphens)", id)})
+				findings = append(findings, finding{line: line.Number, message: fmt.Sprintf("%q is not an id (letters, digits and hyphens)", id)})
 			default:
 				seen[id] = true
-				features = append(features, feature{id: id, critical: critical, line: line.number})
+				features = append(features, feature{id: id, critical: critical, line: line.Number})
 			}
 		}
 	}
 	return features, findings
 }
 
-func parseRows(lines []markdownLine) ([]row, []finding) {
+func parseRows(lines []format.Line) ([]row, []finding) {
 	cells, findings := readTable(lines, testsHeader)
 	var rows []row
 	seen := map[string]bool{}
@@ -197,7 +201,7 @@ func parseRows(lines []markdownLine) ([]row, []finding) {
 	return rows, findings
 }
 
-func parseKept(lines []markdownLine) ([]keptEntry, []finding) {
+func parseKept(lines []format.Line) ([]keptEntry, []finding) {
 	cells, findings := readTable(lines, keptHeader)
 	var kept []keptEntry
 	seen := map[string]bool{}
@@ -219,27 +223,27 @@ func parseKept(lines []markdownLine) ([]keptEntry, []finding) {
 	return kept, findings
 }
 
-func parseRules(lines []markdownLine) (map[string]int, []finding) {
+func parseRules(lines []format.Line) (map[string]int, []finding) {
 	return readIDBullets(lines, ruleBullet, "", "a Rules bullet reads `- **R-n**` and then the rule", "Rules")
 }
 
 // readIDBullets reads bullets that each carry one id, the form's first group, and returns the line of each. A bullet
 // not in the form and an id listed twice are findings in the file at path ("" for the map).
-func readIDBullets(lines []markdownLine, form *regexp.Regexp, path, formMessage, list string) (map[string]int, []finding) {
+func readIDBullets(lines []format.Line, form *regexp.Regexp, path, formMessage, list string) (map[string]int, []finding) {
 	ids := map[string]int{}
 	var findings []finding
 	for _, line := range lines {
-		if !strings.HasPrefix(line.text, "- ") {
+		if !strings.HasPrefix(line.Text, "- ") {
 			continue
 		}
-		parts := form.FindStringSubmatch(line.text)
+		parts := form.FindStringSubmatch(line.Text)
 		switch {
 		case parts == nil:
-			findings = append(findings, finding{path: path, line: line.number, message: formMessage})
+			findings = append(findings, finding{path: path, line: line.Number, message: formMessage})
 		case ids[parts[1]] != 0:
-			findings = append(findings, finding{path: path, line: line.number, message: fmt.Sprintf("%s is listed twice in %s", parts[1], list)})
+			findings = append(findings, finding{path: path, line: line.Number, message: fmt.Sprintf("%s is listed twice in %s", parts[1], list)})
 		default:
-			ids[parts[1]] = line.number
+			ids[parts[1]] = line.Number
 		}
 	}
 	return ids, findings
@@ -252,15 +256,15 @@ type tableLine struct {
 
 // readTable reads the one table of a section: the first line starting with `|` begins it, and it ends at the first
 // line that does not. Prose around it is free; a second table is a finding.
-func readTable(lines []markdownLine, header string) ([]tableLine, []finding) {
-	var table []markdownLine
+func readTable(lines []format.Line, header string) ([]tableLine, []finding) {
+	var table []format.Line
 	var findings []finding
 	ended := false
 	for _, line := range lines {
-		isRow := strings.HasPrefix(strings.TrimSpace(line.text), "|")
+		isRow := strings.HasPrefix(strings.TrimSpace(line.Text), "|")
 		switch {
 		case isRow && ended:
-			return nil, []finding{{line: line.number, message: "a second table in this section: keep one"}}
+			return nil, []finding{{line: line.Number, message: "a second table in this section: keep one"}}
 		case isRow:
 			table = append(table, line)
 		case len(table) > 0:
@@ -271,23 +275,23 @@ func readTable(lines []markdownLine, header string) ([]tableLine, []finding) {
 		return nil, nil
 	}
 	columns := strings.Split(header, " | ")
-	headerCells, ok := splitRow(table[0].text)
+	headerCells, ok := splitRow(table[0].Text)
 	if !ok || !slices.Equal(headerCells, columns) {
-		return nil, []finding{{line: table[0].number, message: fmt.Sprintf("the table's header reads `| %s |`", header)}}
+		return nil, []finding{{line: table[0].Number, message: fmt.Sprintf("the table's header reads `| %s |`", header)}}
 	}
-	if len(table) < 2 || !isSeparator(table[1].text, len(columns)) {
-		return nil, []finding{{line: table[0].number + 1, message: "the header is followed by a separator row, `|---|` per column"}}
+	if len(table) < 2 || !isSeparator(table[1].Text, len(columns)) {
+		return nil, []finding{{line: table[0].Number + 1, message: "the header is followed by a separator row, `|---|` per column"}}
 	}
 	var rows []tableLine
 	for _, line := range table[2:] {
-		cells, ok := splitRow(line.text)
+		cells, ok := splitRow(line.Text)
 		switch {
 		case !ok:
-			findings = append(findings, finding{line: line.number, message: "a row starts and ends with a pipe (outer pipes)"})
+			findings = append(findings, finding{line: line.Number, message: "a row starts and ends with a pipe (outer pipes)"})
 		case len(cells) != len(columns):
-			findings = append(findings, finding{line: line.number, message: fmt.Sprintf("a row has %d cells, want %d", len(cells), len(columns))})
+			findings = append(findings, finding{line: line.Number, message: fmt.Sprintf("a row has %d cells, want %d", len(cells), len(columns))})
 		default:
-			rows = append(rows, tableLine{number: line.number, cells: cells})
+			rows = append(rows, tableLine{number: line.Number, cells: cells})
 		}
 	}
 	return rows, findings
@@ -343,10 +347,10 @@ func readIDCell(cell string) idCell {
 // line starts one, lines indented by two spaces continue it), each with its id in one place:
 // `- **<kind>**: G-n. <promise>`.
 func parseGuarantees(text string) (map[string]int, []finding) {
-	var entries []markdownLine
-	for _, part := range readMarkdown(text).sections {
-		if part.name == "Guarantees" {
-			entries = append(entries, part.body...)
+	var entries []format.Line
+	for _, part := range format.ReadMarkdown(text).Sections {
+		if part.Name == "Guarantees" {
+			entries = append(entries, part.Body...)
 		}
 	}
 	return readIDBullets(entries, guaranteeEntry, "README.md", "a guarantee entry reads `- **<kind>**: G-n. <promise>`", "the guarantees")

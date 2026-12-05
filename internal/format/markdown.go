@@ -1,0 +1,100 @@
+package format
+
+import "strings"
+
+// Line is one line of a Markdown file with its 1-based number, line end and byte-order mark removed.
+type Line struct {
+	Number int
+	Text   string
+}
+
+// Fence is a fenced block outside any other Fence: its info string, the line that opens it and the lines inside.
+type Fence struct {
+	Info   string
+	Line   int
+	Body   []Line
+	Closed bool
+}
+
+// Section is a `## ` heading outside fences and the lines up to the next one, fences left out.
+type Section struct {
+	Name string
+	Line int
+	Body []Line
+}
+
+// Markdown is a file read by the one line rule: its fences, its sections and the line of its first `## ` heading.
+type Markdown struct {
+	Fences       []Fence
+	Sections     []Section
+	FirstHeading int
+}
+
+// ReadMarkdown applies the one line rule every Markdown file of the format is read with: a line of three or more
+// backticks or tildes, indented by at most three spaces, opens a fence that a line of the same character, at least
+// as long, closes, unless a backtick line's info string holds a backtick (a code span); inside a fence nothing is a
+// heading. A fence opened inside another is only text.
+func ReadMarkdown(text string) Markdown {
+	text = strings.TrimPrefix(text, "\ufeff")
+	var doc Markdown
+	var open *Fence
+	var current *Section
+	marker := ""
+	for index, raw := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+		line := Line{Number: index + 1, Text: strings.TrimSuffix(raw, "\r")}
+		if open != nil {
+			if closesFence(line.Text, marker) {
+				open.Closed = true
+				doc.Fences = append(doc.Fences, *open)
+				open = nil
+				continue
+			}
+			open.Body = append(open.Body, line)
+			continue
+		}
+		if fenceMarker, info, ok := opensFence(line.Text); ok {
+			open, marker = &Fence{Info: info, Line: line.Number}, fenceMarker
+			continue
+		}
+		if name, ok := strings.CutPrefix(line.Text, "## "); ok {
+			if doc.FirstHeading == 0 {
+				doc.FirstHeading = line.Number
+			}
+			doc.Sections = append(doc.Sections, Section{Name: strings.TrimSpace(name), Line: line.Number})
+			current = &doc.Sections[len(doc.Sections)-1]
+			continue
+		}
+		if current != nil {
+			current.Body = append(current.Body, line)
+		}
+	}
+	if open != nil {
+		doc.Fences = append(doc.Fences, *open)
+	}
+	return doc
+}
+
+func opensFence(text string) (marker, info string, ok bool) {
+	trimmed := strings.TrimLeft(text, " ")
+	if len(text)-len(trimmed) > 3 || len(trimmed) < 3 || (trimmed[0] != '`' && trimmed[0] != '~') {
+		return "", "", false
+	}
+	run := len(trimmed) - len(strings.TrimLeft(trimmed, trimmed[:1]))
+	if run < 3 {
+		return "", "", false
+	}
+	info = strings.TrimSpace(trimmed[run:])
+	if trimmed[0] == '`' && strings.Contains(info, "`") {
+		return "", "", false // a backtick fence's info string holds no backtick: this line starts a code span
+	}
+	return trimmed[:run], info, true
+}
+
+func closesFence(text, marker string) bool {
+	trimmed := strings.TrimLeft(text, " ")
+	if len(text)-len(trimmed) > 3 {
+		return false
+	}
+	trimmed = strings.TrimRight(trimmed, " \t")
+	return len(trimmed) >= len(marker) && strings.Trim(trimmed, marker[:1]) == ""
+}

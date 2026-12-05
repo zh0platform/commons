@@ -87,7 +87,7 @@ func writtenIDs(entry row) []string {
 
 // appendTestRow appends a row that counts at level unless that is a run level: run rows take no part in the report.
 func appendTestRow(rows []reportRow, tests testMap, entry row, level string, ids []string) []reportRow {
-	if tests.runLevels[level] {
+	if tests.RunLevels[level] {
 		return rows
 	}
 	slices.Sort(ids)
@@ -215,7 +215,7 @@ func (t tree) unlistedSpecIDs() []string {
 	for _, f := range t.tests.features {
 		listed[f.id] = true
 	}
-	prefixes := slices.Clone(t.tests.specPrefixes)
+	prefixes := slices.Clone(t.tests.SpecPrefixes)
 	if len(prefixes) == 0 {
 		for _, f := range t.tests.features {
 			if parts := featureTail.FindStringSubmatch(f.id); parts != nil && !guaranteeID.MatchString(f.id) {

@@ -71,8 +71,8 @@ func TestMapReadsTheFormat(t *testing.T) {
 	if !reflect.DeepEqual(got.rules, map[string]int{"R-1": 40}) {
 		t.Errorf("rules = %v", got.rules)
 	}
-	if !got.runLevels["scan"] || len(got.goLines) != 1 {
-		t.Errorf("declaration = %+v", got.declaration)
+	if !got.RunLevels["scan"] || len(got.GoLines) != 1 {
+		t.Errorf("declaration = %+v", got.Declaration)
 	}
 }
 

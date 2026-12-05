@@ -11,13 +11,9 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-)
 
-// goLine is one `go <level>: <tags>` line of the declaration block: the build tags one test suite passes.
-type goLine struct {
-	level string
-	tags  []string
-}
+	"github.com/zh0platform/commons/internal/format"
+)
 
 // isGoTestFile reports whether the Go tool would read a tracked path as a test file of some package: a `_test.go`
 // file outside folders named testdata or vendor, with no folder or file name starting with `.` or `_`.
@@ -37,13 +33,13 @@ func isGoTestFile(file string) bool {
 // context is fixed rather than taken from the host, so the same map places files alike on every machine: linux,
 // amd64, cgo off, the running Go's release tags, and no tool or experiment tags (a Mac's default context would
 // add arm64 ones). A constraint the Go tool cannot parse is returned as the error.
-func goLevel(lines []goLine, file string, src []byte) (string, error) {
+func goLevel(lines []format.GoLine, file string, src []byte) (string, error) {
 	for _, line := range lines {
 		context := build.Context{
 			GOOS:        "linux",
 			GOARCH:      "amd64",
 			Compiler:    "gc",
-			BuildTags:   line.tags,
+			BuildTags:   line.Tags,
 			ReleaseTags: build.Default.ReleaseTags,
 			JoinPath:    path.Join,
 			OpenFile: func(string) (io.ReadCloser, error) {
@@ -55,7 +51,7 @@ func goLevel(lines []goLine, file string, src []byte) (string, error) {
 			return "", err
 		}
 		if builds {
-			return line.level, nil
+			return line.Level, nil
 		}
 	}
 	return "", nil

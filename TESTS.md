@@ -66,12 +66,14 @@ guarantee counts as built.
 | TestCheckFindings | cmd/test-map/check_test.go | unit | — | — |
 | TestCheckNamesTheRowsToExtend | cmd/test-map/check_test.go | unit | — | — |
 | TestCheckRefusesLinksOutOfTheRepository | cmd/test-map/check_test.go | unit | — | G-14 |
-| TestDeclarationBlock | cmd/test-map/declaration_test.go | unit | — | — |
-| TestDeclarationBlockRejected | cmd/test-map/declaration_test.go | unit | — | — |
+| TestDeclarationBlock | internal/format/declaration_test.go | unit | — | — |
+| TestDeclarationBlockRejected | internal/format/declaration_test.go | unit | — | — |
 | TestFilePlacement | cmd/test-map/files_test.go | unit | — | — |
 | TestFilePlacementFindings | cmd/test-map/files_test.go | unit | — | — |
-| TestGitListsTrackedFilesFromTheTop | cmd/test-map/git_test.go | unit | — | G-14 |
-| TestGitListsAConflictedPathOnce | cmd/test-map/git_test.go | unit | — | — |
+| TestGitListsTrackedFilesFromTheTop | internal/repo/repo_test.go | unit | — | G-14 |
+| TestGitListsAConflictedPathOnce | internal/repo/repo_test.go | unit | — | — |
+| TestEntriesCarryTheIndexModeOfEachPathOnce | internal/repo/repo_test.go | unit | — | — |
+| TestReadPlainFollowsNoLinkAndOpensOnlyRegularFiles | internal/repo/repo_test.go | unit | — | — |
 | TestGoTestFunctions | cmd/test-map/goreader_test.go | unit | — | — |
 | TestGoTestMainWithM | cmd/test-map/goreader_test.go | unit | — | — |
 | TestGoFileThatDoesNotParse | cmd/test-map/goreader_test.go | unit | — | — |
@@ -88,12 +90,12 @@ guarantee counts as built.
 | TestMapFormatFindings | cmd/test-map/mapfile_test.go | unit | — | — |
 | TestReadmeGuarantees | cmd/test-map/mapfile_test.go | unit | — | — |
 | TestSpecIDs | cmd/test-map/mapfile_test.go | unit | — | — |
-| TestMarkdownFencesHideHeadingsAndBlocks | cmd/test-map/markdown_test.go | unit | — | — |
-| TestMarkdownUnclosedFenceRunsToTheEnd | cmd/test-map/markdown_test.go | unit | — | — |
-| TestPatternMatches | cmd/test-map/pattern_test.go | unit | — | — |
-| TestPatternRejected | cmd/test-map/pattern_test.go | unit | — | — |
+| TestMarkdownFencesHideHeadingsAndBlocks | internal/format/markdown_test.go | unit | — | — |
+| TestMarkdownUnclosedFenceRunsToTheEnd | internal/format/markdown_test.go | unit | — | — |
+| TestPatternMatches | internal/format/pattern_test.go | unit | — | — |
+| TestPatternRejected | internal/format/pattern_test.go | unit | — | — |
 | TestReportLines | cmd/test-map/report_test.go | unit | — | — |
-| TestTheCommandUsesOnlyTheStandardLibraryWritesNothingAndStartsOnlyGit | cmd/test-map/source_test.go | unit | R-1 | G-14 |
+| TestTheChecksUseOnlyTheStandardLibraryWriteNothingAndStartOnlyGit | internal/repo/source_test.go | unit | R-1 | G-14 |
 | TestSignInThroughTheRealmsForm | keycloak/keycloak_test.go | keycloak | — | — |
 | TestParallelFirstSignInsToARealm | keycloak/keycloak_test.go | keycloak | — | G-7 |
 | TestClosedPortRefusesConnections | nettest/nettest_test.go | unit | — | — |
@@ -130,4 +132,4 @@ guarantee counts as built.
 
 ## Rules
 
-- **R-1**: `cmd/test-map` imports only the standard library, so any repository can run it with `go run`.
+- **R-1**: the module's checks (`cmd/test-map`) and the packages they share (`internal/repo`, `internal/format`) import only the standard library and each other, so any repository can run a check with `go run`.

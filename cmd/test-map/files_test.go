@@ -4,15 +4,26 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/zh0platform/commons/internal/format"
 )
 
-func fileLinesOf(t *testing.T, block string) []fileLine {
+// blockLines numbers a declaration block's lines as they sit in a map, below its opening fence.
+func blockLines(text string) []format.Line {
+	var lines []format.Line
+	for index, line := range strings.Split(text, "\n") {
+		lines = append(lines, format.Line{Number: index + 2, Text: line})
+	}
+	return lines
+}
+
+func fileLinesOf(t *testing.T, block string) []format.FileLine {
 	t.Helper()
-	declared, findings := parseDeclaration(blockLines(block))
+	declared, findings := format.ParseDeclaration(blockLines(block))
 	if len(findings) != 0 {
 		t.Fatalf("parseDeclaration(%q) = %v", block, findings)
 	}
-	return declared.fileLines
+	return declared.FileLines
 }
 
 func TestFilePlacement(t *testing.T) {

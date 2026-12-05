@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/zh0platform/commons/internal/gittest"
 )
 
 // fixture is a small repository the check passes: the map, the README, the specification and the tests it names.
@@ -45,7 +47,7 @@ func openFixture(t *testing.T, files map[string]string, untracked ...string) (*o
 	top := t.TempDir()
 	var tracked []string
 	for name, content := range files {
-		writeFile(t, top, name, content)
+		gittest.Write(t, top, name, content)
 		if !slices.Contains(untracked, name) {
 			tracked = append(tracked, name)
 		}
@@ -168,7 +170,7 @@ func TestCheckFindings(t *testing.T) {
 			replace(f, "TESTS.md", "- **FR-002**: Sign out\n", "- **FR-002**: Sign out\n- **G-5** (critical): Gone\n")
 		}, nil, "G-5 is not a README guarantee"},
 		{"a tracked file deleted on disk, named by two rows", func(f map[string]string) {
-			f[".zap/rules.tsv"] = deleted
+			f[".zap/rules.tsv"] = gittest.Deleted
 			addRow(f, "| zap-full | .zap/rules.tsv | scan | — | — |")
 		}, nil,
 			".zap/rules.tsv is not a regular file"},
@@ -227,19 +229,13 @@ func TestCheckRefusesLinksOutOfTheRepository(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := fixture()
-	files["a/link_test.go"] = linkTo + outside
+	files["a/link_test.go"] = gittest.LinkTo + outside
 	findings := runCheck(t, files)
 	if len(findings) != 1 || !strings.Contains(findings[0].message, "a/link_test.go is not a regular file") ||
 		strings.Contains(findings[0].message, "TestSecret") {
 		t.Errorf("check(link out) = %v, want one finding naming the link and nothing from its target", findings)
 	}
 }
-
-const (
-	// deleted and linkTo are fixture contents writeFile turns into a missing file and a symbolic link.
-	deleted = "\x00deleted"
-	linkTo  = "\x00link:"
-)
 
 // printed is a finding as the command prints it, with its row to paste.
 func printed(f finding) string {
