@@ -1,0 +1,123 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/zh0platform/commons/internal/gittest"
+	"github.com/zh0platform/commons/internal/repo"
+)
+
+// runIn runs the command with the working directory dir and returns its exit status and output.
+func runIn(t *testing.T, dir string, args ...string) (int, string, string) {
+	t.Helper()
+	t.Chdir(dir)
+	var stdout, stderr bytes.Buffer
+	status := run(args, &stdout, &stderr)
+	return status, stdout.String(), stderr.String()
+}
+
+// fixture is a repository holding every kind of tracked entry the command reads or skips.
+func fixture(t *testing.T, outside string) string {
+	t.Helper()
+	top := gittest.New(t)
+	for name, content := range map[string]string{
+		"a.go":                     "package a\n\nimport \"time\"\n\n// workaround: the runner is slow; remove when it is replaced\nconst waitTimeout = time.Second\n\n// measured: 2s at most\nconst pollWait = time.Second\n",
+		"broken.go":                "package a\n\nconst = \n",
+		"db/001_a.sql":             "-- squawk-ignore ban-drop-column -- the column is unused; remove when v2 ships\nALTER TABLE a DROP COLUMN b;\n",
+		"db/002_b.sql":             "-- squawk-ignore-file\nSELECT 1;\n",
+		"tab\tname.sh":             "# workaround: a; remove when b\n",
+		"vendor/x.go":              "package x\n\nimport \"time\"\n\nconst a = time.Second\n",
+		"pkg/testdata/y.ts":        "const RETRY_LIMIT = 5;\n",
+		"gen.dart":                 "// GENERATED CODE - DO NOT MODIFY BY HAND\nconst limit = Duration(seconds: 1);\n",
+		"blob.bin":                 "# workaround: a, remove when b\n\x00",
+		"bench/load.ts":            "export const RETRY_LIMIT = 5;\n",
+		"web/retry.ts":             "export const RETRY_LIMIT = 5;\n",
+		"missing.go":               "package a\n",
+		"linked.go":                gittest.LinkTo + filepath.Join(outside, "secret.go"),
+		"TESTS.md":                 "# Tests\n\n```testmap\nfiles bench: bench/*.ts\n```\n",
+		".github/workflows/ci.yml": "jobs:\n  a:\n    timeout-minutes: 5 # derived: two runs of 2m\n",
+	} {
+		gittest.Write(t, top, name, content)
+	}
+	gittest.Git(t, top, "add", ".")
+	gittest.Git(t, top, "update-index", "--add", "--cacheinfo", "160000,4b825dc642cb6eb9a060e54bf8d69288fbee4904,sub")
+	if err := os.Remove(filepath.Join(top, "missing.go")); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Write(t, top, "untracked.go", "package a\n\nimport \"time\"\n\nconst a = time.Second\n")
+	return top
+}
+
+func TestCommandInARealRepository(t *testing.T) {
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret.go"), []byte("package s\n\n// workaround: secret, remove when b\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	top := fixture(t, outside)
+	want := strings.Join([]string{
+		"a.go:5: workaround: the runner is slow; remove when it is replaced",
+		"db/001_a.sql:1: squawk-ignore: the column is unused; remove when v2 ships",
+		`"tab\tname.sh":1: workaround: a; remove when b`,
+		"broken.go:3: the file does not parse (expected 'IDENT', found '='); fix it, so its comments and limits can be read",
+		"db/002_b.sql:1: squawk-ignore gives no reason in the one form <limit>; remove when <exit>; write it on the comment lines beside it, or after a second -- on its line",
+		"missing.go: missing on disk: the check needs a full checkout",
+		"web/retry.ts:1: RETRY_LIMIT has no basis; record its basis beside it (measured: ... or derived: ...), or mark it workaround: <limit>; remove when <exit>",
+		"",
+		"markers: listed 2, findings 0",
+		"squawk ignores: listed 1, below the floor 0, findings 1",
+		"Go limits: found 2, findings 0",
+		"Dart limits: found 0, findings 0",
+		"TypeScript limits: found 1, findings 1",
+		"workflow limits: found 1, findings 0",
+		"files not read: missing 1, not parsing 1",
+		"findings: 4",
+		"",
+	}, "\n")
+	status, out, errOut := runIn(t, filepath.Join(top, "db"))
+	if status != repo.ExitFindings || out != want || errOut != "" {
+		t.Errorf("run(fixture, from a subfolder) = %d, %q, %q\nwant 1 and\n%s", status, out, errOut, want)
+	}
+
+	status, out, _ = runIn(t, top, "-squawk-floor", "db/002_b.sql")
+	if status != repo.ExitFindings || !strings.Contains(out, "\ndb/001_a.sql:1: squawk-ignore ban-drop-column (below the floor, not judged)\ndb/002_b.sql:1: squawk-ignore-file (below the floor, not judged)\nbroken.go:3:") ||
+		strings.Contains(out, "db/002_b.sql:1: squawk-ignore gives") || !strings.Contains(out, "squawk ignores: listed 0, below the floor 2, findings 0\n") {
+		t.Errorf("run(-squawk-floor db/002_b.sql) = %d, %q, want both ignores below the floor, not judged", status, out)
+	}
+
+	clean := gittest.New(t)
+	gittest.Write(t, clean, "a.go", "package a\n\n// workaround: x; remove when y\nvar a = 1\n")
+	gittest.Git(t, clean, "add", ".")
+	if status, out, _ := runIn(t, clean); status != repo.ExitClean || !strings.HasPrefix(out, "a.go:3: workaround: x; remove when y\n\nmarkers: listed 1, findings 0\n") || !strings.HasSuffix(out, "findings: 0\n") {
+		t.Errorf("run(clean repository) = %d, %q, want 0, the marker and the counts", status, out)
+	}
+}
+
+func TestCommandCouldNotRun(t *testing.T) {
+	top := gittest.New(t)
+	gittest.Write(t, top, "db/notes.sql", "SELECT 1;\n")
+	gittest.Write(t, top, "db/003_c.sql", "SELECT 1;\n")
+	gittest.Git(t, top, "add", ".")
+	for _, tc := range []struct {
+		name, dir string
+		args      []string
+		want      string
+	}{
+		{"an argument it does not know", top, []string{"bogus"}, `workarounds: unknown argument "bogus": run workarounds [-squawk-floor <migration>] in the repository to check`},
+		{"a flag it does not know", top, []string{"-x"}, "workarounds: flag provided but not defined: -x: run workarounds [-squawk-floor <migration>]"},
+		{"a floor without its value", top, []string{"-squawk-floor"}, "workarounds: flag needs an argument: -squawk-floor: run workarounds [-squawk-floor <migration>]"},
+		{"outside a work tree", filepath.Join(top, ".git"), nil, "workarounds: git rev-parse: fatal: this operation must be run in a work tree"},
+		{"an untracked floor", top, []string{"-squawk-floor", "db/004_d.sql"}, `workarounds: -squawk-floor db/004_d.sql is not a tracked .sql file: name the newest frozen migration`},
+		{"a floor without a number", top, []string{"-squawk-floor", "db/notes.sql"}, "workarounds: -squawk-floor db/notes.sql has no leading number"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, out, errOut := runIn(t, tc.dir, tc.args...)
+			if status != repo.ExitCouldNotRun || out != "" || !strings.HasPrefix(errOut, tc.want) || strings.Count(errOut, "\n") != 1 {
+				t.Errorf("run(%s) = %d, %q, %q, want 2 and one line starting %q", tc.name, status, out, errOut, tc.want)
+			}
+		})
+	}
+}

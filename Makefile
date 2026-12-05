@@ -29,9 +29,9 @@ export GOFLAGS := -mod=readonly
 
 .NOTPARALLEL:
 .PHONY: qa fix unit stack keycloak tests flake mutate lint check-tools fmt-check vet tidy-check names vuln hooks \
-	install-betterleaks betterleaks-version allowlists allowlists-proof shared-list ci-form test-map secrets-staged secrets-history
+	install-betterleaks betterleaks-version allowlists allowlists-proof shared-list ci-form test-map workarounds secrets-staged secrets-history
 
-qa: check-tools fmt-check vet lint tidy-check names vuln allowlists allowlists-proof shared-list ci-form test-map tests stack
+qa: check-tools fmt-check vet lint tidy-check names vuln allowlists allowlists-proof shared-list ci-form test-map workarounds tests stack
 
 fix: check-tools
 	$(LINT) fmt
@@ -139,6 +139,10 @@ ci-form:
 # TESTS.md against the module's tests (docs/test-map.md).
 test-map:
 	go run ./cmd/test-map
+
+# Workaround markers and limits without a basis (docs/workarounds.md).
+workarounds:
+	go run ./cmd/workarounds
 
 # Scans what is staged for the commit being made (the pre-commit hook).
 secrets-staged: allowlists

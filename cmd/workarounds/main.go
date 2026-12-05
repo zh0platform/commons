@@ -1,0 +1,185 @@
+// Command workarounds lists a repository's workaround markers and squawk ignores, and fails on a marker that is not
+// in the one form `workaround: <limit>; remove when <exit>` and on a limit (a Go duration or limit constant, a Dart
+// Duration constant, a TypeScript limit constant, a workflow's timeout-minutes) without a `measured:` or `derived:`
+// note or a marker. The forms and each reader's rule are in docs/workarounds.md.
+//
+// It changes nothing, reads only tracked regular files inside the repository it runs in (no link, no submodule), and
+// starts only git. It uses the standard library and the module's shared packages alone (internal/repo: the Git calls,
+// the plain read and the exit statuses; internal/format: the Markdown fence rule and the test map's declaration
+// block), so any repository can run it with go run.
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/zh0platform/commons/internal/format"
+	"github.com/zh0platform/commons/internal/repo"
+)
+
+// binaryProbe is how far a file is searched for a NUL byte that makes it binary: Git's own rule (xdiff's
+// buffer_is_binary reads the first 8000 bytes).
+const binaryProbe = 8000
+
+const usage = "run workarounds [-squawk-floor <migration>] in the repository to check"
+
+var generatedLine = regexp.MustCompile(`^(Code generated .* DO NOT EDIT\.|GENERATED CODE - DO NOT MODIFY BY HAND)$`)
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// run checks the repository holding the working directory and writes the report on standard output, or one line on
+// standard error saying why it could not run.
+func run(args []string, stdout, stderr io.Writer) int {
+	found, err := check(args)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "workarounds: %v\n", err) // nowhere left to report a lost line
+		return repo.ExitCouldNotRun
+	}
+	_, _ = io.WriteString(stdout, found.String()) // nowhere left to report a lost line
+	if len(found.problems) > 0 {
+		return repo.ExitFindings
+	}
+	return repo.ExitClean
+}
+
+// check reads every tracked file of the repository holding the working directory with the reader its name calls for.
+func check(args []string) (*report, error) {
+	flags := flag.NewFlagSet("workarounds", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	var floor *string
+	flags.Func("squawk-floor", "the newest frozen migration", func(value string) error {
+		floor = &value
+		return nil
+	})
+	if err := flags.Parse(args); err != nil {
+		return nil, fmt.Errorf("%w: %s", err, usage)
+	}
+	if flags.NArg() > 0 {
+		return nil, fmt.Errorf("unknown argument %q: %s", flags.Arg(0), usage)
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return nil, fmt.Errorf("the working directory cannot be read: %w", err)
+	}
+	top, err := repo.Top(dir)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := repo.Entries(top)
+	if err != nil {
+		return nil, err
+	}
+	var below map[string]bool
+	if floor != nil {
+		tracked := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			tracked = append(tracked, entry.Path)
+		}
+		if below, err = belowFloor(*floor, tracked); err != nil {
+			return nil, err
+		}
+	}
+	root, err := os.OpenRoot(top)
+	if err != nil {
+		return nil, fmt.Errorf("the repository's top cannot be opened: %w", err)
+	}
+	defer func() { _ = root.Close() }() // a folder opened only for reading has nothing to flush
+	var fileLines []format.FileLine
+	if slices.ContainsFunc(entries, func(entry repo.Entry) bool { return entry.Path == "TESTS.md" }) {
+		fileLines = declaredFiles(root)
+	}
+	found := &report{limits: map[kind]int{}}
+	for _, entry := range entries {
+		if entry.Mode == "120000" || entry.Mode == "160000" || ownedElsewhere(entry.Path) {
+			continue
+		}
+		read, err := readEntry(root, entry.Path, below[entry.Path], fileLines)
+		if err != nil {
+			return nil, err
+		}
+		found.add(entry.Path, read)
+	}
+	found.sort()
+	return found, nil
+}
+
+// ownedElsewhere reports whether a path lies under a `vendor` or `testdata` folder: not the repository's own settings.
+func ownedElsewhere(name string) bool {
+	folders := strings.Split(path.Dir(name), "/")
+	return slices.Contains(folders, "vendor") || slices.Contains(folders, "testdata")
+}
+
+// readEntry reads one tracked file: nothing from a link, a binary or a generated file; a finding when it is missing on
+// disk; the squawk ignores of a migration below the floor, not judged; else what its reader finds.
+func readEntry(root *os.Root, name string, frozen bool, fileLines []format.FileLine) (reading, error) {
+	text, err := repo.ReadPlain(root, name)
+	switch {
+	case errors.Is(err, repo.ErrSkipped):
+		return reading{}, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return reading{problems: []problem{{0, missingKind, "missing on disk: the check needs a full checkout"}}}, nil
+	case err != nil:
+		return reading{}, fmt.Errorf("a tracked file cannot be read: %w", err)
+	}
+	switch {
+	case strings.Contains(text[:min(len(text), binaryProbe)], "\x00"):
+		return reading{}, nil
+	case frozen:
+		return reading{frozen: squawkDirectives(text)}, nil
+	case path.Ext(name) == ".go":
+		return goMarkers(text), nil
+	case generated(text, path.Ext(name) == ".sql"):
+		return reading{}, nil
+	}
+	return textMarkers(name, text, fileLines), nil
+}
+
+// generated reports whether a file that is not Go says it is generated in one of its leading comment lines.
+func generated(text string, sql bool) bool {
+	for _, line := range splitLines(text) {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		comment, _, isComment := commentText(trimmed, sql)
+		if !isComment {
+			return false
+		}
+		if generatedLine.MatchString(strings.TrimSpace(comment)) {
+			return true
+		}
+	}
+	return false
+}
+
+// declaredFiles returns the `files` lines of the tracked test map's declaration block, which place TypeScript test
+// files. An unreadable map, or one without a closed block before its first heading, declares none; lines that do not
+// read are left out. test-map reports both.
+func declaredFiles(root *os.Root) []format.FileLine {
+	text, err := repo.ReadPlain(root, "TESTS.md")
+	if err != nil {
+		return nil
+	}
+	doc := format.ReadMarkdown(text)
+	for _, fence := range doc.Fences {
+		if fence.Info != "testmap" || doc.FirstHeading != 0 && fence.Line > doc.FirstHeading {
+			continue
+		}
+		if !fence.Closed {
+			return nil
+		}
+		declaration, _ := format.ParseDeclaration(fence.Body)
+		return declaration.FileLines
+	}
+	return nil
+}

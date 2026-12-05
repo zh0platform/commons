@@ -1,0 +1,184 @@
+package main
+
+import (
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode"
+
+	"github.com/zh0platform/commons/internal/format"
+)
+
+// limitLine is a limit a line reader found: its printed name, its line and the comment text on that line.
+type limitLine struct {
+	name     string
+	line     int
+	trailing string
+}
+
+var (
+	dartConst       = regexp.MustCompile(`^(?:const|\s+static\s+const)\s+(?:[\w<>?]+\s+)?(\w+)\s*=\s*(?:const\s+)?Duration\(`)
+	typeScriptConst = regexp.MustCompile(`^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*(?::\s*[^=]+)?=\s*(.+?)\s*(?:as\s+const)?\s*;?\s*$`)
+	typeScriptToken = regexp.MustCompile(`^\s*(\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?|[A-Za-z_$][\w$]*|[-+*/%()])`)
+	upperSnake      = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+	typeScriptTests = regexp.MustCompile(`\.(test|spec)\.tsx?$`)
+	workflowTimeout = regexp.MustCompile(`^\s*(?:-\s+)?timeout-minutes:(.*)$`)
+	limitWords      = []string{"BOUND", "TIMEOUT", "LIMIT", "MAX", "MIN", "WAIT", "DELAY", "INTERVAL", "WINDOW", "AFTER"}
+	testFolders     = []string{"__tests__", "e2e", "test", "tests"}
+)
+
+// textMarkers reads a file that is not Go: the markers of its comments or prose, and the limits its line reader
+// judges. fileLines are the repository's declared test levels, which leave TypeScript test files unread.
+func textMarkers(name, text string, fileLines []format.FileLine) reading {
+	markers, problems := fileMarkers(name, text)
+	lines := splitLines(text)
+	var limits []limitLine
+	var reader kind
+	switch ext := path.Ext(name); {
+	case ext == ".dart":
+		limits, reader = dartLimits(lines), dartKind
+	case (ext == ".ts" || ext == ".tsx") && !typeScriptTest(name, fileLines):
+		limits, reader = typeScriptLimits(lines), typeScriptKind
+	case (ext == ".yml" || ext == ".yaml") && path.Dir(name) == ".github/workflows":
+		limits, reader = workflowLimits(lines), workflowKind
+	}
+	found, wrong := judgeLines(lines, limits, reader)
+	problems = append(problems, wrong...)
+	slices.SortStableFunc(problems, func(a, b problem) int { return a.line - b.line })
+	return reading{markers: append(markers, found...), problems: problems, reader: reader, limits: len(limits)}
+}
+
+// judgeLines judges each limit by its attached comment: the comment block directly above (Dart annotations between
+// them skipped) and the comment on its line, whose markers are listed here because the block scan reads no comment
+// after code.
+func judgeLines(lines []string, limits []limitLine, reader kind) ([]marker, []problem) {
+	above := map[int][]textLine{}
+	for _, block := range commentBlocks(lines, false) {
+		above[block[len(block)-1].number] = block
+	}
+	var markers []marker
+	var problems []problem
+	for _, limit := range limits {
+		end := limit.line - 1
+		for reader == dartKind && end > 0 && strings.HasPrefix(strings.TrimSpace(lines[end-1]), "@") {
+			end--
+		}
+		comment := above[end]
+		if limit.trailing != "" {
+			own := []textLine{{number: limit.line, text: limit.trailing}}
+			found, wrong := blockMarkers(own, false)
+			markers, problems = append(markers, found...), append(problems, wrong...)
+			comment = append(slices.Clone(comment), own...)
+		}
+		if wrong := judge(reader, limit.name, limit.line, comment); wrong != nil {
+			problems = append(problems, *wrong)
+		}
+	}
+	return markers, problems
+}
+
+// dartLimits finds Duration constants: a column-0 `const` or an indented `static const` valued `Duration(...)`,
+// outside multi-line strings.
+func dartLimits(lines []string) []limitLine {
+	var limits []limitLine
+	open := ""
+	for index, line := range lines {
+		wasOpen := open != ""
+		for _, quote := range []string{"'''", `"""`} {
+			if (open == "" || open == quote) && strings.Count(line, quote)%2 == 1 {
+				open = toggle(open, quote)
+			}
+		}
+		if found := dartConst.FindStringSubmatch(line); found != nil && !wasOpen {
+			_, trailing, _ := strings.Cut(line, "//")
+			limits = append(limits, limitLine{found[1], index + 1, strings.TrimSpace(strings.TrimLeft(trailing, "/"))})
+		}
+	}
+	return limits
+}
+
+// toggle opens a string with quote when none is open and closes it otherwise.
+func toggle(open, quote string) string {
+	if open == "" {
+		return quote
+	}
+	return ""
+}
+
+// typeScriptLimits finds column-0 constants with a limit's name and a numeric value: numbers, arithmetic and
+// constants already found numeric above in the file.
+func typeScriptLimits(lines []string) []limitLine {
+	inComment := map[int]bool{}
+	for _, block := range commentBlocks(lines, false) {
+		for _, line := range block {
+			inComment[line.number] = true
+		}
+	}
+	var limits []limitLine
+	numeric := map[string]bool{}
+	for index, line := range lines {
+		code, trailing := cutTrailingComment(line)
+		found := typeScriptConst.FindStringSubmatch(code)
+		if inComment[index+1] || found == nil || !numericValue(found[2], numeric) {
+			continue
+		}
+		numeric[found[1]] = true
+		last := found[1][strings.LastIndex(found[1], "_")+1:]
+		if upperSnake.MatchString(found[1]) && (found[1] == "WATCHDOG" || slices.Contains(limitWords, last)) {
+			limits = append(limits, limitLine{found[1], index + 1, trailing})
+		}
+	}
+	return limits
+}
+
+// cutTrailingComment splits a TypeScript line into its code and the text of a `//` or `/* */` comment after it.
+func cutTrailingComment(line string) (string, string) {
+	if code, comment, found := strings.Cut(line, "//"); found {
+		return code, strings.TrimSpace(strings.TrimLeft(comment, "/"))
+	}
+	if code, comment, found := strings.Cut(line, "/*"); found {
+		comment, _, _ = strings.Cut(comment, "*/")
+		return code, strings.TrimSpace(strings.TrimLeft(comment, "*"))
+	}
+	return line, ""
+}
+
+// numericValue reports whether a value is only numbers, arithmetic, parentheses and names in numeric.
+func numericValue(value string, numeric map[string]bool) bool {
+	for rest := strings.TrimSpace(value); rest != ""; rest = strings.TrimSpace(rest) {
+		token := typeScriptToken.FindStringSubmatch(rest)
+		if token == nil {
+			return false
+		}
+		if first := token[1][0]; (first == '_' || first == '$' || unicode.IsLetter(rune(first))) && !numeric[token[1]] {
+			return false
+		}
+		rest = rest[len(token[0]):]
+	}
+	return value != ""
+}
+
+// typeScriptTest reports whether a TypeScript file is a test file: by its name or a folder on its path, or because a
+// declared test level places it (format.Levels, as test-map places files).
+func typeScriptTest(file string, fileLines []format.FileLine) bool {
+	folders := strings.Split(path.Dir(file), "/")
+	return typeScriptTests.MatchString(file) || slices.ContainsFunc(testFolders, func(folder string) bool { return slices.Contains(folders, folder) }) ||
+		len(format.Levels(fileLines, file)) > 0
+}
+
+// workflowLimits finds `timeout-minutes:` lines with a value that is no `${{ }}` expression.
+func workflowLimits(lines []string) []limitLine {
+	var limits []limitLine
+	for index, line := range lines {
+		found := workflowTimeout.FindStringSubmatch(line)
+		if found == nil {
+			continue
+		}
+		value, trailing, _ := strings.Cut(found[1], "#")
+		if value = strings.TrimSpace(value); value != "" && !strings.HasPrefix(value, "${{") {
+			limits = append(limits, limitLine{"timeout-minutes", index + 1, strings.TrimSpace(strings.TrimLeft(trailing, "#"))})
+		}
+	}
+	return limits
+}

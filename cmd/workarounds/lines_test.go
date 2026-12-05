@@ -1,0 +1,60 @@
+package main
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/zh0platform/commons/internal/format"
+)
+
+func TestLineLimits(t *testing.T) {
+	const workflow = ".github/workflows/ci.yml"
+	for _, tc := range []struct {
+		name, file, text string
+		markers          []string
+		findings         []string
+	}{
+		{"a Dart duration without a note", "lib/a.dart", "const limit = Duration(seconds: 5);\n", nil, []string{"1: limit has no basis"}},
+		{"a Dart note above an annotation", "lib/a.dart", "/// measured: x\n@visibleForTesting\nconst limit = Duration(seconds: 5);\n", nil, nil},
+		{"a Dart static constant", "lib/a.dart", "class A {\n  static const Duration wait = const Duration(seconds: 1);\n}\n", nil, []string{"2: wait has no basis"}},
+		{"a Dart constant in a function", "lib/a.dart", "void f() {\n  const limit = Duration(seconds: 5);\n}\n", nil, nil},
+		{"a Dart multi-line string", "lib/a.dart", "final s = '''\nconst limit = Duration(seconds: 5);\n''';\n", nil, nil},
+		{"a marker on the limit's line", "lib/a.dart", "const limit = Duration(seconds: 5); // workaround: a; remove when b\n", []string{"1: a; remove when b"}, nil},
+		{"a TypeScript limit with type and as const", "src/a.ts", "export const RETRY_LIMIT: number = 5_000 as const;\n", nil, []string{"1: RETRY_LIMIT has no basis"}},
+		{"a TypeScript limit over another constant", "src/a.ts", "const BASE_DELAY = 100; // derived: x\nconst MAX_DELAY = BASE_DELAY * 8\n", nil, []string{"2: MAX_DELAY has no basis"}},
+		{"TypeScript names and values that are no limits", "src/a.tsx", "const DISCLOSURE = \"x\";\nconst ADMIN = 1;\nconst OUTBOUND = 2;\nconst X_MS = 5;\nconst X_WAIT = other.value;\n", nil, nil},
+		{"one TypeScript comment covers the first", "src/a.ts", "/** measured: x */\nconst A_TIMEOUT = 5;\nconst B_TIMEOUT = 6;\n", nil, []string{"3: B_TIMEOUT has no basis"}},
+		{"a TypeScript line in a block comment", "src/a.ts", "/*\nconst X_WAIT = 5;\n*/\n", nil, nil},
+		{"a TypeScript watchdog with sign and parentheses", "src/a.ts", "const WATCHDOG = 30_000;\nconst X_WAIT = -(5e3); /* derived: x */\n", nil, []string{"1: WATCHDOG has no basis"}},
+		{"a TypeScript test file", "src/a.test.ts", "const X_WAIT = 5;\n", nil, nil},
+		{"workflow timeouts", workflow, "jobs:\n  a:\n    # measured: 2m24s max\n    timeout-minutes: 30\n  b:\n    timeout-minutes: 3\n    steps:\n      - timeout-minutes: 2 # derived: x\n      - timeout-minutes: ${{ inputs.t }}\n      - timeout-minutes: # nothing\n", nil, []string{"6: timeout-minutes has no basis"}},
+		{"a workflow note in prose", workflow, "# Measured 2026-11-24, cold: 2m\ntimeout-minutes: 30\n", nil, []string{"2: note is"}},
+		{"YAML outside the workflow folder", ".github/workflows/sub/x.yml", "timeout-minutes: 30\n", nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			found := textMarkers(tc.file, tc.text, nil)
+			gotMarkers, gotFindings := listed(found.markers, found.problems)
+			if !slices.Equal(gotMarkers, tc.markers) {
+				t.Errorf("markers = %q, want %q", gotMarkers, tc.markers)
+			}
+			if !matchFindings(gotFindings, tc.findings) {
+				t.Errorf("findings = %q, want %q", gotFindings, tc.findings)
+			}
+		})
+	}
+}
+
+func TestTypeScriptTestFiles(t *testing.T) {
+	declared, problems := format.ParseDeclaration([]format.Line{{Number: 2, Text: "files journey: web/**/*.ts"}, {Number: 3, Text: "files journey: !web/lib/**"}})
+	if len(problems) > 0 {
+		t.Fatal(problems)
+	}
+	for file, want := range map[string]bool{
+		"src/a.spec.tsx": true, "src/__tests__/a.ts": true, "e2e/a.ts": true, "web/thread.perf.ts": true,
+		"web/lib/a.ts": false, "src/a.ts": false, "src/latest/a.ts": false,
+	} {
+		if got := typeScriptTest(file, declared.FileLines); got != want {
+			t.Errorf("typeScriptTest(%s) = %v, want %v", file, got, want)
+		}
+	}
+}

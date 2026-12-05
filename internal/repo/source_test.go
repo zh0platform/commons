@@ -14,7 +14,7 @@ import (
 
 // guarded are the folders of the module's checks and the packages they share, from this one: they run in any
 // repository through go run.
-var guarded = []string{"../../cmd/test-map", ".", "../format"}
+var guarded = []string{"../../cmd/test-map", "../../cmd/workarounds", ".", "../format"}
 
 // TestTheChecksUseOnlyTheStandardLibraryWriteNothingAndStartOnlyGit reads the checks' own source: any repository can
 // run them with go run only while every import is the standard library's or the module's shared packages; they call

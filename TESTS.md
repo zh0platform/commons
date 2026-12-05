@@ -95,7 +95,18 @@ guarantee counts as built.
 | TestPatternMatches | internal/format/pattern_test.go | unit | — | — |
 | TestPatternRejected | internal/format/pattern_test.go | unit | — | — |
 | TestReportLines | cmd/test-map/report_test.go | unit | — | — |
-| TestTheChecksUseOnlyTheStandardLibraryWriteNothingAndStartOnlyGit | internal/repo/source_test.go | unit | R-1 | G-14 |
+| TestTheChecksUseOnlyTheStandardLibraryWriteNothingAndStartOnlyGit | internal/repo/source_test.go | unit | R-1, R-2 | G-14, G-16 |
+| TestCommandInARealRepository | cmd/workarounds/main_test.go | unit | — | G-15, G-16 |
+| TestCommandCouldNotRun | cmd/workarounds/main_test.go | unit | — | G-15 |
+| TestGoLimits | cmd/workarounds/goreader_test.go | unit | — | — |
+| TestGoFileThatIsSkippedOrBroken | cmd/workarounds/goreader_test.go | unit | — | — |
+| TestMarkersInComments | cmd/workarounds/markers_test.go | unit | — | — |
+| TestMarkersInMarkdown | cmd/workarounds/markers_test.go | unit | — | — |
+| TestNoteForm | cmd/workarounds/markers_test.go | unit | — | — |
+| TestLineLimits | cmd/workarounds/lines_test.go | unit | — | — |
+| TestTypeScriptTestFiles | cmd/workarounds/lines_test.go | unit | — | — |
+| TestSquawkIgnores | cmd/workarounds/squawk_test.go | unit | — | — |
+| TestSquawkFloor | cmd/workarounds/squawk_test.go | unit | — | — |
 | TestSignInThroughTheRealmsForm | keycloak/keycloak_test.go | keycloak | — | — |
 | TestParallelFirstSignInsToARealm | keycloak/keycloak_test.go | keycloak | — | G-7 |
 | TestClosedPortRefusesConnections | nettest/nettest_test.go | unit | — | — |
@@ -132,4 +143,5 @@ guarantee counts as built.
 
 ## Rules
 
-- **R-1**: the module's checks (`cmd/test-map`) and the packages they share (`internal/repo`, `internal/format`) import only the standard library and each other, so any repository can run a check with `go run`.
+- **R-1**: `cmd/test-map` and the packages the checks share (`internal/repo`, `internal/format`) import only the standard library and this module's own internal packages, so any repository can run the check with `go run`.
+- **R-2**: `cmd/workarounds` imports only the standard library and this module's own internal packages, so any repository can run it with `go run`.

@@ -1,0 +1,166 @@
+package main
+
+import (
+	"errors"
+	"go/ast"
+	"go/parser"
+	"go/scanner"
+	"go/token"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+var (
+	limitSuffixes = []string{"Bound", "Timeout", "Limit", "Max", "Wait"}
+	timeUnits     = []string{"Nanosecond", "Microsecond", "Millisecond", "Second", "Minute", "Hour"}
+)
+
+// goMarkers reads a Go file: the markers of all its comments, and each package-level constant or variable that is a
+// limit without a basis. A generated file is not read; a file that does not parse is one finding at its first error.
+func goMarkers(src string) reading {
+	files := token.NewFileSet()
+	file, err := parser.ParseFile(files, "", src, parser.ParseComments)
+	if err != nil {
+		line, message := 1, err.Error()
+		if list, ok := errors.AsType[scanner.ErrorList](err); ok && len(list) > 0 {
+			line, message = list[0].Pos.Line, list[0].Msg
+		}
+		return reading{problems: []problem{{line, parseKind, "the file does not parse (" + message + "); fix it, so its comments and limits can be read"}}}
+	}
+	if ast.IsGenerated(file) {
+		return reading{}
+	}
+	result := reading{reader: goKind}
+	for _, group := range file.Comments {
+		found, wrong := blockMarkers(goComment(files, group), false)
+		result.markers, result.problems = append(result.markers, found...), append(result.problems, wrong...)
+	}
+	timeName := importName(file, "time")
+	for _, decl := range file.Decls {
+		if gen, ok := decl.(*ast.GenDecl); ok && (gen.Tok == token.CONST || gen.Tok == token.VAR) {
+			wrong, limits := declarationProblems(files, gen, timeName)
+			result.problems, result.limits = append(result.problems, wrong...), result.limits+limits
+		}
+	}
+	slices.SortStableFunc(result.problems, func(a, b problem) int { return a.line - b.line })
+	return result
+}
+
+// declarationProblems judges each name of a declaration's specifications and counts the limits among them. A
+// constant that repeats the expression above it is judged with that expression and type; only a specification's own
+// comment is attached, and a declaration's comment only when it has no parentheses.
+func declarationProblems(files *token.FileSet, gen *ast.GenDecl, timeName string) ([]problem, int) {
+	var problems []problem
+	limits := 0
+	var declared ast.Expr
+	var values []ast.Expr
+	for _, s := range gen.Specs {
+		spec, _ := s.(*ast.ValueSpec)
+		if gen.Tok == token.VAR || spec.Type != nil || spec.Values != nil {
+			declared, values = spec.Type, spec.Values
+		}
+		comment := slices.Concat(goComment(files, spec.Doc), goComment(files, spec.Comment))
+		if !gen.Lparen.IsValid() {
+			comment = slices.Concat(goComment(files, gen.Doc), comment)
+		}
+		for index, name := range spec.Names {
+			var value ast.Expr
+			if len(values) == len(spec.Names) {
+				value = values[index]
+			}
+			if name.Name == "_" || !isLimit(gen.Tok, name.Name, declared, value, timeName) {
+				continue
+			}
+			limits++
+			if wrong := judge(goKind, name.Name, files.Position(name.Pos()).Line, comment); wrong != nil {
+				problems = append(problems, *wrong)
+			}
+		}
+	}
+	return problems, limits
+}
+
+// isLimit reports whether a name is a limit: typed time.Duration, valued by a duration expression, or, for a
+// constant, named with one of the suffixes in exactly their case.
+func isLimit(tok token.Token, name string, declared, value ast.Expr, timeName string) bool {
+	if isTimeName(declared, timeName, "Duration") {
+		return true
+	}
+	if ok, timed := durationExpr(value, timeName); ok && timed {
+		return true
+	}
+	return tok == token.CONST && slices.ContainsFunc(limitSuffixes, func(suffix string) bool { return strings.HasSuffix(name, suffix) })
+}
+
+// durationExpr reports whether an expression is built only from numbers, time units, time.Duration conversions of
+// such expressions, parentheses, signs and arithmetic, and whether a time part is among them.
+func durationExpr(expr ast.Expr, timeName string) (ok, timed bool) {
+	switch e := expr.(type) {
+	case *ast.BasicLit:
+		return e.Kind == token.INT || e.Kind == token.FLOAT, false
+	case *ast.ParenExpr:
+		return durationExpr(e.X, timeName)
+	case *ast.UnaryExpr:
+		ok, timed := durationExpr(e.X, timeName)
+		return ok && (e.Op == token.ADD || e.Op == token.SUB), timed
+	case *ast.BinaryExpr:
+		left, leftTimed := durationExpr(e.X, timeName)
+		right, rightTimed := durationExpr(e.Y, timeName)
+		arithmetic := slices.Contains([]token.Token{token.ADD, token.SUB, token.MUL, token.QUO, token.REM}, e.Op)
+		return left && right && arithmetic, leftTimed || rightTimed
+	case *ast.SelectorExpr:
+		unit := slices.ContainsFunc(timeUnits, func(unit string) bool { return isTimeName(e, timeName, unit) })
+		return unit, unit
+	case *ast.CallExpr:
+		if isTimeName(e.Fun, timeName, "Duration") && len(e.Args) == 1 {
+			ok, _ := durationExpr(e.Args[0], timeName)
+			return ok, ok
+		}
+	}
+	return false, false
+}
+
+// isTimeName reports whether expr is the time package's name, as the file imports it, selecting name.
+func isTimeName(expr ast.Expr, timeName, name string) bool {
+	selector, ok := expr.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	pkg, ok := selector.X.(*ast.Ident)
+	return ok && pkg.Name == timeName && selector.Sel.Name == name
+}
+
+// importName returns the name a file uses for an imported path, or "" when it does not import it.
+func importName(file *ast.File, path string) string {
+	for _, spec := range file.Imports {
+		if unquoted, _ := strconv.Unquote(spec.Path.Value); unquoted == path {
+			if spec.Name != nil {
+				return spec.Name.Name
+			}
+			return path
+		}
+	}
+	return ""
+}
+
+// goComment gives a comment group's lines without their markers: `//` and repeated slashes, or a block's `/*`, `*/`
+// and leading `*`.
+func goComment(files *token.FileSet, group *ast.CommentGroup) []textLine {
+	if group == nil {
+		return nil
+	}
+	var lines []textLine
+	for _, comment := range group.List {
+		start := files.Position(comment.Pos()).Line
+		if text, line := strings.CutPrefix(comment.Text, "//"); line {
+			lines = append(lines, textLine{number: start, text: strings.TrimSpace(strings.TrimLeft(text, "/"))})
+			continue
+		}
+		body := strings.TrimSuffix(strings.TrimPrefix(comment.Text, "/*"), "*/")
+		for index, text := range strings.Split(body, "\n") {
+			lines = append(lines, textLine{number: start + index, text: strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), "*"))})
+		}
+	}
+	return lines
+}
