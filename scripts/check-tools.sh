@@ -17,7 +17,7 @@ fetch() {
 	mkdir -p "$BIN"
 	work="$BIN/.fetch.$$"
 	trap 'rm -rf "$work"' EXIT
-	curl --fail --silent --show-error --location --max-time 300 -o "$work" "$1"
+	curl --fail --silent --show-error --location -o "$work" "$1"
 	actual=$(sha256 "$work")
 	if [ "$actual" != "$2" ]; then echo "$1: SHA-256 $actual, expected $2; not installed"; exit 1; fi
 	mv "$work" "$3"
