@@ -143,9 +143,10 @@ ci-form:
 test-map:
 	go run ./cmd/test-map
 
-# Workaround markers and limits without a basis (docs/workarounds.md).
+# Workaround markers and limits without a basis (docs/workarounds.md). The limit count may shrink, never grow: a raise
+# names the new limit's reason beside it in the same change.
 workarounds:
-	go run ./cmd/workarounds
+	go run ./cmd/workarounds -limits-max 11
 
 # Scans what is staged for the commit being made (the pre-commit hook).
 secrets-staged: allowlists

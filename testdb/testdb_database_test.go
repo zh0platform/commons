@@ -139,8 +139,7 @@ func TestRelayClosesAConnectionWhoseMessageExceedsTheCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertClosed(t, oversized)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := t.Context()
 	conn, err := plainConnect(relay.Settings(selftest.RuntimeLogin))
 	if err != nil {
 		t.Fatalf("connect through the relay after an oversized message: %v", err)
@@ -238,6 +237,7 @@ func TestRelayCountsCommitsThenStallsWhenArmed(t *testing.T) {
 		t.Fatalf("after two commits and a query: Commits() = %d, %v; want 2", relay.Commits(), err)
 	}
 	relay.StallAfterNextQuery()
+	// derived: the relay never answers, so any deadline shows the client's own failure; half a second keeps it short.
 	stalled, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
 	if _, err := conn.Exec(stalled, "SELECT 1"); !errors.Is(err, context.DeadlineExceeded) {
@@ -309,9 +309,7 @@ func plainConnect(settings testdb.Settings) (*pgx.Conn, error) {
 		return nil, err
 	}
 	config.Password = settings.Password
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	return pgx.ConnectConfig(ctx, config)
+	return pgx.ConnectConfig(context.Background(), config)
 }
 
 func dial(t *testing.T, relay *testdb.Forwarder) net.Conn {
