@@ -19,13 +19,14 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/zh0platform/commons/internal/format"
 	"github.com/zh0platform/commons/internal/repo"
 )
 
-const usage = "run workarounds [-squawk-floor <migration>] in the repository to check"
+const usage = "run workarounds [-squawk-floor <migration>] [-limits-max <count>] in the repository to check"
 
 var generatedLine = regexp.MustCompile(`^(Code generated .* DO NOT EDIT\.|GENERATED CODE - DO NOT MODIFY BY HAND)$`)
 
@@ -57,6 +58,15 @@ func check(args []string) (*report, error) {
 		floor = &value
 		return nil
 	})
+	var ceiling *int
+	flags.Func("limits-max", "the most limits the repository may have", func(value string) error {
+		count, err := strconv.Atoi(value)
+		if err != nil || count < 0 {
+			return errors.New("give the number of limits the repository has")
+		}
+		ceiling = &count
+		return nil
+	})
 	if err := flags.Parse(args); err != nil {
 		return nil, fmt.Errorf("%w: %s", err, usage)
 	}
@@ -86,7 +96,7 @@ func check(args []string) (*report, error) {
 	if slices.ContainsFunc(entries, func(entry repo.Entry) bool { return entry.Path == "TESTS.md" }) {
 		fileLines = declaredFiles(root)
 	}
-	found := &report{limits: map[kind]int{}}
+	found := &report{limits: map[kind]int{}, ceiling: ceiling}
 	for _, entry := range entries {
 		if entry.Mode == "120000" || entry.Mode == "160000" || ownedElsewhere(entry.Path) {
 			continue
@@ -97,6 +107,7 @@ func check(args []string) (*report, error) {
 		}
 		found.add(entry.Path, read)
 	}
+	found.checkCeiling()
 	found.sort()
 	return found, nil
 }

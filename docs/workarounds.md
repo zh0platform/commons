@@ -7,13 +7,13 @@ reviewed without a search, and fails on a marker without its exit and on a limit
 
 ## Running it
 
-`go run github.com/zh0platform/commons/cmd/workarounds [-squawk-floor <migration>]`, as test-map is run: a target in
+`go run github.com/zh0platform/commons/cmd/workarounds [-squawk-floor <migration>] [-limits-max <count>]`, as test-map is run: a target in
 `make qa`, without `@` where the repository requires commons in `go.mod`, else with `@<tag>`. A repository whose qa
 runs in a container without Go runs it in a job of its own, as `docs/test-map.md` describes for test-map.
 
 It checks the repository that holds the working directory, from its top, whatever folder it starts in. A default
 checkout is enough (it reads the index and the working tree); a sparse one is not, since a tracked file missing on
-disk is a finding. Any argument other than `-squawk-floor <migration>` is refused.
+disk is a finding. Any argument other than these two flags is refused.
 
 ## What it reads
 
@@ -59,7 +59,8 @@ finding.
 | Reader | A limit is | Its attached comment |
 |---|---|---|
 | Go (`.go`, tests included) | a package-level constant or variable typed `time.Duration`, valued by a duration expression (`30 * time.Second`), or a constant whose name ends in `Bound`, `Timeout`, `Limit`, `Max` or `Wait` in that case, unless its value is a text that reads as neither a number nor a duration (`"ADMISSION_LIMIT"`) | the specification's own comment above or on its line; a declaration's comment only without parentheses |
-| Dart (`.dart`) | a column-0 `const` or an indented `static const` valued `Duration(...)`, outside multi-line strings | the comment lines directly above, annotations skipped, and a `//` comment on its line |
+| Go, inline | a duration expression written in place as a bound: passed to `context.WithTimeout`, `time.After` or `time.NewTimer`, to `context.WithDeadline` as `time.Now().Add(...)`, or set as an `http.Client`'s `Timeout`; a bound held by a name is judged where the name is declared, and a `<-time.After(d)` statement on its own is a pause, not a bound | the comment ending on the line above and a comment on its line |
+| Dart (`.dart`) | a column-0 `const` or an indented `static const` valued `Duration(...)`, and a `Duration(...)` written in place as a bound: passed to `.timeout(`, `Future.delayed(` or `Timer(`, or as a named argument ending in `timeout` or `limit` (any first letter's case); outside multi-line strings and comments. Date arithmetic (`now.add(Duration(days: 2))`) is no limit | the comment lines directly above, annotations skipped, and a `//` comment on its line |
 | TypeScript (`.ts`, `.tsx`, not test files) | a column-0 `const` or `export const`, UPPER_SNAKE, last part `BOUND`, `TIMEOUT`, `LIMIT`, `MAX`, `MIN`, `WAIT`, `DELAY`, `INTERVAL`, `WINDOW` or `AFTER` (or `WATCHDOG`), with a numeric value | the comment lines directly above and a comment on its line |
 | Workflows (`.github/workflows/*.yml`, `*.yaml`) | a `timeout-minutes:` line whose value is no `${{ }}` expression | the `#` lines directly above and a `#` comment on its line |
 
@@ -72,6 +73,14 @@ passes; the same constant without its comment is `path:2: runBound has no basis;
 
 A TypeScript test file is one named `*.test.ts(x)` or `*.spec.ts(x)`, one under a `__tests__`, `e2e`, `test` or
 `tests` folder, or one the `testmap` block of the tracked `TESTS.md` places at a level (by test-map's own rule).
+
+## The ceiling
+
+`-limits-max <count>` in the repository's qa line holds its number of limits (all readers together, at the count line's
+`limits N`) to at most that count, so the number may shrink and never grow unnoticed. More limits than the count is a
+finding, `-limits-max: N limits, more than M; remove a limit, or raise -limits-max in the same change and write beside
+the new limit why it exists`, with the four reasons a limit may exist (code-architecture.md, "Written for a human
+reader"). A repository that removes limits lowers the count in the same change. Without the flag nothing is held.
 
 ## squawk ignores
 
@@ -94,15 +103,16 @@ file with a leading number stops the command.
 
 ## Output and exit statuses
 
-Standard output keeps workarounds and limits apart, in three sections, each printed under its title only when it has a
+Standard output keeps workarounds and limits apart, in four sections, each printed under its title only when it has a
 line, each list sorted by path bytewise, then by line: `Workarounds:` (the markers and complete squawk ignores, the
-ignores below the floor, then the findings on markers and ignores), `Limits without a stated basis:` and `Files not
-read:`. A finding reads `path:line: what is wrong; the fix` (`path: ...` for a file missing on disk). Then one count
-line for each section, also at zero:
+ignores below the floor, then the findings on markers and ignores), `Limits without a stated basis:`, `Limits over the
+ceiling:` and `Files not read:`. A finding reads `path:line: what is wrong; the fix` (`path: ...` for a file missing on
+disk). Then one count line for workarounds, limits and files, also at zero; the limits line ends with their number,
+and the ceiling when `-limits-max` names one:
 
 ```text
 workarounds: markers 1, squawk ignores 0, below the floor 0; findings 0
-limits without a stated basis: Go 5 of 13, Dart 0 of 0, TypeScript 0 of 0, workflow 0 of 5
+limits without a stated basis: Go 0 of 5, Dart 0 of 0, TypeScript 0 of 0, workflow 0 of 5; limits 10, at most 10
 files not read: missing 0, not parsing 0
 ```
 
@@ -114,7 +124,7 @@ printed.
 |---|---|
 | 0 | no finding |
 | 1 | at least one finding; a tracked file missing on disk and a Go file that does not parse are findings |
-| 2 | it could not run: no Git work tree, Git failing, an unknown argument, a bad floor; one line on standard error, `workarounds: <reason>`, nothing on standard output |
+| 2 | it could not run: no Git work tree, Git failing, an unknown argument, a bad floor, a `-limits-max` that is no count; one line on standard error, `workarounds: <reason>`, nothing on standard output |
 
 Under `go run` a caller sees only 0 or non-zero.
 

@@ -9,7 +9,10 @@ Additive:
 
 - `cmd/workarounds`: lists a repository's workaround markers and squawk ignores, and fails on a marker without its
   exit (`remove when …`) and on a limit without a `measured:` or `derived:` note. Its report keeps workarounds and
-  limits without a stated basis in separate sections and counts, never one total. docs/workarounds.md; README G-15 and
+  limits without a stated basis in separate sections and counts, never one total. It also reads bounds written in
+  place (Go: `context.WithTimeout`, `context.WithDeadline`, `time.After`, `time.NewTimer`, `http.Client`'s `Timeout`;
+  Dart: `Duration(...)` passed to `.timeout`, `Future.delayed`, `Timer` or a `*timeout`/`*limit` argument), and
+  `-limits-max <count>` fails when the repository has more limits than the count. docs/workarounds.md; README G-15 and
   G-16.
 
 Changed (products running `test-map` follow):

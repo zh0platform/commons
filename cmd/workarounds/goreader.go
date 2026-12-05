@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/scanner"
 	"go/token"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,8 +18,8 @@ var (
 	timeUnits     = []string{"Nanosecond", "Microsecond", "Millisecond", "Second", "Minute", "Hour"}
 )
 
-// goMarkers reads a Go file: the markers of all its comments, and each package-level constant or variable that is a
-// limit without a basis. A generated file is not read; a file that does not parse is one finding at its first error.
+// goMarkers reads a Go file: the markers of all its comments, and each package-level constant or variable and each
+// inline bound that is a limit without a basis. A generated file is not read; a file that does not parse is one finding at its first error.
 func goMarkers(src string) reading {
 	files := token.NewFileSet()
 	file, err := parser.ParseFile(files, "", src, parser.ParseComments|parser.SkipObjectResolution)
@@ -44,7 +45,88 @@ func goMarkers(src string) reading {
 			result.problems, result.limits = append(result.problems, wrong...), result.limits+limits
 		}
 	}
+	bounds := inlineBounds(file, timeName, importName(file, "context"), importName(file, "net/http"))
+	for _, bound := range bounds {
+		line := files.Position(bound.at).Line
+		if wrong := judge(goKind, "the inline bound of "+bound.call, line, lineComment(files, file.Comments, line)); wrong != nil {
+			result.problems = append(result.problems, *wrong)
+		}
+	}
+	result.limits += len(bounds)
 	return result
+}
+
+// inlineBound is a duration expression passed inline as a bound, and the call or field that takes it.
+type inlineBound struct {
+	call string
+	at   token.Pos
+}
+
+// inlineBounds finds duration expressions written in place as a bound: passed to context.WithTimeout, time.After or
+// time.NewTimer, to context.WithDeadline as time.Now().Add(<duration>), or set as an http.Client's Timeout. A bound
+// held by a name is judged where the name is declared; a `<-time.After(d)` statement is a pause, not a bound.
+func inlineBounds(file *ast.File, timeName, contextName, httpName string) []inlineBound {
+	var bounds []inlineBound
+	isDuration := func(expr ast.Expr) bool {
+		ok, timed := durationExpr(expr, timeName)
+		return ok && timed
+	}
+	ast.Inspect(file, func(node ast.Node) bool {
+		switch n := node.(type) {
+		case *ast.ExprStmt:
+			// `<-time.After(d)` on its own waits for nothing but the time: a pause, as time.Sleep, not a bound.
+			if receive, ok := n.X.(*ast.UnaryExpr); ok && receive.Op == token.ARROW {
+				if call, ok := receive.X.(*ast.CallExpr); ok && isTimeName(call.Fun, timeName, "After") {
+					return false
+				}
+			}
+		case *ast.CallExpr:
+			for _, call := range []struct {
+				pkg, name, label string
+				arg              int
+			}{{contextName, "WithTimeout", "context.WithTimeout", 1}, {timeName, "After", "time.After", 0}, {timeName, "NewTimer", "time.NewTimer", 0}} {
+				if isTimeName(n.Fun, call.pkg, call.name) && len(n.Args) > call.arg && isDuration(n.Args[call.arg]) {
+					bounds = append(bounds, inlineBound{call.label, n.Pos()})
+				}
+			}
+			if isTimeName(n.Fun, contextName, "WithDeadline") && len(n.Args) == 2 {
+				if add, ok := n.Args[1].(*ast.CallExpr); ok && len(add.Args) == 1 && isDuration(add.Args[0]) {
+					if selector, ok := add.Fun.(*ast.SelectorExpr); ok && selector.Sel.Name == "Add" {
+						if now, ok := selector.X.(*ast.CallExpr); ok && isTimeName(now.Fun, timeName, "Now") {
+							bounds = append(bounds, inlineBound{"context.WithDeadline", n.Pos()})
+						}
+					}
+				}
+			}
+		case *ast.CompositeLit:
+			if !isTimeName(n.Type, httpName, "Client") {
+				break
+			}
+			for _, element := range n.Elts {
+				field, ok := element.(*ast.KeyValueExpr)
+				if !ok {
+					continue
+				}
+				if key, ok := field.Key.(*ast.Ident); ok && key.Name == "Timeout" && isDuration(field.Value) {
+					bounds = append(bounds, inlineBound{"http.Client's Timeout", field.Pos()})
+				}
+			}
+		}
+		return true
+	})
+	return bounds
+}
+
+// lineComment is the comment attached to a line inside a function: the comment group ending on the line above and
+// the comments that start on the line itself.
+func lineComment(files *token.FileSet, groups []*ast.CommentGroup, line int) []textLine {
+	var comment []textLine
+	for _, group := range groups {
+		if files.Position(group.End()).Line == line-1 || files.Position(group.Pos()).Line == line {
+			comment = append(comment, goComment(files, group)...)
+		}
+	}
+	return comment
 }
 
 // declarationProblems judges each name of a declaration's specifications and counts the limits among them. A
@@ -148,14 +230,15 @@ func isTimeName(expr ast.Expr, timeName, name string) bool {
 	return ok && pkg.Name == timeName && selector.Sel.Name == name
 }
 
-// importName returns the name a file uses for an imported path, or "" when it does not import it.
-func importName(file *ast.File, path string) string {
+// importName returns the name a file uses for an imported path (its last element unless renamed), or "" when it does
+// not import it.
+func importName(file *ast.File, importPath string) string {
 	for _, spec := range file.Imports {
-		if unquoted, _ := strconv.Unquote(spec.Path.Value); unquoted == path {
+		if unquoted, _ := strconv.Unquote(spec.Path.Value); unquoted == importPath {
 			if spec.Name != nil {
 				return spec.Name.Name
 			}
-			return path
+			return path.Base(importPath)
 		}
 	}
 	return ""

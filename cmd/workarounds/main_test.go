@@ -73,7 +73,7 @@ func TestCommandInARealRepository(t *testing.T) {
 		"missing.go: missing on disk: the check needs a full checkout",
 		"",
 		"workarounds: markers 2, squawk ignores 1, below the floor 0; findings 1",
-		"limits without a stated basis: Go 0 of 2, Dart 0 of 0, TypeScript 1 of 1, workflow 0 of 1",
+		"limits without a stated basis: Go 0 of 2, Dart 0 of 0, TypeScript 1 of 1, workflow 0 of 1; limits 4",
 		"files not read: missing 1, not parsing 1",
 		"",
 	}, "\n")
@@ -88,11 +88,20 @@ func TestCommandInARealRepository(t *testing.T) {
 		t.Errorf("run(-squawk-floor db/002_b.sql) = %d, %q, want both ignores below the floor, not judged", status, out)
 	}
 
+	status, out, _ = runIn(t, top, "-limits-max", "3")
+	if status != repo.ExitFindings || !strings.Contains(out, "\nLimits over the ceiling:\n-limits-max: 4 limits, more than 3; remove a limit, or raise -limits-max in the same change") ||
+		!strings.Contains(out, "; limits 4, at most 3\n") {
+		t.Errorf("run(-limits-max 3) = %d, %q, want the ceiling's finding and the count against it", status, out)
+	}
+	if _, out, _ = runIn(t, top, "-limits-max", "4"); strings.Contains(out, "ceiling") || !strings.Contains(out, "; limits 4, at most 4\n") {
+		t.Errorf("run(-limits-max 4) = %q, want no ceiling finding", out)
+	}
+
 	clean := gittest.New(t)
 	gittest.Write(t, clean, "a.go", "package a\n\n// workaround: x; remove when y\nvar a = 1\n")
 	gittest.Git(t, clean, "add", ".")
 	if status, out, _ := runIn(t, clean); status != repo.ExitClean || out != "Workarounds:\na.go:3: workaround: x; remove when y\n\nworkarounds: markers 1, squawk ignores 0, below the floor 0; findings 0\n"+
-		"limits without a stated basis: Go 0 of 0, Dart 0 of 0, TypeScript 0 of 0, workflow 0 of 0\nfiles not read: missing 0, not parsing 0\n" {
+		"limits without a stated basis: Go 0 of 0, Dart 0 of 0, TypeScript 0 of 0, workflow 0 of 0; limits 0\nfiles not read: missing 0, not parsing 0\n" {
 		t.Errorf("run(clean repository) = %d, %q, want 0, the marker and the counts", status, out)
 	}
 }
@@ -107,12 +116,13 @@ func TestCommandCouldNotRun(t *testing.T) {
 		args      []string
 		want      string
 	}{
-		{"an argument it does not know", top, []string{"bogus"}, `workarounds: unknown argument "bogus": run workarounds [-squawk-floor <migration>] in the repository to check`},
+		{"an argument it does not know", top, []string{"bogus"}, `workarounds: unknown argument "bogus": run workarounds [-squawk-floor <migration>] [-limits-max <count>] in the repository to check`},
 		{"a flag it does not know", top, []string{"-x"}, "workarounds: flag provided but not defined: -x: run workarounds [-squawk-floor <migration>]"},
 		{"a floor without its value", top, []string{"-squawk-floor"}, "workarounds: flag needs an argument: -squawk-floor: run workarounds [-squawk-floor <migration>]"},
 		{"outside a work tree", filepath.Join(top, ".git"), nil, "workarounds: git rev-parse: fatal: this operation must be run in a work tree"},
 		{"an untracked floor", top, []string{"-squawk-floor", "db/004_d.sql"}, `workarounds: -squawk-floor db/004_d.sql is not a tracked .sql file: name the newest frozen migration`},
 		{"a floor without a number", top, []string{"-squawk-floor", "db/notes.sql"}, "workarounds: -squawk-floor db/notes.sql has no leading number"},
+		{"a ceiling that is no count", top, []string{"-limits-max", "-1"}, `workarounds: invalid value "-1" for flag -limits-max: give the number of limits the repository has`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			status, out, errOut := runIn(t, tc.dir, tc.args...)

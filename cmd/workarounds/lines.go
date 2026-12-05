@@ -19,6 +19,7 @@ type limitLine struct {
 
 var (
 	dartConst       = regexp.MustCompile(`^(?:const|\s+static\s+const)\s+(?:[\w<>?]+\s+)?(\w+)\s*=\s*(?:const\s+)?Duration\(`)
+	dartInline      = regexp.MustCompile(`(\.timeout|\bFuture\.delayed|\bTimer)\(\s*(?:const\s+)?Duration\(|\b(\w*(?:timeout|Timeout|limit|Limit):)\s*(?:const\s+)?Duration\(`)
 	typeScriptConst = regexp.MustCompile(`^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*(?::\s*[^=]+)?=\s*(.+?)\s*(?:as\s+const)?\s*;?\s*$`)
 	typeScriptToken = regexp.MustCompile(`^\s*(\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?|[A-Za-z_$][\w$]*|[-+*/%()])`)
 	upperSnake      = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
@@ -79,8 +80,9 @@ func judgeLines(lines []string, limits []limitLine, reader kind) ([]marker, []pr
 	return markers, problems
 }
 
-// dartLimits finds Duration constants: a column-0 `const` or an indented `static const` valued `Duration(...)`,
-// outside multi-line strings and comments.
+// dartLimits finds Duration constants, a column-0 `const` or an indented `static const` valued `Duration(...)`, and
+// inline bounds, a `Duration(...)` passed to `.timeout(`, `Future.delayed(` or `Timer(` or as a named argument ending in
+// timeout or limit, outside multi-line strings and comments.
 func dartLimits(lines []string) []limitLine {
 	code := slices.Clone(lines) // the lines inside a multi-line string blanked, so the comment rule skips them too
 	open := ""
@@ -97,9 +99,16 @@ func dartLimits(lines []string) []limitLine {
 	inComment := commentLines(code)
 	var limits []limitLine
 	for index, line := range code {
-		if found := dartConst.FindStringSubmatch(line); found != nil && !inComment[index+1] {
-			_, trailing := trailingComment(line, "//")
+		if inComment[index+1] {
+			continue
+		}
+		statement, trailing := trailingComment(line, "//")
+		if found := dartConst.FindStringSubmatch(line); found != nil {
 			limits = append(limits, limitLine{found[1], index + 1, trailing})
+			continue
+		}
+		for _, found := range dartInline.FindAllStringSubmatch(statement, -1) {
+			limits = append(limits, limitLine{"the inline bound of " + found[1] + found[2], index + 1, trailing})
 		}
 	}
 	return limits

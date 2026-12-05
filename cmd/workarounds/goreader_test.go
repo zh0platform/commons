@@ -30,11 +30,23 @@ func TestGoLimits(t *testing.T) {
 		{"the note in prose", "// measured 3m on x64\nconst a = time.Second\n", nil, []string{"6: note is"}},
 		{"a conversion of a number", "const a = time.Duration(30) * time.Second\nconst b = time.Duration(n)\n", nil, []string{"5: a has no basis"}},
 		{"a constant inside a function", "func f() {\n\tconst a = time.Second\n\t_ = a\n}\n", nil, nil},
+		{"inline bounds without a note", "import (\n\t\"context\"\n\t\"net/http\"\n)\n\nfunc f(ctx context.Context) {\n" +
+			"\tctx, cancel := context.WithTimeout(ctx, 5*time.Second)\n\tdefer cancel()\n\t_ = time.After(time.Minute)\n" +
+			"\t_ = time.NewTimer(2 * time.Second)\n\t_, _ = context.WithDeadline(ctx, time.Now().Add(time.Second))\n" +
+			"\t_ = &http.Client{Timeout: 30 * time.Second}\n}\n", nil,
+			[]string{"11: context.WithTimeout", "13: time.After", "14: time.NewTimer", "15: context.WithDeadline", "16: http.Client"}},
+		{"inline bounds noted or named", "import \"context\"\n\nfunc f(ctx context.Context, wait time.Duration) {\n" +
+			"\t// derived: x\n\tctx, cancel := context.WithTimeout(ctx, 5*time.Second)\n\tdefer cancel()\n\t<-time.After(wait)\n" +
+			"\tselect {\n\tcase <-time.After(time.Second): // measured: y\n\t}\n\t_ = time.Now().Add(time.Hour)\n}\n", nil, nil},
+		{"a pause is no bound", "func f() {\n\t<-time.After(5 * time.Millisecond)\n}\n", nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			found := goMarkers(head + tc.src)
 			checkListed(t, found.markers, found.problems, tc.markers, tc.findings)
 		})
+	}
+	if found := goMarkers(head + "func f() {\n\t_ = time.After(time.Second) // derived: x\n}\n"); found.limits != 1 {
+		t.Errorf("an inline bound counts %d limits, want 1", found.limits)
 	}
 }
 

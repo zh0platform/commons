@@ -211,7 +211,7 @@ toolchain (Makefile and `.github/workflows/ci.yml`).
 - **error mapping**: G-15. Workarounds. `workarounds` exits 0 when it finds nothing wrong, 1 when it finds at least one
   finding (a tracked file missing on disk and a Go file that does not parse included), and 2 only when it cannot run
   (no Git work tree, Git failing, an unknown argument, a squawk floor that is not a tracked `.sql` file with a leading
-  number), with one line on standard error and nothing on standard output.
+  number, a `-limits-max` that is no count), with one line on standard error and nothing on standard output.
 - **trust**: G-16. Workarounds reads. `workarounds` changes nothing, reads only tracked regular files inside the
   repository it runs in (a link, a path below a linked folder and a submodule are never opened), prints nothing of an
   untracked file and no file text but a marker's own, and starts only `git`, with fixed arguments, waiting for each;

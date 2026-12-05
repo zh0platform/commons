@@ -41,6 +41,7 @@ const (
 	workflowKind
 	missingKind
 	parseKind
+	ceilingKind
 )
 
 // reading is what a reader found in one file: its markers, its findings and how many limits the reader judged; for a

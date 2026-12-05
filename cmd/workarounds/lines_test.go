@@ -17,6 +17,10 @@ func TestLineLimits(t *testing.T) {
 		{"a Dart note above an annotation", "lib/a.dart", "/// measured: x\n@visibleForTesting\nconst limit = Duration(seconds: 5);\n", nil, nil},
 		{"a Dart static constant", "lib/a.dart", "class A {\n  static const Duration wait = const Duration(seconds: 1);\n}\n", nil, []string{"2: wait has no basis"}},
 		{"a Dart constant in a function", "lib/a.dart", "void f() {\n  const limit = Duration(seconds: 5);\n}\n", nil, nil},
+		{"Dart inline bounds", "lib/a.dart", "void f() async {\n  await call().timeout(const Duration(seconds: 5));\n" +
+			"  await Future.delayed(Duration(milliseconds: 10)); // derived: x\n  Timer(const Duration(seconds: 1), g);\n" +
+			"  final c = Client(readTimeout: Duration(seconds: 3));\n  final d = now.add(const Duration(days: 2));\n}\n", nil,
+			[]string{"2: .timeout", "4: Timer", "5: readTimeout:"}},
 		{"a Dart multi-line string", "lib/a.dart", "final s = '''\nconst limit = Duration(seconds: 5);\n''';\n", nil, nil},
 		{"a marker on the limit's line", "lib/a.dart", "const limit = Duration(seconds: 5); // workaround: a; remove when b\n", []string{"1: a; remove when b"}, nil},
 		{"a TypeScript limit with type and as const", "src/a.ts", "export const RETRY_LIMIT: number = 5_000 as const;\n", nil, []string{"1: RETRY_LIMIT has no basis"}},
