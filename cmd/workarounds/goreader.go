@@ -20,7 +20,7 @@ var (
 // limit without a basis. A generated file is not read; a file that does not parse is one finding at its first error.
 func goMarkers(src string) reading {
 	files := token.NewFileSet()
-	file, err := parser.ParseFile(files, "", src, parser.ParseComments)
+	file, err := parser.ParseFile(files, "", src, parser.ParseComments|parser.SkipObjectResolution)
 	if err != nil {
 		line, message := 1, err.Error()
 		if list, ok := errors.AsType[scanner.ErrorList](err); ok && len(list) > 0 {
@@ -43,7 +43,6 @@ func goMarkers(src string) reading {
 			result.problems, result.limits = append(result.problems, wrong...), result.limits+limits
 		}
 	}
-	slices.SortStableFunc(result.problems, func(a, b problem) int { return a.line - b.line })
 	return result
 }
 

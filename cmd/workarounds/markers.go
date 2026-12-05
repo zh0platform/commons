@@ -55,6 +55,9 @@ type reading struct {
 
 const oneForm = "workaround: <limit>; remove when <exit>"
 
+// leaders are the comment leaders a line may start with, and the mark that closes a block one opens.
+var leaders = []struct{ leader, closer string }{{"//", ""}, {"#", ""}, {"/*", "*/"}, {"<!--", "-->"}}
+
 var (
 	markerWord  = regexp.MustCompile(`(?i)\bworkaround:`)
 	afterEnd    = regexp.MustCompile(`[.!?]\s+$`)
@@ -69,18 +72,21 @@ var (
 // fileMarkers lists the markers in a file that is not Go: its comment blocks, or for Markdown its prose blocks.
 func fileMarkers(name, text string) ([]marker, []problem) {
 	lines := splitLines(text)
-	markdown := path.Ext(name) == ".md"
-	blocks := commentBlocks(lines, path.Ext(name) == ".sql")
-	if markdown {
+	var blocks [][]textLine
+	read := func(block []textLine) ([]marker, []problem) { return blockMarkers(block, false) }
+	switch path.Ext(name) {
+	case ".md":
 		blocks = markdownBlocks(lines)
+		read = func(block []textLine) ([]marker, []problem) { return blockMarkers(block, true) }
+	case ".sql":
+		blocks, read = commentBlocks(lines, true), squawkMarkers
+	default:
+		blocks = commentBlocks(lines, false)
 	}
 	var markers []marker
 	var problems []problem
 	for _, block := range blocks {
-		found, wrong := blockMarkers(block, markdown)
-		if path.Ext(name) == ".sql" {
-			found, wrong = squawkMarkers(block)
-		}
+		found, wrong := read(block)
 		markers, problems = append(markers, found...), append(problems, wrong...)
 	}
 	return markers, problems
@@ -128,15 +134,16 @@ func commentBlocks(lines []string, sql bool) [][]textLine {
 // commentText returns a line's text after its leader and repeated leader characters, the closing mark of a block it
 // leaves open, and whether the line is a comment at all.
 func commentText(text string, sql bool) (string, string, bool) {
-	for leader, closer := range map[string]string{"//": "", "#": "", "/*": "*/", "<!--": "-->"} {
-		rest, found := strings.CutPrefix(text, leader)
+	for _, pair := range leaders {
+		rest, found := strings.CutPrefix(text, pair.leader)
 		if !found {
 			continue
 		}
+		closer := pair.closer
 		if before, _, closed := strings.Cut(rest, closer); closer != "" && closed {
 			rest, closer = before, ""
 		}
-		return strings.TrimLeft(rest, leader[len(leader)-1:]), closer, true
+		return strings.TrimLeft(rest, pair.leader[len(pair.leader)-1:]), closer, true
 	}
 	if strings.HasPrefix(text, "-- ") || sql && strings.HasPrefix(text, "--") {
 		return strings.TrimLeft(text, "-"), "", true
@@ -163,12 +170,11 @@ func markdownBlocks(lines []string) [][]textLine {
 		}
 		item := listMarker.FindString(text)
 		text = strings.TrimSpace(strings.TrimPrefix(text[len(item):], taskBox.FindString(text[len(item):])))
-		if fenced[index+1] || text == "" || item != "" || strings.HasPrefix(text, "#") {
-			if len(current) > 0 {
-				blocks, current = append(blocks, current), nil
-			}
+		prose := !fenced[index+1] && text != "" && !strings.HasPrefix(text, "#")
+		if (!prose || item != "") && len(current) > 0 {
+			blocks, current = append(blocks, current), nil
 		}
-		if !fenced[index+1] && text != "" && !strings.HasPrefix(text, "#") {
+		if prose {
 			current = append(current, textLine{number: index + 1, text: text})
 		}
 	}
@@ -202,7 +208,7 @@ func blockMarkers(block []textLine, markdown bool) ([]marker, []problem) {
 			end = positions[index+1]
 		}
 		lineIndex, _ := slices.BinarySearch(starts, at+1)
-		found, wrong := parseMarker(text[at+len("workaround:"):end], numbers[lineIndex-1])
+		found, wrong := parseMarker(text[at+len("workaround:"):end], numbers[lineIndex-1], markerKind)
 		if wrong != nil {
 			problems = append(problems, *wrong)
 		} else if found != nil {
@@ -231,15 +237,16 @@ func joinLines(block []textLine) (string, []int, []int) {
 }
 
 // parseMarker reads the text after the word: the limit up to `; remove when`, the exit up to the first sentence end
-// followed by a capital letter. A marker that explains the format gives neither a marker nor a problem.
-func parseMarker(text string, line int) (*marker, *problem) {
+// followed by a capital letter. Both are counted as the given kind. A marker that explains the format gives neither a
+// marker nor a problem.
+func parseMarker(text string, line int, counted kind) (*marker, *problem) {
 	found := removeWhen.FindStringIndex(text)
 	if found == nil {
-		return nil, &problem{line, markerKind, "workaround has no exit; add it in the one form: " + oneForm}
+		return nil, &problem{line, counted, "workaround has no exit; add it in the one form: " + oneForm}
 	}
 	before, rest := text[:found[0]], text[found[1]:]
 	if !strings.HasSuffix(before, "; ") {
-		return nil, &problem{line, markerKind, "workaround is not in the one form; write it as " + oneForm}
+		return nil, &problem{line, counted, "workaround is not in the one form; write it as " + oneForm}
 	}
 	if end := exitEnd.FindStringIndex(rest); end != nil {
 		rest = rest[:end[0]]
@@ -250,9 +257,9 @@ func parseMarker(text string, line int) (*marker, *problem) {
 	case limit == "<limit>" && exit == "<exit>":
 		return nil, nil
 	case limit == "" || exit == "":
-		return nil, &problem{line, markerKind, "workaround names no limit or no exit; name both: " + oneForm}
+		return nil, &problem{line, counted, "workaround names no limit or no exit; name both: " + oneForm}
 	}
-	return &marker{line: line, kind: markerKind, limit: limit, exit: exit}, nil
+	return &marker{line: line, kind: counted, limit: limit, exit: exit}, nil
 }
 
 // codeSpans returns the byte ranges of a Markdown text's code spans: a run of backticks up to the next equal run.
@@ -282,11 +289,8 @@ func codeSpans(text string) [][2]int {
 // there, complete or not, is reported by the marker scan), or nil.
 func judge(reader kind, name string, line int, comment []textLine) *problem {
 	markers, problems := blockMarkers(comment, false)
-	var text strings.Builder
-	for _, part := range comment {
-		text.WriteString(part.text + " ")
-	}
-	note, prose := noteIn(text.String())
+	text, _, _ := joinLines(comment)
+	note, prose := noteIn(text)
 	if note || len(markers)+len(problems) > 0 {
 		return nil
 	}

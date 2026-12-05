@@ -44,15 +44,16 @@ func textMarkers(name, text string, fileLines []format.FileLine) reading {
 		limits, reader = workflowLimits(lines), workflowKind
 	}
 	found, wrong := judgeLines(lines, limits, reader)
-	problems = append(problems, wrong...)
-	slices.SortStableFunc(problems, func(a, b problem) int { return a.line - b.line })
-	return reading{markers: append(markers, found...), problems: problems, reader: reader, limits: len(limits)}
+	return reading{markers: append(markers, found...), problems: append(problems, wrong...), reader: reader, limits: len(limits)}
 }
 
-// judgeLines judges each limit by its attached comment: the comment block directly above (Dart annotations between
+// judgeLines judges each limit by its attached comment: the comment block directly above (annotation lines between
 // them skipped) and the comment on its line, whose markers are listed here because the block scan reads no comment
 // after code.
 func judgeLines(lines []string, limits []limitLine, reader kind) ([]marker, []problem) {
+	if len(limits) == 0 {
+		return nil, nil
+	}
 	above := map[int][]textLine{}
 	for _, block := range commentBlocks(lines, false) {
 		above[block[len(block)-1].number] = block
@@ -61,7 +62,7 @@ func judgeLines(lines []string, limits []limitLine, reader kind) ([]marker, []pr
 	var problems []problem
 	for _, limit := range limits {
 		end := limit.line - 1
-		for reader == dartKind && end > 0 && strings.HasPrefix(strings.TrimSpace(lines[end-1]), "@") {
+		for end > 0 && strings.HasPrefix(strings.TrimSpace(lines[end-1]), "@") {
 			end--
 		}
 		comment := above[end]
@@ -91,8 +92,8 @@ func dartLimits(lines []string) []limitLine {
 			}
 		}
 		if found := dartConst.FindStringSubmatch(line); found != nil && !wasOpen {
-			_, trailing, _ := strings.Cut(line, "//")
-			limits = append(limits, limitLine{found[1], index + 1, strings.TrimSpace(strings.TrimLeft(trailing, "/"))})
+			_, trailing := trailingComment(line, "//")
+			limits = append(limits, limitLine{found[1], index + 1, trailing})
 		}
 	}
 	return limits
@@ -118,7 +119,7 @@ func typeScriptLimits(lines []string) []limitLine {
 	var limits []limitLine
 	numeric := map[string]bool{}
 	for index, line := range lines {
-		code, trailing := cutTrailingComment(line)
+		code, trailing := trailingComment(line, "//", "/*")
 		found := typeScriptConst.FindStringSubmatch(code)
 		if inComment[index+1] || found == nil || !numericValue(found[2], numeric) {
 			continue
@@ -132,14 +133,18 @@ func typeScriptLimits(lines []string) []limitLine {
 	return limits
 }
 
-// cutTrailingComment splits a TypeScript line into its code and the text of a `//` or `/* */` comment after it.
-func cutTrailingComment(line string) (string, string) {
-	if code, comment, found := strings.Cut(line, "//"); found {
-		return code, strings.TrimSpace(strings.TrimLeft(comment, "/"))
-	}
-	if code, comment, found := strings.Cut(line, "/*"); found {
-		comment, _, _ = strings.Cut(comment, "*/")
-		return code, strings.TrimSpace(strings.TrimLeft(comment, "*"))
+// trailingComment splits a line at the first of the leaders it holds, tried in order, into the code before it and the
+// comment's text; a `/*` comment ends at its `*/`.
+func trailingComment(line string, leaders ...string) (string, string) {
+	for _, leader := range leaders {
+		code, comment, found := strings.Cut(line, leader)
+		if !found {
+			continue
+		}
+		if leader == "/*" {
+			comment, _, _ = strings.Cut(comment, "*/")
+		}
+		return code, strings.TrimSpace(strings.TrimLeft(comment, leader[len(leader)-1:]))
 	}
 	return line, ""
 }
@@ -175,9 +180,9 @@ func workflowLimits(lines []string) []limitLine {
 		if found == nil {
 			continue
 		}
-		value, trailing, _ := strings.Cut(found[1], "#")
+		value, trailing := trailingComment(found[1], "#")
 		if value = strings.TrimSpace(value); value != "" && !strings.HasPrefix(value, "${{") {
-			limits = append(limits, limitLine{"timeout-minutes", index + 1, strings.TrimSpace(strings.TrimLeft(trailing, "#"))})
+			limits = append(limits, limitLine{"timeout-minutes", index + 1, trailing})
 		}
 	}
 	return limits

@@ -20,6 +20,8 @@ only = [
   "cmd/qa-linux -> withdb",
   "cmd/test-map -> internal/repo",
   "cmd/test-map -> internal/format",
+  "cmd/workarounds -> internal/repo",
+  "cmd/workarounds -> internal/format",
 ]
 never = [
   "keycloak -> testdb",

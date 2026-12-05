@@ -28,13 +28,8 @@ func TestSquawkIgnores(t *testing.T) {
 		{"markers without an ignore", "-- workaround: a; remove when b\nSELECT 1;\n", []string{"1: a; remove when b"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			gotMarkers, gotFindings := listed(fileMarkers("db/001_a.sql", tc.text))
-			if !slices.Equal(gotMarkers, tc.markers) {
-				t.Errorf("markers = %q, want %q", gotMarkers, tc.markers)
-			}
-			if !matchFindings(gotFindings, tc.findings) {
-				t.Errorf("findings = %q, want %q", gotFindings, tc.findings)
-			}
+			markers, problems := fileMarkers("db/001_a.sql", tc.text)
+			checkListed(t, markers, problems, tc.markers, tc.findings)
 		})
 	}
 }

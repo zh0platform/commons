@@ -23,6 +23,24 @@ const (
 	ExitCouldNotRun = 2
 )
 
+// Open finds the top of the repository holding the working directory and opens a root there, through which every read
+// stays inside it; the caller closes the root.
+func Open() (string, *os.Root, error) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", nil, fmt.Errorf("the working directory cannot be read: %w", err)
+	}
+	top, err := Top(dir)
+	if err != nil {
+		return "", nil, err
+	}
+	root, err := os.OpenRoot(top)
+	if err != nil {
+		return "", nil, fmt.Errorf("the repository's top cannot be opened: %w", err)
+	}
+	return top, root, nil
+}
+
 // Top asks Git for the top of the work tree that holds dir.
 func Top(dir string) (string, error) {
 	command := exec.Command("git", "rev-parse", "--show-toplevel")

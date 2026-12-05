@@ -19,6 +19,19 @@ func listed(markers []marker, findings []problem) ([]string, []string) {
 	return gotMarkers, gotFindings
 }
 
+// checkListed compares what a reader found with the wanted markers, exactly, and findings, each "line: <part of the
+// message>".
+func checkListed(t *testing.T, markers []marker, problems []problem, wantMarkers, wantFindings []string) {
+	t.Helper()
+	gotMarkers, gotFindings := listed(markers, problems)
+	if !slices.Equal(gotMarkers, wantMarkers) {
+		t.Errorf("markers = %q, want %q", gotMarkers, wantMarkers)
+	}
+	if !matchFindings(gotFindings, wantFindings) {
+		t.Errorf("findings = %q, want %q", gotFindings, wantFindings)
+	}
+}
+
 func TestMarkersInComments(t *testing.T) {
 	for _, tc := range []struct {
 		name, file, text string
@@ -44,13 +57,8 @@ func TestMarkersInComments(t *testing.T) {
 		{"a code line ends the block", "a.sh", "# workaround: a\necho\n# remove when b\n", nil, []string{"1: no exit"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			gotMarkers, gotFindings := listed(fileMarkers(tc.file, tc.text))
-			if !slices.Equal(gotMarkers, tc.markers) {
-				t.Errorf("markers = %q, want %q", gotMarkers, tc.markers)
-			}
-			if !matchFindings(gotFindings, tc.findings) {
-				t.Errorf("findings = %q, want %q", gotFindings, tc.findings)
-			}
+			markers, problems := fileMarkers(tc.file, tc.text)
+			checkListed(t, markers, problems, tc.markers, tc.findings)
 		})
 	}
 }
@@ -72,13 +80,8 @@ func TestMarkersInMarkdown(t *testing.T) {
 		{"a heading ends a block", "workaround: a\n## remove when b\n", nil, []string{"1: no exit"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			gotMarkers, gotFindings := listed(fileMarkers("docs/a.md", tc.text))
-			if !slices.Equal(gotMarkers, tc.markers) {
-				t.Errorf("markers = %q, want %q", gotMarkers, tc.markers)
-			}
-			if !matchFindings(gotFindings, tc.findings) {
-				t.Errorf("findings = %q, want %q", gotFindings, tc.findings)
-			}
+			markers, problems := fileMarkers("docs/a.md", tc.text)
+			checkListed(t, markers, problems, tc.markers, tc.findings)
 		})
 	}
 }

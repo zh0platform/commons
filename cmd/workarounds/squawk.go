@@ -27,10 +27,10 @@ func squawkMarkers(block []textLine) ([]marker, []problem) {
 			continue
 		}
 		claimed[index] = true
-		// offset is where the candidates sit in the block; a reason on the ignore's own line claims no other line.
-		candidates, offset := block[previous:index], previous
-		if _, reason, own := strings.Cut(line.text, " -- "); own {
-			candidates, offset = []textLine{{number: line.number, text: reason}}, -1
+		candidates := block[previous:index]
+		_, reason, own := strings.Cut(line.text, " -- ")
+		if own {
+			candidates = []textLine{{number: line.number, text: reason}}
 		}
 		found, wrong, from := squawkReason(candidates, line.number)
 		if wrong != nil {
@@ -38,8 +38,9 @@ func squawkMarkers(block []textLine) ([]marker, []problem) {
 		} else if found != nil {
 			markers = append(markers, *found)
 		}
-		for claim := from; offset >= 0 && claim >= 0 && claim < len(candidates); claim++ {
-			claimed[offset+claim] = true
+		// A reason on the ignore's own line claims no other line; one above claims the lines it uses.
+		for claim := from; !own && claim >= 0 && claim < len(candidates); claim++ {
+			claimed[previous+claim] = true
 		}
 		previous = index + 1
 	}
@@ -74,13 +75,7 @@ func squawkReason(lines []textLine, line int) (*marker, *problem, int) {
 	if word := markerWord.FindStringIndex(text[start:at]); word != nil {
 		start += word[1]
 	}
-	found, wrong := parseMarker(text[start:], line)
-	if found != nil {
-		found.kind = squawkKind
-	}
-	if wrong != nil {
-		wrong.kind = squawkKind
-	}
+	found, wrong := parseMarker(text[start:], line, squawkKind)
 	first, _ := slices.BinarySearch(starts, start+1)
 	return found, wrong, first - 1
 }

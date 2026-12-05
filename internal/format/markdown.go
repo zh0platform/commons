@@ -98,3 +98,15 @@ func closesFence(text, marker string) bool {
 	trimmed = strings.TrimRight(trimmed, " \t")
 	return len(trimmed) >= len(marker) && strings.Trim(trimmed, marker[:1]) == ""
 }
+
+// LeadingFences returns the fences with the given info string that open before the first `## ` heading, where the
+// test map keeps its declaration block.
+func (m Markdown) LeadingFences(info string) []Fence {
+	var fences []Fence
+	for _, fence := range m.Fences {
+		if fence.Info == info && (m.FirstHeading == 0 || fence.Line < m.FirstHeading) {
+			fences = append(fences, fence)
+		}
+	}
+	return fences
+}

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/zh0platform/commons/internal/format"
@@ -33,13 +32,7 @@ func TestLineLimits(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			found := textMarkers(tc.file, tc.text, nil)
-			gotMarkers, gotFindings := listed(found.markers, found.problems)
-			if !slices.Equal(gotMarkers, tc.markers) {
-				t.Errorf("markers = %q, want %q", gotMarkers, tc.markers)
-			}
-			if !matchFindings(gotFindings, tc.findings) {
-				t.Errorf("findings = %q, want %q", gotFindings, tc.findings)
-			}
+			checkListed(t, found.markers, found.problems, tc.markers, tc.findings)
 		})
 	}
 }

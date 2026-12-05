@@ -67,14 +67,11 @@ func check(args []string) (*report, error) {
 	if flags.NArg() > 0 {
 		return nil, fmt.Errorf("unknown argument %q: %s", flags.Arg(0), usage)
 	}
-	dir, err := os.Getwd()
-	if err != nil {
-		return nil, fmt.Errorf("the working directory cannot be read: %w", err)
-	}
-	top, err := repo.Top(dir)
+	top, root, err := repo.Open()
 	if err != nil {
 		return nil, err
 	}
+	defer func() { _ = root.Close() }() // a folder opened only for reading has nothing to flush
 	entries, err := repo.Entries(top)
 	if err != nil {
 		return nil, err
@@ -89,11 +86,6 @@ func check(args []string) (*report, error) {
 			return nil, err
 		}
 	}
-	root, err := os.OpenRoot(top)
-	if err != nil {
-		return nil, fmt.Errorf("the repository's top cannot be opened: %w", err)
-	}
-	defer func() { _ = root.Close() }() // a folder opened only for reading has nothing to flush
 	var fileLines []format.FileLine
 	if slices.ContainsFunc(entries, func(entry repo.Entry) bool { return entry.Path == "TESTS.md" }) {
 		fileLines = declaredFiles(root)
@@ -170,16 +162,10 @@ func declaredFiles(root *os.Root) []format.FileLine {
 	if err != nil {
 		return nil
 	}
-	doc := format.ReadMarkdown(text)
-	for _, fence := range doc.Fences {
-		if fence.Info != "testmap" || doc.FirstHeading != 0 && fence.Line > doc.FirstHeading {
-			continue
-		}
-		if !fence.Closed {
-			return nil
-		}
-		declaration, _ := format.ParseDeclaration(fence.Body)
-		return declaration.FileLines
+	blocks := format.ReadMarkdown(text).LeadingFences("testmap")
+	if len(blocks) == 0 || !blocks[0].Closed {
+		return nil
 	}
-	return nil
+	declaration, _ := format.ParseDeclaration(blocks[0].Body)
+	return declaration.FileLines
 }

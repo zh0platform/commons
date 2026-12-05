@@ -1,7 +1,6 @@
 package main
 
 import (
-	"slices"
 	"testing"
 )
 
@@ -32,13 +31,7 @@ func TestGoLimits(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			found := goMarkers(head + tc.src)
-			gotMarkers, gotFindings := listed(found.markers, found.problems)
-			if !slices.Equal(gotMarkers, tc.markers) {
-				t.Errorf("markers = %q, want %q", gotMarkers, tc.markers)
-			}
-			if !matchFindings(gotFindings, tc.findings) {
-				t.Errorf("findings = %q, want %q", gotFindings, tc.findings)
-			}
+			checkListed(t, found.markers, found.problems, tc.markers, tc.findings)
 		})
 	}
 }

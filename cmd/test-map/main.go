@@ -131,18 +131,12 @@ func printedFindings(findings []finding, prefix string) string {
 // openWorkingRepository finds the top of the repository holding the working directory, lists its tracked files and
 // opens a root there, which the caller closes.
 func openWorkingRepository() (top string, root *os.Root, tracked []string, err error) {
-	dir, err := os.Getwd()
-	if err != nil {
-		return "", nil, nil, fmt.Errorf("the working directory cannot be read: %w", err)
-	}
-	if top, err = repo.Top(dir); err != nil {
+	if top, root, err = repo.Open(); err != nil {
 		return "", nil, nil, err
 	}
 	if tracked, err = repo.Tracked(top); err != nil {
+		_ = root.Close() // a folder opened only for reading has nothing to flush
 		return "", nil, nil, err
-	}
-	if root, err = os.OpenRoot(top); err != nil {
-		return "", nil, nil, fmt.Errorf("the repository's top cannot be opened: %w", err)
 	}
 	return top, root, tracked, nil
 }

@@ -74,12 +74,7 @@ var (
 func parseMap(text string) (testMap, []finding) {
 	doc := format.ReadMarkdown(text)
 	var tests testMap
-	var blocks []format.Fence
-	for _, block := range doc.Fences {
-		if block.Info == "testmap" && (doc.FirstHeading == 0 || block.Line < doc.FirstHeading) {
-			blocks = append(blocks, block)
-		}
-	}
+	blocks := doc.LeadingFences("testmap")
 	switch {
 	case len(blocks) == 0:
 		tests.noBlock = !slices.ContainsFunc(doc.Fences, func(block format.Fence) bool { return block.Info == "testmap" })
