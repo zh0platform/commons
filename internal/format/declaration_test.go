@@ -1,4 +1,4 @@
-package main
+package format
 
 import (
 	"reflect"
@@ -6,10 +6,10 @@ import (
 	"testing"
 )
 
-func blockLines(text string) []markdownLine {
-	var lines []markdownLine
+func blockLines(text string) []Line {
+	var lines []Line
 	for index, line := range strings.Split(text, "\n") {
-		lines = append(lines, markdownLine{number: index + 2, text: line})
+		lines = append(lines, Line{Number: index + 2, Text: line})
 	}
 	return lines
 }
@@ -28,20 +28,20 @@ files host: !test/guards/**
 files guard: test/guards/**/*_test.dart
 spec: FR NFR-2
 runs: fuzz`
-	got, findings := parseDeclaration(blockLines(block))
+	got, findings := ParseDeclaration(blockLines(block))
 	if len(findings) != 0 {
 		t.Fatalf("parseDeclaration findings = %v", findings)
 	}
-	wantGo := []goLine{{level: "unit", tags: []string{}}, {level: "database", tags: []string{"database"}},
-		{level: "model", tags: []string{"model", "database"}}, {level: "zap", tags: []string{"zap"}}}
-	if !reflect.DeepEqual(got.goLines, wantGo) {
-		t.Errorf("goLines = %+v, want %+v", got.goLines, wantGo)
+	wantGo := []GoLine{{Level: "unit", Tags: []string{}}, {Level: "database", Tags: []string{"database"}},
+		{Level: "model", Tags: []string{"model", "database"}}, {Level: "zap", Tags: []string{"zap"}}}
+	if !reflect.DeepEqual(got.GoLines, wantGo) {
+		t.Errorf("goLines = %+v, want %+v", got.GoLines, wantGo)
 	}
 	var files []string
-	for _, line := range got.fileLines {
-		text := line.level + " " + line.text
-		if line.exclude {
-			text = line.level + " !" + line.text
+	for _, line := range got.FileLines {
+		text := line.Level + " " + line.Text
+		if line.Exclude {
+			text = line.Level + " !" + line.Text
 		}
 		files = append(files, text)
 	}
@@ -49,12 +49,12 @@ runs: fuzz`
 	if !reflect.DeepEqual(files, wantFiles) {
 		t.Errorf("fileLines = %v, want %v", files, wantFiles)
 	}
-	if want := []string{"FR", "NFR-2"}; !reflect.DeepEqual(got.specPrefixes, want) {
-		t.Errorf("specPrefixes = %v, want %v", got.specPrefixes, want)
+	if want := []string{"FR", "NFR-2"}; !reflect.DeepEqual(got.SpecPrefixes, want) {
+		t.Errorf("specPrefixes = %v, want %v", got.SpecPrefixes, want)
 	}
 	wantRuns := map[string]bool{"zap": true, "scan": true, "fuzz": true}
-	if !reflect.DeepEqual(got.runLevels, wantRuns) {
-		t.Errorf("runLevels = %v, want %v", got.runLevels, wantRuns)
+	if !reflect.DeepEqual(got.RunLevels, wantRuns) {
+		t.Errorf("runLevels = %v, want %v", got.RunLevels, wantRuns)
 	}
 }
 
@@ -74,8 +74,8 @@ func TestDeclarationBlockRejected(t *testing.T) {
 		{"go database: database\ngo unit:", "comes first"},
 	}
 	for _, tc := range cases {
-		_, findings := parseDeclaration(blockLines(tc.line))
-		if len(findings) != 1 || !strings.Contains(findings[0].message, tc.want) {
+		_, findings := ParseDeclaration(blockLines(tc.line))
+		if len(findings) != 1 || !strings.Contains(findings[0].Message, tc.want) {
 			t.Errorf("parseDeclaration(%q) = %v, want one finding naming %q", tc.line, findings, tc.want)
 		}
 	}

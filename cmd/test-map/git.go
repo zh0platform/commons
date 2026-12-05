@@ -1,15 +1,15 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"path"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/zh0platform/commons/internal/repo"
 )
 
 // maxLinkHops bounds the links followed to one base file. derived: Linux's MAXSYMLINKS, the bound a checkout of the
@@ -20,36 +20,11 @@ const maxLinkHops = 40
 // remote, a remote's filter, or the partial-clone extension.
 var partialCloneKey = regexp.MustCompile(`^(remote\..+\.(promisor|partialclonefilter)|extensions\.partialclone)$`)
 
-// repositoryTop asks Git for the top of the work tree that holds dir.
-func repositoryTop(dir string) (string, error) {
-	command := exec.Command("git", "rev-parse", "--show-toplevel")
-	command.Dir = dir
-	out, err := runGit(command)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSuffix(out, "\n"), nil
-}
-
-// trackedFiles lists the files Git tracks, as paths from the top; a path in conflict is listed once.
-func trackedFiles(top string) ([]string, error) {
-	command := exec.Command("git", "ls-files", "-z", "--deduplicate")
-	command.Dir = top
-	out, err := runGit(command)
-	if err != nil {
-		return nil, err
-	}
-	if out == "" {
-		return nil, nil
-	}
-	return strings.Split(strings.TrimSuffix(out, "\x00"), "\x00"), nil
-}
-
 // baseCommit resolves the ref a caller passes to the commit it names; only that commit's id reaches later commands.
 func baseCommit(top, ref string) (string, error) {
 	command := exec.Command("git", "rev-parse", "--verify", "--quiet", "--end-of-options", ref+"^{commit}")
 	command.Dir = top
-	out, err := runGit(command)
+	out, err := repo.Git(command)
 	if err != nil {
 		return "", fmt.Errorf("-base %q does not name a commit in this clone (fetch it, or pass a commit): %w", ref, err)
 	}
@@ -64,7 +39,7 @@ func readsWithoutFetching(top string) error {
 		return err
 	}
 	probe := exec.Command("git", "--no-lazy-fetch", "version")
-	if _, err := runGit(probe); err != nil {
+	if _, err := repo.Git(probe); err != nil {
 		return errors.New("this is a partial clone: -base needs Git 2.45 or later, which reads without fetching")
 	}
 	return nil
@@ -75,7 +50,7 @@ func readsWithoutFetching(top string) error {
 func partialClone(top string) (bool, error) {
 	command := exec.Command("git", "config", "--list", "--name-only", "-z")
 	command.Dir = top
-	out, err := runGit(command)
+	out, err := repo.Git(command)
 	if err != nil {
 		return false, err
 	}
@@ -89,7 +64,7 @@ func baseFile(top, commit, name string) (string, error) {
 	for range maxLinkHops + 1 {
 		command := exec.Command("git", "ls-tree", "-z", "--end-of-options", commit, "--", name)
 		command.Dir = top
-		out, err := runGit(command)
+		out, err := repo.Git(command)
 		if err != nil {
 			return "", err
 		}
@@ -157,27 +132,5 @@ func treeEntry(out, name string) (string, string) {
 func blob(top, object string) (string, error) {
 	command := exec.Command("git", "cat-file", "blob", "--end-of-options", object)
 	command.Dir = top
-	return runGit(command)
-}
-
-// runGit runs one Git command to its end, with lazy fetching off, and returns its output, or an error carrying Git's
-// own message. GIT_NO_LAZY_FETCH keeps a partial clone from fetching (Git 2.45 and later; an older Git ignores it).
-// GIT_CONFIG is dropped: it redirects only git config, which would then miss the clone's own configuration.
-func runGit(command *exec.Cmd) (string, error) {
-	var stdout, stderr bytes.Buffer
-	command.Stdout, command.Stderr = &stdout, &stderr
-	environment := slices.DeleteFunc(os.Environ(), func(variable string) bool { return strings.HasPrefix(variable, "GIT_CONFIG=") })
-	command.Env = append(environment, "GIT_NO_LAZY_FETCH=1")
-	err := command.Run()
-	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
-		message := strings.TrimSpace(stderr.String())
-		if message == "" {
-			message = fmt.Sprintf("exit status %d", exit.ExitCode())
-		}
-		return "", fmt.Errorf("git %s: %s", command.Args[1], message)
-	}
-	if err != nil {
-		return "", fmt.Errorf("git could not be started: %w", err)
-	}
-	return stdout.String(), nil
+	return repo.Git(command)
 }

@@ -26,6 +26,7 @@ code stays in that project until a second one needs the same.
 | `cmd/qa-linux` | the command that runs a repository's `make qa` in a local linux/arm64 container and writes its run record |
 | `cmd/sbom-retention` | the publish step's command: a CycloneDX SBOM per platform manifest, then the image package's retention ([docs/ci.md](docs/ci.md#publishing-sbom-and-retention)) |
 | `cmd/test-map` | the check of a repository's test map, `TESTS.md`, against its tests: every test has its row at its level, every feature and guarantee is covered ([docs/test-map.md](docs/test-map.md)) |
+| `cmd/workarounds` | the check of a repository's workaround markers and limits: lists every marker and squawk ignore, fails on one without its exit and on a limit without a `measured:` or `derived:` note ([docs/workarounds.md](docs/workarounds.md)) |
 
 The CI form other repositories follow on GitHub (fixed job names, a push to main that repeats nothing its pull request
 tested, one weekly merge of Dependabot's group pull requests), with its shared action `.github/actions/scope` and
@@ -95,7 +96,8 @@ module of the workspace file with its commit and its own clean or dirty tree, an
 
 `make fix` formats and tidies; `make qa` runs every check: format, vet, lint, `go mod tidy -diff`, the check that no Go,
 YAML, shell, TOML or template file names a product (`make names`), the allow lists and their proof (below), the test map
-(`TESTS.md` against the tests, `make test-map`; the format is in [docs/test-map.md](docs/test-map.md)), the unit,
+(`TESTS.md` against the tests, `make test-map`; the format is in [docs/test-map.md](docs/test-map.md)), the workaround
+markers and limits (`make workarounds`, [docs/workarounds.md](docs/workarounds.md)), the unit,
 database and Keycloak tests on one stack under the module's own runner (`make tests`; `make unit` and `make keycloak`
 run them apart), the runner as a real process (`make stack`) and govulncheck (`make vuln`). The tests need Docker;
 `make install-betterleaks` installs the pinned scanner the allow-list check runs. `make flake TESTS=<regexp>` repeats
@@ -206,3 +208,12 @@ toolchain (Makefile and `.github/workflows/ci.yml`).
   starts: with fixed arguments, and for `report -base <ref>` only read-only commands, with the ref only after
   `--end-of-options`, that never fetch; Git reads its own metadata and configuration as usual, except that `GIT_CONFIG`
   is not passed on.
+- **error mapping**: G-15. Workarounds. `workarounds` exits 0 when it finds nothing wrong, 1 when it finds at least one
+  finding (a tracked file missing on disk and a Go file that does not parse included), and 2 only when it cannot run (no
+  Git work tree, Git failing, an unknown argument, a squawk floor that is not a tracked `.sql` file with a leading
+  number, a `-limits-max` that is no count, a tracked file that cannot be read), with one line on standard error and
+  nothing on standard output.
+- **trust**: G-16. Workarounds reads. `workarounds` changes nothing, reads only tracked regular files inside the
+  repository it runs in (a link, a path below a linked folder and a submodule are never opened), prints nothing of an
+  untracked file and no file text but a marker's own, and starts only `git`, with fixed arguments, waiting for each;
+  `GIT_CONFIG` is not passed on.

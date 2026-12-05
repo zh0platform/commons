@@ -20,10 +20,11 @@
 # is not. On any failure DEST/NAME is unchanged.
 set -eu
 
-# Bounds per download: one attempt 120 s, all retries together 240 s. On the Ampere (2026-11-24, cold) cosign (146 MB),
-# Trivy and its bundle, with both image scans, took 14 s; the slowest download seen (Trivy's database on the Mac) 25 s.
+# One attempt's bound, so a stalled transfer fails and is retried; the job's timeout bounds the attempts together.
+# derived: about five times the slowest download measured, Trivy's database on the Mac, 25 s (cold on the Ampere,
+# 2026-11-24, cosign (146 MB), Trivy and its bundle with both image scans took 14 s; in a product's CI the longest
+# install took 2.5 s, 2026-12-05).
 max_time=120
-retry_max_time=240
 
 if [ $# -ne 4 ] && [ $# -ne 5 ] && [ $# -ne 9 ]; then
 	echo "usage: install-release.sh NAME DEST URL SHA256 [MEMBER [BUNDLE_URL IDENTITY ISSUER COSIGN]]" >&2
@@ -61,8 +62,8 @@ trap 'rm -rf "$work" ${download:+"$download"}' EXIT
 binary=$work/binary bundle=$work/bundle
 
 fetch() {
-	curl --fail --silent --show-error --location --connect-timeout 20 --max-time "$max_time" \
-		--retry 3 --retry-all-errors --retry-max-time "$retry_max_time" -o "$2" "$1" || fail "download failed: $1"
+	curl --fail --silent --show-error --location --max-time "$max_time" \
+		--retry 3 --retry-all-errors -o "$2" "$1" || fail "download failed: $1"
 }
 
 # Downloads the asset to $1 and checks its digest.

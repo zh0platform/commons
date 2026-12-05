@@ -65,13 +65,18 @@ guarantee counts as built.
 | TestCheckPassesAMatchingMap | cmd/test-map/check_test.go | unit | — | — |
 | TestCheckFindings | cmd/test-map/check_test.go | unit | — | — |
 | TestCheckNamesTheRowsToExtend | cmd/test-map/check_test.go | unit | — | — |
+| TestGuaranteeEntryNamingItsTestsIsAFinding | cmd/test-map/check_test.go | unit | — | — |
+| TestGuaranteeEntryFindingSurvivesAStoppedComparison | cmd/test-map/check_test.go | unit | — | — |
 | TestCheckRefusesLinksOutOfTheRepository | cmd/test-map/check_test.go | unit | — | G-14 |
-| TestDeclarationBlock | cmd/test-map/declaration_test.go | unit | — | — |
-| TestDeclarationBlockRejected | cmd/test-map/declaration_test.go | unit | — | — |
+| TestDeclarationBlock | internal/format/declaration_test.go | unit | — | — |
+| TestDeclarationBlockRejected | internal/format/declaration_test.go | unit | — | — |
 | TestFilePlacement | cmd/test-map/files_test.go | unit | — | — |
 | TestFilePlacementFindings | cmd/test-map/files_test.go | unit | — | — |
-| TestGitListsTrackedFilesFromTheTop | cmd/test-map/git_test.go | unit | — | G-14 |
-| TestGitListsAConflictedPathOnce | cmd/test-map/git_test.go | unit | — | — |
+| TestGitListsTrackedFilesFromTheTop | internal/repo/repo_test.go | unit | — | G-14 |
+| TestEntriesCarryTheIndexModeOfEachPathOnce | internal/repo/repo_test.go | unit | — | — |
+| TestReadTextFollowsNoLinkAndOpensOnlyRegularFiles | internal/repo/repo_test.go | unit | — | — |
+| TestReadTextStopsAtANulByteInTheProbe | internal/repo/repo_test.go | unit | — | — |
+| TestGitErrorIsOneLine | internal/repo/repo_test.go | unit | — | — |
 | TestGoTestFunctions | cmd/test-map/goreader_test.go | unit | — | — |
 | TestGoTestMainWithM | cmd/test-map/goreader_test.go | unit | — | — |
 | TestGoFileThatDoesNotParse | cmd/test-map/goreader_test.go | unit | — | — |
@@ -88,12 +93,25 @@ guarantee counts as built.
 | TestMapFormatFindings | cmd/test-map/mapfile_test.go | unit | — | — |
 | TestReadmeGuarantees | cmd/test-map/mapfile_test.go | unit | — | — |
 | TestSpecIDs | cmd/test-map/mapfile_test.go | unit | — | — |
-| TestMarkdownFencesHideHeadingsAndBlocks | cmd/test-map/markdown_test.go | unit | — | — |
-| TestMarkdownUnclosedFenceRunsToTheEnd | cmd/test-map/markdown_test.go | unit | — | — |
-| TestPatternMatches | cmd/test-map/pattern_test.go | unit | — | — |
-| TestPatternRejected | cmd/test-map/pattern_test.go | unit | — | — |
+| TestMarkdownFencesHideHeadingsAndBlocks | internal/format/markdown_test.go | unit | — | — |
+| TestMarkdownUnclosedFenceRunsToTheEnd | internal/format/markdown_test.go | unit | — | — |
+| TestCodeSpansCloseOnARunOfTheSameLength | internal/format/markdown_test.go | unit | — | — |
+| TestPatternMatches | internal/format/pattern_test.go | unit | — | — |
+| TestPatternRejected | internal/format/pattern_test.go | unit | — | — |
 | TestReportLines | cmd/test-map/report_test.go | unit | — | — |
-| TestTheCommandUsesOnlyTheStandardLibraryWritesNothingAndStartsOnlyGit | cmd/test-map/source_test.go | unit | R-1 | G-14 |
+| TestTheChecksUseOnlyTheStandardLibraryWriteNothingAndStartOnlyGit | internal/repo/source_test.go | unit | R-1, R-2 | G-14, G-16 |
+| TestCommandInARealRepository | cmd/workarounds/main_test.go | unit | — | G-15, G-16 |
+| TestAMapIndexedAsALinkPlacesNoFile | cmd/workarounds/main_test.go | unit | — | G-16 |
+| TestCommandCouldNotRun | cmd/workarounds/main_test.go | unit | — | G-15 |
+| TestGoLimits | cmd/workarounds/goreader_test.go | unit | — | — |
+| TestGoFileThatIsSkippedOrBroken | cmd/workarounds/goreader_test.go | unit | — | — |
+| TestMarkersInComments | cmd/workarounds/markers_test.go | unit | — | — |
+| TestMarkersInMarkdown | cmd/workarounds/markers_test.go | unit | — | — |
+| TestNoteForm | cmd/workarounds/markers_test.go | unit | — | — |
+| TestLineLimits | cmd/workarounds/lines_test.go | unit | — | — |
+| TestTypeScriptTestFiles | cmd/workarounds/lines_test.go | unit | — | — |
+| TestSquawkIgnores | cmd/workarounds/squawk_test.go | unit | — | — |
+| TestSquawkFloor | cmd/workarounds/squawk_test.go | unit | — | — |
 | TestSignInThroughTheRealmsForm | keycloak/keycloak_test.go | keycloak | — | — |
 | TestParallelFirstSignInsToARealm | keycloak/keycloak_test.go | keycloak | — | G-7 |
 | TestClosedPortRefusesConnections | nettest/nettest_test.go | unit | — | — |
@@ -127,7 +145,10 @@ guarantee counts as built.
 | TestPlaintextRuleNamesItsLogins | withdb/withdb_test.go | unit | — | G-5 |
 | TestInheritedDropsRunnerSettingsComposeAndRefusedVariables | withdb/withdb_test.go | unit | — | G-3 |
 | TestPublishedAddressFollowsTheNamedHost | withdb/withdb_test.go | unit | — | — |
+| TestAFormThatBreaksOffIsNotOpened | withdb/withdb_test.go | unit | — | — |
+| TestACallEndsAlthoughAChildHoldsItsOutput | withdb/withdb_test.go | unit | — | — |
 
 ## Rules
 
-- **R-1**: `cmd/test-map` imports only the standard library, so any repository can run it with `go run`.
+- **R-1**: `cmd/test-map` and the packages the checks share (`internal/repo`, `internal/format`) import only the standard library and this module's own internal packages, so any repository can run the check with `go run`.
+- **R-2**: `cmd/workarounds` imports only the standard library and this module's own internal packages, so any repository can run it with `go run`.

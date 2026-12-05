@@ -1,4 +1,4 @@
-package main
+package format
 
 import (
 	"strings"
@@ -33,11 +33,11 @@ func TestPatternMatches(t *testing.T) {
 		{"src/*b*c.ts", "src/abxbyd.ts", false},
 	}
 	for _, tc := range cases {
-		p, err := compilePattern(tc.pattern)
+		p, err := CompilePattern(tc.pattern)
 		if err != nil {
 			t.Fatalf("compilePattern(%q) = %v", tc.pattern, err)
 		}
-		if got := p.matches(tc.path); got != tc.want {
+		if got := p.Matches(tc.path); got != tc.want {
 			t.Errorf("compilePattern(%q).matches(%q) = %v, want %v", tc.pattern, tc.path, got, tc.want)
 		}
 	}
@@ -61,7 +61,7 @@ func TestPatternRejected(t *testing.T) {
 		{"{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}", "more than 64"},
 	}
 	for _, tc := range cases {
-		_, err := compilePattern(tc.pattern)
+		_, err := CompilePattern(tc.pattern)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("compilePattern(%q) = %v, want an error naming %q", tc.pattern, err, tc.want)
 		}

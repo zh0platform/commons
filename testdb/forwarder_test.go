@@ -50,9 +50,10 @@ func TestRelayToAServerThatStoppedReadingEndsWithItsTest(t *testing.T) {
 		if _, err := client.Write(startup); err != nil {
 			owner.Fatal(err)
 		}
-		// Writes until one cannot complete: the relay then sits blocked writing to the server that does not read.
-		deadline := time.Now().Add(30 * time.Second)
-		for time.Now().Before(deadline) {
+		// Writes until one cannot complete: the relay then sits blocked writing to the server that does not read. A write
+		// the socket buffers ends in microseconds, so one still waiting after 200 ms is blocked. go test's -timeout ends
+		// the loop if the relay never blocks.
+		for {
 			_ = client.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
 			if _, err := client.Write(query); errors.Is(err, os.ErrDeadlineExceeded) {
 				return
@@ -60,6 +61,5 @@ func TestRelayToAServerThatStoppedReadingEndsWithItsTest(t *testing.T) {
 				owner.Fatal(err)
 			}
 		}
-		owner.Fatal("the relay never blocked: the server kept reading")
 	})
 }

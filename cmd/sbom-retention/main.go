@@ -31,7 +31,10 @@ const (
 	// minKeep: whatever -keep says, the newest three releases stay (the newest, the one before it as the usual
 	// rollback target, and one more): a minimum history, not a lookup of what is deployed.
 	minKeep = 3
-	// minAge: nothing younger is deleted, so a parallel run's push survives until its tags have landed.
+	// minAge: nothing younger is deleted, so a parallel run's push survives until its tags have landed. derived: a
+	// push can be untagged for as long as its publish job runs, and docs/ci.md's consumer precondition lets that job
+	// run anywhere well under an hour; a shorter value needs a tighter precondition first. Measured beside it, not
+	// its basis: first push to final tag at most 26.7 s, the job at most 211 s (one product, n=36, 2026-12-05).
 	minAge = time.Hour
 	// githubHost: GHCR's packages live on github.com, whatever host gh would pick from GH_HOST, so the versions listed
 	// and deleted are those of the package the -image check names.

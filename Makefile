@@ -29,9 +29,9 @@ export GOFLAGS := -mod=readonly
 
 .NOTPARALLEL:
 .PHONY: qa fix unit stack keycloak tests flake mutate lint check-tools fmt-check vet tidy-check names vuln hooks \
-	install-betterleaks betterleaks-version allowlists allowlists-proof shared-list ci-form test-map secrets-staged secrets-history
+	install-betterleaks betterleaks-version allowlists allowlists-proof shared-list ci-form test-map workarounds secrets-staged secrets-history
 
-qa: check-tools fmt-check vet lint tidy-check names vuln allowlists allowlists-proof shared-list ci-form test-map tests stack
+qa: check-tools fmt-check vet lint tidy-check names vuln allowlists allowlists-proof shared-list ci-form test-map workarounds tests stack
 
 fix: check-tools
 	$(LINT) fmt
@@ -43,10 +43,13 @@ fix: check-tools
 unit:
 	$(RUNNER) -- $(GO_TEST) -tags database ./...
 
-# The runner as a real process: it starts runs of its own. Its runs may each take 12 minutes on a cold machine
-# (withdb/stack_test.go, runBound), so the test gets 20, inside the CI job's 30.
+# The runner as a real process: it starts runs of its own. derived: the whole test took at most 33 s on CI (x64 and
+# arm64, 2026-12-05); with one wait hanging to the runner's bound (10 minutes, withdb/export_test.go RunnerBound) and
+# the removal after it (2, RemoveBound) that is 12.6 minutes, so 13: a single hung run fails by its own bound, with its
+# output, before go test kills the binary uncleaned. Two waits hanging at once are not covered: go test's kill ends
+# that case.
 stack:
-	$(GO_TEST) -timeout 20m -tags stack ./withdb
+	$(GO_TEST) -timeout 13m -tags stack ./withdb
 
 # The module's Keycloak, started once.
 keycloak:
@@ -139,6 +142,11 @@ ci-form:
 # TESTS.md against the module's tests (docs/test-map.md).
 test-map:
 	go run ./cmd/test-map
+
+# Workaround markers and limits without a basis (docs/workarounds.md). The limit count may shrink, never grow: a raise
+# names the new limit's reason beside it in the same change.
+workarounds:
+	go run ./cmd/workarounds -limits-max 11
 
 # Scans what is staged for the commit being made (the pre-commit hook).
 secrets-staged: allowlists

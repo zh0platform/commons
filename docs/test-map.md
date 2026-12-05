@@ -120,7 +120,10 @@ each have a test row citing the id, and the reason names the fault the second le
 ### README guarantees
 
 The root README's `## Guarantees` entries carry their id in one place, each id once, and name no tests; an entry
-starts at a `- ` line and continues on lines indented by two spaces. The map names their tests:
+starts at a `- ` line and continues on lines indented by two spaces. The map names their tests: an entry line that
+holds `Tests:`, `**Tests**:` or `**Tests:**` outside code spans is a finding at that line, which the comparison prints
+among its own (it does not stop it, and `report` counts it); prose between entries, fences and other sections are not
+read:
 
 ```markdown
 - **trust**: G-1. Reads only. The command changes nothing it reads.
@@ -285,9 +288,9 @@ line, Test, File, level):
 - (1) one id cited by several test rows at one level: `(1, <id>, <level>)`;
 - (2) one id cited at several levels, unless its Kept entry names every one: `(2, <id>)`; rows at levels Kept names
   are marked `kept`;
-- (3) a test row whose two id cells are `—`: `(3, <Test>, <File>)`, the Test empty for a placed file;
+- (3) a test row whose two id cells are `—`: `(3, <Test>, <File>)`, or `(3, <File>)` for a placed file;
 - (4) with a base, a test row whose base version cited an `R-n` that the base's Rules listed and Rules no longer lists:
-  `(4, <Test>, <File>)`;
+  `(4, <Test>, <File>)`, or `(4, <File>)` for a placed file;
 - (5) a specification id no Features entry lists: `(5, <id>)`. Specification ids are the whole ids of the two
   specification files, range members included, of the form `<prefix>-<digits>` with an optional capital letter, whose
   prefix the block's `spec:` line names, else one a Features id that is no `G-n` has before its numbered end

@@ -58,11 +58,11 @@ func openForm(ctx context.Context, client *http.Client, authorization string) er
 		return err
 	}
 	defer func() { _ = response.Body.Close() }()
-	_, _ = io.Copy(io.Discard, response.Body)
+	_, err = io.Copy(io.Discard, response.Body) // read to its end, so the next poll reuses the connection
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("answered %s, want the form", response.Status)
 	}
-	return nil
+	return err
 }
 
 // realmNames are the realms of the folder's JSON files, which Keycloak imports at start.

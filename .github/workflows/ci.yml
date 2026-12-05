@@ -21,6 +21,7 @@ jobs:
   # (.github/actions/scope, the form other repositories call); the job never fails, and an empty answer runs qa.
   scope:
     runs-on: ubuntu-slim
+    # measured 2026-12-05: 19 s at most over 50 runs (median 10 s); 3 minutes fails a hung job fast with ninefold room.
     timeout-minutes: 3
     permissions:
       contents: read
@@ -53,9 +54,11 @@ jobs:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
     # The job runs on the runner itself, not in a job container: the tests start their stacks with Docker Compose and
-    # reach them on the runner's loopback ports. Measured 2026-11-24, cold: 2 m 24 s on amd64, 1 m 50 s on arm64; the
-    # bound leaves room for the stack test's own 20 minutes on a slow machine (Makefile, stack).
-    timeout-minutes: 30
+    # reach them on the runner's loopback ports.
+    # derived 2026-12-05: the job took at most 232 s (n=94, both runners), the stack test at most 33 s of it; a hung
+    # stack run fails by the test's own 13 minutes (Makefile, stack); with twice the rest's 3.3 minutes for a slow
+    # runner that is 19.6, so 20, and the stack's bound still names the failure.
+    timeout-minutes: 20
     steps:
       # A pull request is tested at its head, not GitHub's merge commit: scope compares main's pushed tree with the
       # head's.
@@ -68,5 +71,5 @@ jobs:
           go-version: '1.27.4'
           cache: false
       - run: make install-betterleaks
-      - name: make qa (format, vet, lint, names, allow lists, test map, tests, the runner as a process, govulncheck)
+      - name: make qa (format, vet, lint, names, allow lists, test map, workarounds, tests, the runner as a process, govulncheck)
         run: make qa

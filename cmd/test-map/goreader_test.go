@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/zh0platform/commons/internal/format"
 )
 
 // The rules mirror the Go tool's own (cmd/go/internal/load/test.go: isTest, isTestFunc, checkTestFunc).
@@ -83,12 +85,12 @@ func TestGoTestFiles(t *testing.T) {
 }
 
 func TestGoPlacement(t *testing.T) {
-	lines := []goLine{
-		{level: "unit"},
-		{level: "database", tags: []string{"database"}},
-		{level: "model", tags: []string{"model", "database"}},
-		{level: "protected", tags: []string{"e2e", "protected"}},
-		{level: "race", tags: []string{"race"}},
+	lines := []format.GoLine{
+		{Level: "unit"},
+		{Level: "database", Tags: []string{"database"}},
+		{Level: "model", Tags: []string{"model", "database"}},
+		{Level: "protected", Tags: []string{"e2e", "protected"}},
+		{Level: "race", Tags: []string{"race"}},
 	}
 	cases := []struct {
 		name, path, head, want string
@@ -124,7 +126,7 @@ func TestGoPlacement(t *testing.T) {
 }
 
 func TestGoPlacementOfABrokenConstraint(t *testing.T) {
-	_, err := goLevel([]goLine{{level: "unit"}}, "x/a_test.go", []byte("//go:build database &&\n\npackage p\n"))
+	_, err := goLevel([]format.GoLine{{Level: "unit"}}, "x/a_test.go", []byte("//go:build database &&\n\npackage p\n"))
 	if err == nil || !strings.Contains(err.Error(), "//go:build") {
 		t.Errorf("goLevel(broken constraint) = %v, want the constraint's parse error", err)
 	}

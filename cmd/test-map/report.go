@@ -23,6 +23,14 @@ type reportRow struct {
 
 func (r reportRow) key() rowKey { return rowKey{r.test, r.file} }
 
+// label is the row's report key for a candidate kind: `(kind, Test, File)`, or `(kind, File)` for a placed file.
+func (r reportRow) label(kind int) string {
+	if r.test == "" {
+		return fmt.Sprintf("(%d, %s)", kind, r.file)
+	}
+	return fmt.Sprintf("(%d, %s, %s)", kind, r.test, r.file)
+}
+
 // tree is one side of the report: its map, the test rows that count, and the ids its specification names.
 type tree struct {
 	tests testMap
@@ -87,7 +95,7 @@ func writtenIDs(entry row) []string {
 
 // appendTestRow appends a row that counts at level unless that is a run level: run rows take no part in the report.
 func appendTestRow(rows []reportRow, tests testMap, entry row, level string, ids []string) []reportRow {
-	if tests.runLevels[level] {
+	if tests.RunLevels[level] {
 		return rows
 	}
 	slices.Sort(ids)
@@ -128,7 +136,7 @@ func (t tree) lines(base *baseTree) (critical, candidates []reportLine) {
 	}
 	for _, r := range t.rows {
 		if r.pinsNothing {
-			key := fmt.Sprintf("(3, %s, %s)", r.test, r.file)
+			key := r.label(3)
 			candidates = append(candidates, reportLine{kind: 3, key: key, rows: []reportRow{shown(r, "")}, signature: signature([]reportRow{r}, nil)})
 		}
 	}
@@ -193,7 +201,7 @@ func (t tree) rulesGone(base tree, shown func(reportRow, string) reportRow) []re
 		}
 		if gone != nil {
 			note := "cited " + strings.Join(gone, ", ") + " at the base, which Rules no longer lists"
-			lines = append(lines, reportLine{kind: 4, key: fmt.Sprintf("(4, %s, %s)", r.test, r.file), rows: []reportRow{shown(r, note)}})
+			lines = append(lines, reportLine{kind: 4, key: r.label(4), rows: []reportRow{shown(r, note)}})
 		}
 	}
 	return lines
@@ -215,7 +223,7 @@ func (t tree) unlistedSpecIDs() []string {
 	for _, f := range t.tests.features {
 		listed[f.id] = true
 	}
-	prefixes := slices.Clone(t.tests.specPrefixes)
+	prefixes := slices.Clone(t.tests.SpecPrefixes)
 	if len(prefixes) == 0 {
 		for _, f := range t.tests.features {
 			if parts := featureTail.FindStringSubmatch(f.id); parts != nil && !guaranteeID.MatchString(f.id) {

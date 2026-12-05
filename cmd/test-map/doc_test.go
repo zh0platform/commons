@@ -48,9 +48,9 @@ func repositoryOf(t *testing.T, text string) map[string]string {
 		t.Fatalf("parseMap: %v", findings)
 	}
 	tags := map[string]string{}
-	for _, line := range tests.goLines {
-		if len(line.tags) > 0 {
-			tags[line.level] = "//go:build " + strings.Join(line.tags, " && ") + "\n\n"
+	for _, line := range tests.GoLines {
+		if len(line.Tags) > 0 {
+			tags[line.Level] = "//go:build " + strings.Join(line.Tags, " && ") + "\n\n"
 		}
 	}
 	files := map[string]string{"TESTS.md": text}

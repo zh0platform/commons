@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/zh0platform/commons/internal/gittest"
 )
 
 // fixture is a small repository the check passes: the map, the README, the specification and the tests it names.
@@ -45,7 +47,7 @@ func openFixture(t *testing.T, files map[string]string, untracked ...string) (*o
 	top := t.TempDir()
 	var tracked []string
 	for name, content := range files {
-		writeFile(t, top, name, content)
+		gittest.Write(t, top, name, content)
 		if !slices.Contains(untracked, name) {
 			tracked = append(tracked, name)
 		}
@@ -168,7 +170,7 @@ func TestCheckFindings(t *testing.T) {
 			replace(f, "TESTS.md", "- **FR-002**: Sign out\n", "- **FR-002**: Sign out\n- **G-5** (critical): Gone\n")
 		}, nil, "G-5 is not a README guarantee"},
 		{"a tracked file deleted on disk, named by two rows", func(f map[string]string) {
-			f[".zap/rules.tsv"] = deleted
+			f[".zap/rules.tsv"] = gittest.Deleted
 			addRow(f, "| zap-full | .zap/rules.tsv | scan | — | — |")
 		}, nil,
 			".zap/rules.tsv is not a regular file"},
@@ -227,19 +229,13 @@ func TestCheckRefusesLinksOutOfTheRepository(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := fixture()
-	files["a/link_test.go"] = linkTo + outside
+	files["a/link_test.go"] = gittest.LinkTo + outside
 	findings := runCheck(t, files)
 	if len(findings) != 1 || !strings.Contains(findings[0].message, "a/link_test.go is not a regular file") ||
 		strings.Contains(findings[0].message, "TestSecret") {
 		t.Errorf("check(link out) = %v, want one finding naming the link and nothing from its target", findings)
 	}
 }
-
-const (
-	// deleted and linkTo are fixture contents writeFile turns into a missing file and a symbolic link.
-	deleted = "\x00deleted"
-	linkTo  = "\x00link:"
-)
 
 // printed is a finding as the command prints it, with its row to paste.
 func printed(f finding) string {
@@ -255,4 +251,49 @@ func replace(files map[string]string, name, old, new string) {
 		panic("fixture " + name + " lacks " + old)
 	}
 	files[name] = strings.Replace(files[name], old, new, 1)
+}
+
+// A README guarantee entry that names its tests is a finding at that line, the comparison still runs and reports;
+// prose between entries, fences, code spans and other sections are not read.
+func TestGuaranteeEntryNamingItsTestsIsAFinding(t *testing.T) {
+	files := fixture()
+	replace(files, "README.md", "- **trust**: G-1. Reads only.\n",
+		"- **trust**: G-1. Reads only.\n  Tests: TestB.\n\nProse names Tests: here.\n\n```\n- Tests: x\n```\n")
+	replace(files, "README.md", "- **cleanup**: G-2. Ends what it starts.\n",
+		"- **cleanup**: G-2. Ends **Tests**: `Tests:` what it starts.\n\n## Journeys\n\n| TestE2ESignIn | Tests: |\n")
+	addRow(files, "| TestGone | a/a_test.go | unit | FR-002 | — |")
+	var readme []string
+	gone := false
+	for _, f := range runCheck(t, files) {
+		if f.path == "README.md" {
+			readme = append(readme, f.String())
+		}
+		gone = gone || strings.Contains(f.String(), "TestGone is not a test")
+	}
+	if len(readme) != 2 || !strings.HasPrefix(readme[0], "README.md:6: ") || !strings.HasPrefix(readme[1], "README.md:13: ") || !gone {
+		t.Errorf("README findings = %q, comparison ran = %v; want lines 6 and 13 and the comparison's finding", readme, gone)
+	}
+}
+
+// The README's finding survives a map that stops the comparison: one that is missing or does not read as its format.
+func TestGuaranteeEntryFindingSurvivesAStoppedComparison(t *testing.T) {
+	for name, change := range map[string]func(map[string]string){
+		"missing map":            func(files map[string]string) { delete(files, "TESTS.md") },
+		"map that does not read": func(files map[string]string) { files["TESTS.md"] = "no table\n" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := fixture()
+			replace(files, "README.md", "- **trust**: G-1. Reads only.\n", "- **trust**: G-1. Reads only.\n  Tests: TestB.\n")
+			change(files)
+			var readme []string
+			for _, f := range runCheck(t, files) {
+				if f.path == "README.md" {
+					readme = append(readme, f.String())
+				}
+			}
+			if len(readme) != 1 || !strings.HasPrefix(readme[0], "README.md:6: ") {
+				t.Errorf("README findings = %q, want the one at line 6", readme)
+			}
+		})
+	}
 }

@@ -3,7 +3,8 @@
 // every built feature and README guarantee is covered. The format is in docs/test-map.md.
 //
 // It changes nothing, reads only inside the repository it runs in, and starts only git. It uses the standard
-// library alone, so any repository can run it with go run.
+// library and the module's shared packages alone (internal/repo: the Git calls and exit statuses; internal/format:
+// the Markdown fence rule, the declaration block and its patterns), so any repository can run it with go run.
 package main
 
 import (
@@ -12,14 +13,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
-)
 
-// Exit statuses. workaround: `go run` reports any non-zero status as 1 and prints "exit status 2", so a caller
-// through go run sees only 0 or non-zero; remove when a consumer needs the difference and builds the binary instead.
-const (
-	exitMatches     = 0
-	exitFindings    = 1
-	exitCouldNotRun = 2
+	"github.com/zh0platform/commons/internal/repo"
 )
 
 func main() {
@@ -31,7 +26,7 @@ func main() {
 func run(args []string, stdout, stderr io.Writer) int {
 	report, status := checkReport(args)
 	out := stdout
-	if status == exitCouldNotRun {
+	if status == repo.ExitCouldNotRun {
 		out = stderr
 	}
 	_, _ = io.WriteString(out, report) // nowhere left to report a lost line
@@ -43,16 +38,16 @@ func checkReport(args []string) (string, int) {
 		return overlapReport(args[1:])
 	}
 	if len(args) > 0 {
-		return fmt.Sprintf("test-map: unknown argument %q: run test-map, or test-map report [-base <ref>], in the repository to check\n", args[0]), exitCouldNotRun
+		return fmt.Sprintf("test-map: unknown argument %q: run test-map, or test-map report [-base <ref>], in the repository to check\n", args[0]), repo.ExitCouldNotRun
 	}
 	_, root, tracked, err := openWorkingRepository()
 	if err != nil {
-		return fmt.Sprintf("test-map: %v\n", err), exitCouldNotRun
+		return fmt.Sprintf("test-map: %v\n", err), repo.ExitCouldNotRun
 	}
 	defer func() { _ = root.Close() }() // a folder opened only for reading has nothing to flush
 	findings, rows := check(root, tracked)
 	if len(findings) == 0 {
-		return fmt.Sprintf("TESTS.md matches the repository: %d rows\n", rows), exitMatches
+		return fmt.Sprintf("TESTS.md matches the repository: %d rows\n", rows), repo.ExitClean
 	}
 	var report, missing strings.Builder
 	for _, f := range findings {
@@ -65,7 +60,7 @@ func checkReport(args []string) (string, int) {
 		report.WriteString("\nMissing rows, ready to paste into the Tests table:\n" + missing.String())
 	}
 	report.WriteString("\nfindings: " + strconv.Itoa(len(findings)) + "\n")
-	return report.String(), exitFindings
+	return report.String(), repo.ExitFindings
 }
 
 // overlapReport prints the report of `test-map report [-base <ref>]`: it exits 0 whatever it finds, and 2 when it
@@ -77,9 +72,9 @@ func overlapReport(args []string) (string, int) {
 		if unknown == "-base" && len(args) > 2 {
 			unknown = args[2]
 		}
-		return fmt.Sprintf("test-map: unknown argument %q: run test-map report [-base <ref>]\n", unknown), exitCouldNotRun
+		return fmt.Sprintf("test-map: unknown argument %q: run test-map report [-base <ref>]\n", unknown), repo.ExitCouldNotRun
 	}
-	couldNotRun := func(err error) (string, int) { return fmt.Sprintf("test-map: %v\n", err), exitCouldNotRun }
+	couldNotRun := func(err error) (string, int) { return fmt.Sprintf("test-map: %v\n", err), repo.ExitCouldNotRun }
 	top, root, tracked, err := openWorkingRepository()
 	if err != nil {
 		return couldNotRun(err)
@@ -98,7 +93,7 @@ func overlapReport(args []string) (string, int) {
 			return couldNotRun(err)
 		}
 	}
-	return formatReport(c.tree(), len(c.findings), base), exitMatches
+	return formatReport(c.tree(), len(c.findings), base), repo.ExitClean
 }
 
 // readBase reads the map and the specification of the commit ref names, from Git alone.
@@ -136,18 +131,16 @@ func printedFindings(findings []finding, prefix string) string {
 // openWorkingRepository finds the top of the repository holding the working directory, lists its tracked files and
 // opens a root there, which the caller closes.
 func openWorkingRepository() (top string, root *os.Root, tracked []string, err error) {
-	dir, err := os.Getwd()
+	if top, root, err = repo.Open(); err != nil {
+		return "", nil, nil, err
+	}
+	entries, err := repo.Entries(top)
 	if err != nil {
-		return "", nil, nil, fmt.Errorf("the working directory cannot be read: %w", err)
-	}
-	if top, err = repositoryTop(dir); err != nil {
+		_ = root.Close() // a folder opened only for reading has nothing to flush
 		return "", nil, nil, err
 	}
-	if tracked, err = trackedFiles(top); err != nil {
-		return "", nil, nil, err
-	}
-	if root, err = os.OpenRoot(top); err != nil {
-		return "", nil, nil, fmt.Errorf("the repository's top cannot be opened: %w", err)
+	for _, entry := range entries {
+		tracked = append(tracked, entry.Path)
 	}
 	return top, root, tracked, nil
 }

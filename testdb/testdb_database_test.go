@@ -139,8 +139,7 @@ func TestRelayClosesAConnectionWhoseMessageExceedsTheCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertClosed(t, oversized)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := t.Context()
 	conn, err := plainConnect(relay.Settings(selftest.RuntimeLogin))
 	if err != nil {
 		t.Fatalf("connect through the relay after an oversized message: %v", err)
@@ -238,6 +237,7 @@ func TestRelayCountsCommitsThenStallsWhenArmed(t *testing.T) {
 		t.Fatalf("after two commits and a query: Commits() = %d, %v; want 2", relay.Commits(), err)
 	}
 	relay.StallAfterNextQuery()
+	// derived: the relay never answers, so any deadline shows the client's own failure; half a second keeps it short.
 	stalled, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
 	if _, err := conn.Exec(stalled, "SELECT 1"); !errors.Is(err, context.DeadlineExceeded) {
@@ -309,15 +309,13 @@ func plainConnect(settings testdb.Settings) (*pgx.Conn, error) {
 		return nil, err
 	}
 	config.Password = settings.Password
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	return pgx.ConnectConfig(ctx, config)
+	return pgx.ConnectConfig(context.Background(), config)
 }
 
 func dial(t *testing.T, relay *testdb.Forwarder) net.Conn {
 	t.Helper()
 	settings := relay.Settings(selftest.RuntimeLogin)
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort(settings.Host, strconv.Itoa(settings.Port)), 10*time.Second)
+	conn, err := net.Dial("tcp", net.JoinHostPort(settings.Host, strconv.Itoa(settings.Port)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,12 +323,11 @@ func dial(t *testing.T, relay *testdb.Forwarder) net.Conn {
 	return conn
 }
 
-// assertClosed waits until the relay's side of conn is closed.
+// assertClosed waits until the relay's side of conn is closed; a relay that keeps it open holds the test until go
+// test's -timeout ends it.
 func assertClosed(t *testing.T, conn net.Conn) {
 	t.Helper()
-	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
-	_, err := conn.Read(make([]byte, 1))
-	if timeout, ok := errors.AsType[net.Error](err); err == nil || ok && timeout.Timeout() {
-		t.Errorf("read from the relay = %v, want its end (EOF or reset): the relay kept the connection open", err)
+	if _, err := conn.Read(make([]byte, 1)); err == nil {
+		t.Error("read from the relay = a byte, want its end (EOF or reset)")
 	}
 }

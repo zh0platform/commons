@@ -71,8 +71,8 @@ func TestMapReadsTheFormat(t *testing.T) {
 	if !reflect.DeepEqual(got.rules, map[string]int{"R-1": 40}) {
 		t.Errorf("rules = %v", got.rules)
 	}
-	if !got.runLevels["scan"] || len(got.goLines) != 1 {
-		t.Errorf("declaration = %+v", got.declaration)
+	if !got.RunLevels["scan"] || len(got.GoLines) != 1 {
+		t.Errorf("declaration = %+v", got.Declaration)
 	}
 }
 
@@ -122,7 +122,7 @@ func TestMapFormatFindings(t *testing.T) {
 
 func TestReadmeGuarantees(t *testing.T) {
 	readme := "# x\n\n## Guarantees\n\nProse.\n\n- **trust**: G-1. Reads only.\n  More.\n- **cleanup**: G-2. Ends what it starts.\n\n## Next\n- **x**: G-9. not a guarantee\n"
-	got, findings := parseGuarantees(readme)
+	got, findings, _ := parseGuarantees(readme)
 	if len(findings) != 0 || !reflect.DeepEqual(got, map[string]int{"G-1": 7, "G-2": 9}) {
 		t.Errorf("parseGuarantees = %v, %v", got, findings)
 	}
@@ -130,7 +130,7 @@ func TestReadmeGuarantees(t *testing.T) {
 		"no id":    "## Guarantees\n- **trust**: Reads only.\n",
 		"repeated": "## Guarantees\n- **trust**: G-1. a\n- **cleanup**: G-1. b\n",
 	} {
-		if _, findings := parseGuarantees(text); len(findings) != 1 {
+		if _, findings, _ := parseGuarantees(text); len(findings) != 1 {
 			t.Errorf("parseGuarantees(%s) = %v, want one finding", name, findings)
 		}
 	}

@@ -67,25 +67,23 @@ const (
 const (
 	// placeholder starts every variable the embedded Compose files read; the product's Variables replace it.
 	placeholder = "WITHDB_"
-	// startBound covers bringing the services up on a cold machine. Measured 2026-11-23: downloading the arm64 images
-	// takes 35 s (Keycloak, 264 MB) and 28 s (PostgreSQL, 167 MB) one layer after another, a cold Keycloak start about
-	// a minute; with extraction about 3 minutes, so 8 leaves more than twice that. Warm: about 3 s, 36 s with Keycloak.
-	startBound = 8 * time.Minute
-	// healthWait is Compose's own wait for the services' health, inside startBound: a cold Keycloak takes about a
-	// minute to be healthy (36 s warm on the CI host), so 4 minutes. Both bounds already held a product's browser runs,
-	// which brought up the same Chromium image beside PostgreSQL and Keycloak through the product's own file.
-	healthWait = "240"
-	// provisionBound covers creating the logins, the template and the schema: under a second measured, a minute for a
-	// loaded host.
-	provisionBound = time.Minute
-	// formsBound covers opening every realm's login form once, Keycloak's first answers to
-	// them: 0.3 s measured for two realms on a warm machine (2026-11-29), a minute for a loaded host.
-	formsBound = time.Minute
-	// removeBound is the fresh bound of the removal, whatever ended the run: removing a project measured 2 to 3 s,
-	// with the browser stack's built images under 10 s; 2 minutes for a loaded daemon.
+	// setupBound covers the whole setup: the leftovers listing, bringing the services up with Compose's health wait,
+	// reading the ports, provisioning and the realms' first login forms. It ends a setup hanging on Docker, PostgreSQL or
+	// Keycloak inside the runner, so the removal still runs on a shared host. derived 2026-12-05: the per-step maxima of
+	// two stacks setting up at once from cold images add up to 66 s on GitHub's x64 runners and 52 s on arm64 (n=6 each,
+	// `up` 59 s and 46 s of it), the whole setup at most 18 s on the Mini with warm images (n=6); the slowest cold start
+	// seen, arm64 images pulled one layer after another, took about 3 minutes (2026-11-23). 8 minutes is 2.5 times that,
+	// for a loaded host; a longer bound only delays the failure of a hung setup.
+	setupBound = 8 * time.Minute
+	// pipeWait is how long a Docker call's pipes stay open after the call ended: it bounds a wait on a process outside this
+	// one that can hang, the Compose plugin, which no outer bound ends (the setup's and the removal's end the call, not the
+	// plugin). derived 2026-12-05: pipes close within milliseconds of a call's end when no child holds them; 2 seconds ends
+	// only a held pipe, and the output read before it is kept.
+	pipeWait = 2 * time.Second
+	// removeBound is the fresh bound of the removal, whatever ended the run; the logs printed before it share it. derived
+	// 2026-12-05: `compose down` took at most 2.1 s (n=18, GitHub runners; 1.6 s on the Mini, n=6), with the browser
+	// stack's built images under 10 s (2026-11-23); 2 minutes is 12 times the latter, for a loaded daemon.
 	removeBound = 2 * time.Minute
-	// callBound covers a Compose call that only reads (port, ls, logs): measured well under a second.
-	callBound = 30 * time.Second
 )
 
 // PublishedHostVariable names the host at which a process in a container beside the stack reaches the stack's
@@ -216,13 +214,15 @@ func startStack(p Product) (*stack, error) {
 	s.signals = make(chan os.Signal, 1)
 	signal.Notify(s.signals, os.Interrupt, syscall.SIGTERM)
 	go s.watch()
-	reportLeftovers(s.stop, p, s.base)
+	setup, endSetup := context.WithTimeout(s.stop, setupBound)
+	defer endSetup()
+	reportLeftovers(setup, p, s.base)
 	// The folder is this run's only once it made it: a failure here leaves nothing to remove, and nothing is removed.
 	if err := os.Mkdir(s.folder, 0o700); err != nil {
 		s.stopSignals()
 		return nil, fmt.Errorf("setup failed: %w", err)
 	}
-	if err := s.start(); err != nil {
+	if err := s.start(setup); err != nil {
 		if removeErr := s.remove(!p.Quiet); removeErr != nil {
 			err = errors.Join(err, removeErr)
 		}
@@ -232,50 +232,43 @@ func startStack(p Product) (*stack, error) {
 	return s, nil
 }
 
-func (s *stack) start() error {
+func (s *stack) start(ctx context.Context) error {
 	server, err := s.writeFiles()
 	if err != nil {
 		return fmt.Errorf("setup failed: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(s.stop, startBound)
-	defer cancel()
 	up := []string{}
 	for _, file := range s.files {
 		up = append(up, "--file", file)
 	}
-	up = append(up, "up", "--detach", "--wait", "--wait-timeout", healthWait)
+	up = append(up, "up", "--detach", "--wait")
 	if _, err := s.compose(ctx, up...); err != nil {
-		return s.setupError("bringing up", startBound, err)
+		return s.setupError("bringing up", err)
 	}
-	host, port, err := s.published(postgresService, postgresPort)
+	host, port, err := s.published(ctx, postgresService, postgresPort)
 	if err != nil {
-		return s.setupError("reading a port", callBound, err)
+		return s.setupError("reading a port", err)
 	}
 	server.Host, server.Port = host, port
-	// A bound of its own, not what is left of the start's, so an expired one is named truthfully.
-	provisionCtx, cancelProvision := context.WithTimeout(s.stop, provisionBound)
-	defer cancelProvision()
-	if err := testdb.Provision(provisionCtx, s.product.Product, server); err != nil {
-		return s.setupError("provisioning", provisionBound, err)
+	if err := testdb.Provision(ctx, s.product.Product, server); err != nil {
+		return s.setupError("provisioning", err)
 	}
 	s.commandEnv = s.product.ServerEnviron(server)
 	if s.product.Realms != "" {
-		host, port, err := s.published(keycloakService, keycloakPort)
+		host, port, err := s.published(ctx, keycloakService, keycloakPort)
 		if err != nil {
-			return s.setupError("reading a port", callBound, err)
+			return s.setupError("reading a port", err)
 		}
 		address := "https://" + net.JoinHostPort(host, port)
-		formsCtx, cancelForms := context.WithTimeout(s.stop, formsBound)
-		defer cancelForms()
-		if err := openLoginForms(formsCtx, address, server.CA, s.product.Realms); err != nil {
-			return s.setupError("opening the realms' login forms", formsBound, err)
+		if err := openLoginForms(ctx, address, server.CA, s.product.Realms); err != nil {
+			return s.setupError("opening the realms' login forms", err)
 		}
 		s.commandEnv = append(s.commandEnv, keycloakURL.in(s.product)+"="+address, keycloakCA.in(s.product)+"="+server.CA)
 	}
 	if s.product.Browser {
-		host, port, err := s.published(chromeService, chromePort)
+		host, port, err := s.published(ctx, chromeService, chromePort)
 		if err != nil {
-			return s.setupError("reading a port", callBound, err)
+			return s.setupError("reading a port", err)
 		}
 		s.commandEnv = append(s.commandEnv, devTools.in(s.product)+"="+net.JoinHostPort(host, port))
 	}
@@ -285,19 +278,19 @@ func (s *stack) start() error {
 		s.commandEnv = append(s.commandEnv,
 			"COMPOSE_PROJECT_NAME="+s.name, "COMPOSE_FILE="+strings.Join(s.files, string(os.PathListSeparator)))
 	}
-	if s.stop.Err() != nil {
-		return errStopped
+	if err := ctx.Err(); err != nil {
+		return s.setupError("handing over to the command", err)
 	}
 	return nil
 }
 
-// setupError names the failed step, or the signal or the step's bound that ended it.
-func (s *stack) setupError(step string, bound time.Duration, err error) error {
+// setupError names the failed step, or the signal or the setup's bound that ended it.
+func (s *stack) setupError(step string, err error) error {
 	switch {
 	case s.stop.Err() != nil:
 		return errStopped
 	case errors.Is(err, context.DeadlineExceeded):
-		return fmt.Errorf("setup failed: %s: no answer within %v: %w", step, bound, err)
+		return fmt.Errorf("setup failed: %s: the setup took longer than %v: %w", step, setupBound, err)
 	}
 	return fmt.Errorf("setup failed: %s: %w", step, err)
 }
@@ -442,9 +435,7 @@ func publicKeyPin(certPEM string) (string, error) {
 }
 
 // published is the host and port at which this process reaches a service's container port (Published).
-func (s *stack) published(service, port string) (string, string, error) {
-	ctx, cancel := context.WithTimeout(s.stop, callBound)
-	defer cancel()
+func (s *stack) published(ctx context.Context, service, port string) (string, string, error) {
 	answer, err := s.compose(ctx, "port", service, port)
 	if err != nil {
 		return "", "", fmt.Errorf("compose port %s: %w", service, err)
@@ -503,9 +494,7 @@ func (s *stack) remove(withLogs bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), removeBound)
 	defer cancel()
 	if withLogs {
-		logsCtx, cancelLogs := context.WithTimeout(ctx, callBound)
-		logs, _ := s.compose(logsCtx, "logs", "--no-color")
-		cancelLogs()
+		logs, _ := s.compose(ctx, "logs", "--no-color")
 		_, _ = os.Stderr.Write(logs)
 	}
 	// The folder goes only once the project is gone: it is what the next start finds a leftover by.
@@ -536,9 +525,17 @@ func quoted(path string) string {
 	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
 }
 
+// command is a call bound to ctx that gives up its output pipes pipeWait after it ended: docker runs Compose as a
+// plugin, a child that can keep them after docker is killed, and Wait would wait for it.
+func command(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = pipeWait
+	return cmd
+}
+
 // compose runs one Compose command on the project, from the product's root, in the run's Compose environment.
 func (s *stack) compose(ctx context.Context, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "docker", append([]string{"compose", "--project-name", s.name}, args...)...)
+	cmd := command(ctx, "docker", append([]string{"compose", "--project-name", s.name}, args...)...)
 	cmd.Dir, cmd.Env, cmd.Stderr = s.product.Root, slices.Concat(s.base, s.composeEnv), os.Stderr
 	output, err := cmd.Output()
 	if err != nil && ctx.Err() != nil {

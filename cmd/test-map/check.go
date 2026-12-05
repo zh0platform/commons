@@ -19,6 +19,16 @@ const mapFile = "TESTS.md"
 // specFiles are where a Features id that is no guarantee must be named, whichever of them Git tracks.
 var specFiles = []string{"spec/REQUIREMENTS.md", "spec/SPEC.md"}
 
+// finding is one difference between the map and the repository: where it is (a map line, or a path) and what to
+// change.
+type finding struct {
+	line    int
+	path    string
+	message string
+	// row is the missing row, ready to paste, when the finding is one.
+	row string
+}
+
 // String gives the finding as it is printed: the map line, or the path and line, then what to change.
 func (f finding) String() string {
 	place := f.path
@@ -113,31 +123,35 @@ func compare(root *os.Root, tracked []string) (*comparison, []finding) {
 	for _, file := range tracked {
 		repo.tracked[file] = true
 	}
-	if !repo.tracked[mapFile] {
-		if repo.onDisk(mapFile) {
-			return nil, []finding{{path: mapFile, message: "TESTS.md is not in Git: stage it with git add"}}
-		}
-		return nil, []finding{{path: mapFile, message: "no TESTS.md at the repository's top: write one (docs/test-map.md in commons)"}}
-	}
-	text, problem := repo.read(mapFile)
-	if problem != nil {
-		return nil, []finding{*problem}
-	}
-	tests, findings := parseMap(text)
 	guarantees := map[string]int{}
+	var findings, parts []finding // parts are no format error: they are reported whether the comparison runs or not
 	if repo.tracked["README.md"] {
 		readme, problem := repo.read("README.md")
 		if problem != nil {
-			return nil, append(findings, *problem)
+			findings = append(findings, *problem)
+		} else {
+			guarantees, findings, parts = parseGuarantees(readme)
 		}
-		var more []finding
-		guarantees, more = parseGuarantees(readme)
-		findings = append(findings, more...)
 	}
-	if len(findings) > 0 {
-		return nil, findings
+	if !repo.tracked[mapFile] {
+		message := "no TESTS.md at the repository's top: write one (docs/test-map.md in commons)"
+		if repo.onDisk(mapFile) {
+			message = "TESTS.md is not in Git: stage it with git add"
+		}
+		return nil, append(append(findings, finding{path: mapFile, message: message}), parts...)
+	}
+	text, problem := repo.read(mapFile)
+	if problem != nil {
+		return nil, append(append(findings, *problem), parts...)
+	}
+	tests, more := parseMap(text)
+	if findings = append(more, findings...); len(findings) > 0 {
+		return nil, append(findings, parts...)
 	}
 	c := &comparison{repo: repo, tests: tests, guarantees: guarantees, claims: map[string]claim{}, cited: map[string][]string{}}
+	for _, part := range parts {
+		c.add(part)
+	}
 	c.readGoFiles(tracked)
 	c.placeFiles(tracked)
 	for _, entry := range tests.rows {
@@ -160,7 +174,7 @@ func (c *comparison) readGoFiles(tracked []string) {
 			files = append(files, file)
 		}
 	}
-	if len(files) > 0 && len(c.tests.goLines) == 0 {
+	if len(files) > 0 && len(c.tests.GoLines) == 0 {
 		c.add(finding{line: 1, message: fmt.Sprintf("%d Go test files are tracked and the block has no go line: add `go <level>: <tags>` lines, the untagged one first", len(files))})
 		for _, file := range files {
 			c.claims[file] = claim{reported: true}
@@ -188,7 +202,7 @@ func (c *comparison) readGoFile(file string) claim {
 	if len(tests) == 0 {
 		return claim{by: byGoReader}
 	}
-	level, err := goLevel(c.tests.goLines, file, []byte(src))
+	level, err := goLevel(c.tests.GoLines, file, []byte(src))
 	switch {
 	case err != nil:
 		c.add(finding{path: file, message: fmt.Sprintf("its build constraint does not parse: %v", err)})
@@ -224,7 +238,7 @@ func buildConstraint(src string) string {
 }
 
 func (c *comparison) placeFiles(tracked []string) {
-	placed, findings := placeFiles(c.tests.fileLines, tracked)
+	placed, findings := placeFiles(c.tests.FileLines, tracked)
 	c.findings = append(c.findings, findings...)
 	// The only finding placeFiles makes about a file it places is that two levels place it; its rows count as written.
 	twice := map[string]bool{}
@@ -277,10 +291,10 @@ func (c *comparison) rowLevel(entry row) (string, bool) {
 		c.add(finding{line: entry.line, message: fmt.Sprintf("%s is not in Git: stage it with git add", file)})
 	case !c.repo.tracked[file]:
 		c.add(finding{line: entry.line, message: fmt.Sprintf("%s is not in Git and not on disk: the file was removed; remove the row", file)})
-	case !c.tests.runLevels[entry.level]:
+	case !c.tests.RunLevels[entry.level]:
 		runLevels := "the block names none"
-		if len(c.tests.runLevels) > 0 {
-			runLevels = "run levels: " + strings.Join(slices.Sorted(maps.Keys(c.tests.runLevels)), ", ")
+		if len(c.tests.RunLevels) > 0 {
+			runLevels = "run levels: " + strings.Join(slices.Sorted(maps.Keys(c.tests.RunLevels)), ", ")
 		}
 		c.add(finding{line: entry.line, message: fmt.Sprintf("no line places %s and %s is no run level (%s): add a files line for it, fix the level, or remove the row", file, entry.level, runLevels)})
 	case entry.test == "":
@@ -457,7 +471,7 @@ func (c *comparison) checkCovered(id string, critical bool, at finding) {
 	switch {
 	case len(cites) == 0:
 		at.message = fmt.Sprintf("%s has no row: map the test that proves it", id)
-	case critical && !slices.ContainsFunc(cites, func(level string) bool { return !c.tests.runLevels[level] }):
+	case critical && !slices.ContainsFunc(cites, func(level string) bool { return !c.tests.RunLevels[level] }):
 		at.message = fmt.Sprintf("%s is critical and only run rows cite it: map a test that proves it", id)
 	default:
 		return
@@ -506,7 +520,7 @@ func (c *comparison) keptProblem(entry keptEntry) string {
 		return fmt.Sprintf("%s: a Kept entry names two distinct levels", entry.id)
 	}
 	for _, level := range levels {
-		if c.tests.runLevels[level] {
+		if c.tests.RunLevels[level] {
 			return fmt.Sprintf("%s: %s is a run level; Kept names test levels only", entry.id, level)
 		}
 		if !slices.Contains(c.cited[entry.id], level) {

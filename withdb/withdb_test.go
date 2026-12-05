@@ -1,11 +1,19 @@
 package withdb_test
 
 import (
+	"context"
+	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/zh0platform/commons/internal/selftest"
 	"github.com/zh0platform/commons/testdb"
@@ -111,5 +119,59 @@ func TestPublishedAddressFollowsTheNamedHost(t *testing.T) {
 		if got := withdb.Published(c.address); got != c.want {
 			t.Errorf("with %s=%q, Published(%q) = %q, want %q", withdb.PublishedHostVariable, c.host, c.address, got, c.want)
 		}
+	}
+}
+
+// A login form whose answer breaks off is not opened: the realm's first form is not ready (G-7).
+func TestAFormThatBreaksOffIsNotOpened(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		_, _ = io.WriteString(w, "<html>")
+		controller := http.NewResponseController(w)
+		_ = controller.Flush() // the answer starts, then breaks off
+		connection, _, err := controller.Hijack()
+		if err == nil {
+			_ = connection.Close()
+		}
+	}))
+	t.Cleanup(server.Close)
+	if err := withdb.OpenForm(t.Context(), server.Client(), server.URL); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("openForm(an answer that breaks off) = %v, want its read error", err)
+	}
+}
+
+// A Docker call the context ended returns although a child of it still holds its output, as Compose, run by docker
+// as a plugin, can: Wait gives the pipe up after PipeWait.
+func TestACallEndsAlthoughAChildHoldsItsOutput(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "child")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cmd := withdb.Command(ctx, "sh", "-c", `sleep 60 & echo $! > "$1"; wait`, "sh", pidFile)
+	t.Cleanup(func() {
+		if pid, err := os.ReadFile(pidFile); err == nil {
+			if child, err := strconv.Atoi(strings.TrimSpace(string(pid))); err == nil {
+				_ = syscall.Kill(child, syscall.SIGKILL)
+			}
+		}
+	})
+	ended := make(chan error, 1)
+	go func() {
+		_, err := cmd.Output()
+		ended <- err
+	}()
+	poll := time.NewTicker(10 * time.Millisecond)
+	defer poll.Stop()
+	for pid, _ := os.ReadFile(pidFile); !strings.HasSuffix(string(pid), "\n"); pid, _ = os.ReadFile(pidFile) {
+		select { // the child holds the output once the shell wrote its pid
+		case <-poll.C:
+		case err := <-ended:
+			t.Fatalf("the call ended before its child started: %v", err)
+		}
+	}
+	cancel()
+	start := time.Now()
+	err := <-ended
+	if took := time.Since(start); err == nil || took > withdb.PipeWait+10*time.Second {
+		t.Errorf("a call whose child holds its output returned %v after %v, want an error after about %v", err, took, withdb.PipeWait)
 	}
 }

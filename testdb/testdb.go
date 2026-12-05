@@ -226,8 +226,8 @@ func newNamed(t testing.TB, p Product, prefix string) *Database {
 	raw := make([]byte, 8)
 	_, _ = rand.Read(raw)
 	d := &Database{Name: prefix + hex.EncodeToString(raw), product: p, server: s}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
+	// The server's calls have go test's -timeout as their bound, as every call of the test does.
+	ctx := t.Context()
 	conn, err := connect(ctx, s, admin, s.AdminPassword, "postgres")
 	if err != nil {
 		t.Fatalf("test database server: %v", err)
@@ -250,8 +250,7 @@ func newNamed(t testing.TB, p Product, prefix string) *Database {
 }
 
 func (d *Database) drop(t testing.TB) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
+	ctx := context.Background() // a cleanup runs after the test's context ended
 	conn, err := connect(ctx, d.server, admin, d.server.AdminPassword, "postgres")
 	if err != nil {
 		t.Errorf("drop %s: %v", d.Name, err)
@@ -269,8 +268,7 @@ func (d *Database) drop(t testing.TB) {
 // copy is dropped when the test ends.
 func (d *Database) RestoreLikeInfra(t testing.TB, logins ...string) *Database {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
+	ctx := t.Context()
 	conn, err := connect(ctx, d.server, admin, d.server.AdminPassword, "postgres")
 	if err != nil {
 		t.Fatal(err)
@@ -358,9 +356,7 @@ func (d *Database) Admin(t testing.TB) *pgx.Conn {
 // Connect opens a direct connection as any login, closed when the test ends.
 func (d *Database) Connect(t testing.TB, login, password string) *pgx.Conn {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	conn, err := connect(ctx, d.server, login, password, d.Name)
+	conn, err := connect(t.Context(), d.server, login, password, d.Name)
 	if err != nil {
 		t.Fatalf("connect %s: %v", login, err)
 	}

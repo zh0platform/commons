@@ -1,0 +1,107 @@
+package repo
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/zh0platform/commons/internal/gittest"
+)
+
+func TestGitListsTrackedFilesFromTheTop(t *testing.T) {
+	top := gittest.New(t)
+	gittest.Write(t, top, "a b/x_test.go", "package x\n")
+	gittest.Write(t, top, "sub/y.sh", "")
+	gittest.Write(t, top, "sub/untracked.sh", "")
+	gittest.Git(t, top, "add", "a b/x_test.go", "sub/y.sh")
+
+	found, err := Top(filepath.Join(top, "sub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := Entries(found)
+	if want := []Entry{{"a b/x_test.go", "100644"}, {"sub/y.sh", "100644"}}; err != nil || !slices.Equal(entries, want) {
+		t.Errorf("Entries = %v, %v, want %v", entries, err, want)
+	}
+}
+
+func TestEntriesCarryTheIndexModeOfEachPathOnce(t *testing.T) {
+	top := gittest.New(t)
+	gittest.Write(t, top, "a.sh", "one\n")
+	gittest.Write(t, top, "link.sh", gittest.LinkTo+"a.sh")
+	gittest.Git(t, top, "add", "a.sh", "link.sh")
+	blob := strings.TrimSpace(gittest.Git(t, top, "hash-object", "-w", "a.sh"))
+	gittest.Git(t, top, "update-index", "--add", "--cacheinfo", "160000,"+blob+",sub")
+	for stage := 1; stage <= 2; stage++ {
+		command := exec.Command("git", "update-index", "--index-info")
+		command.Dir, command.Stdin = top, strings.NewReader("100644 "+blob+" "+string(rune('0'+stage))+"\tc.sh\n")
+		if out, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("git update-index: %v\n%s", err, out)
+		}
+	}
+	entries, err := Entries(top)
+	want := []Entry{{"a.sh", "100644"}, {"c.sh", "100644"}, {"link.sh", "120000"}, {"sub", "160000"}}
+	if err != nil || !slices.Equal(entries, want) {
+		t.Errorf("Entries = %v, %v, want %v", entries, err, want)
+	}
+}
+
+func TestReadTextFollowsNoLinkAndOpensOnlyRegularFiles(t *testing.T) {
+	top := t.TempDir()
+	gittest.Write(t, top, "dir/a.txt", "text\n")
+	gittest.Write(t, top, "link.txt", gittest.LinkTo+"dir/a.txt")
+	gittest.Write(t, top, "linked", gittest.LinkTo+"dir")
+	if err := syscall.Mkfifo(filepath.Join(top, "pipe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(top)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	if text, err := ReadText(root, "dir/a.txt"); text != "text\n" || err != nil {
+		t.Errorf("ReadText(dir/a.txt) = %q, %v, want its text", text, err)
+	}
+	for _, name := range []string{"link.txt", "linked/a.txt", "pipe", "dir"} {
+		if _, err := ReadText(root, name); !errors.Is(err, ErrSkipped) {
+			t.Errorf("ReadText(%s) = %v, want ErrSkipped", name, err)
+		}
+	}
+	for _, name := range []string{"gone.txt", "dir/a.txt/b.go"} { // the second's folder is a file now
+		if _, err := ReadText(root, name); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("ReadText(%s) = %v, want a missing file", name, err)
+		}
+	}
+}
+
+func TestReadTextStopsAtANulByteInTheProbe(t *testing.T) {
+	top := t.TempDir()
+	late := strings.Repeat("x", binaryProbe) + "\x00"
+	gittest.Write(t, top, "binary", "x\x00"+strings.Repeat("x", binaryProbe))
+	gittest.Write(t, top, "late", late)
+	root, err := os.OpenRoot(top)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	if _, err := ReadText(root, "binary"); !errors.Is(err, ErrBinary) {
+		t.Errorf("ReadText(binary) = %v, want ErrBinary", err)
+	}
+	if text, err := ReadText(root, "late"); text != late || err != nil {
+		t.Errorf("ReadText(late) = %d bytes, %v, want all %d: the NUL lies past the probe", len(text), err, len(late))
+	}
+}
+
+// A failed command's error is one line, however many lines it wrote on standard error (G-15).
+func TestGitErrorIsOneLine(t *testing.T) {
+	_, err := Git(exec.Command("sh", "-c", "printf 'fatal: one\\r\\nhint: two\\n' >&2; exit 1"))
+	if err == nil || err.Error() != "git -c: fatal: one hint: two" {
+		t.Errorf("Git(two lines on stderr) = %q, want them on one line", err)
+	}
+}

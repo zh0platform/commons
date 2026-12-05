@@ -2,65 +2,29 @@ package main
 
 import (
 	"fmt"
-	"maps"
 	"slices"
+
+	"github.com/zh0platform/commons/internal/format"
 )
 
-// placeFiles gives each tracked file the level its `files` lines place it at: the files a level's patterns match,
-// minus those its excludes match. A line judged as a whole that matches nothing, an exclude that removes nothing, a
-// file two levels claim and a Go test file a pattern claims are findings.
-func placeFiles(lines []fileLine, tracked []string) (map[string]string, []finding) {
+// placeFiles gives each tracked file the level its `files` lines place it at (format.Levels). A line judged as a
+// whole that matches nothing, an exclude that removes nothing, a file two levels claim and a Go test file a pattern
+// claims are findings.
+func placeFiles(lines []format.FileLine, tracked []string) (map[string]string, []finding) {
 	var findings []finding
-	matchedBy := map[int][]string{}
-	for index, line := range lines {
-		for _, file := range tracked {
-			if line.pattern.matches(file) {
-				matchedBy[index] = append(matchedBy[index], file)
-			}
+	for _, line := range lines {
+		if !line.Exclude && !slices.ContainsFunc(tracked, line.Pattern.Matches) {
+			findings = append(findings, finding{line: line.Line, message: fmt.Sprintf("%s places no tracked file: fix the pattern, or remove the line", line.Text)})
 		}
-		if !line.exclude && len(matchedBy[index]) == 0 {
-			findings = append(findings, finding{line: line.line, message: fmt.Sprintf("%s places no tracked file: fix the pattern, or remove the line", line.text)})
-		}
-	}
-	levelFiles := map[string]map[string]bool{}
-	for index, line := range lines {
-		if line.exclude {
-			continue
-		}
-		if levelFiles[line.level] == nil {
-			levelFiles[line.level] = map[string]bool{}
-		}
-		for _, file := range matchedBy[index] {
-			levelFiles[line.level][file] = true
-		}
-	}
-	// Every exclude is judged against its level's positive matches, so their order does not matter.
-	excluded := map[string]map[string]bool{}
-	for index, line := range lines {
-		if !line.exclude {
-			continue
-		}
-		if excluded[line.level] == nil {
-			excluded[line.level] = map[string]bool{}
-		}
-		removes := false
-		for _, file := range matchedBy[index] {
-			if levelFiles[line.level][file] {
-				excluded[line.level][file], removes = true, true
-			}
-		}
-		if !removes {
-			findings = append(findings, finding{line: line.line, message: fmt.Sprintf("!%s removes nothing from level %s: remove the exclude", line.text, line.level)})
-		}
-	}
-	for level, files := range excluded {
-		for file := range files {
-			delete(levelFiles[level], file)
+		// Every exclude is judged against its level's positive matches, so their order does not matter.
+		removes := func(file string) bool { return line.Pattern.Matches(file) && matchedAt(lines, line.Level, file) }
+		if line.Exclude && !slices.ContainsFunc(tracked, removes) {
+			findings = append(findings, finding{line: line.Line, message: fmt.Sprintf("!%s removes nothing from level %s: remove the exclude", line.Text, line.Level)})
 		}
 	}
 	placed := map[string]string{}
-	for _, level := range slices.Sorted(maps.Keys(levelFiles)) {
-		for file := range levelFiles[level] {
+	for _, file := range tracked {
+		for _, level := range format.Levels(lines, file) {
 			switch earlier, taken := placed[file]; {
 			case isGoTestFile(file):
 				findings = append(findings, finding{path: file, message: fmt.Sprintf("%s is a Go test file: the Go reader places it by its build constraint; exclude it from level %s", file, level)})
@@ -72,4 +36,11 @@ func placeFiles(lines []fileLine, tracked []string) (map[string]string, []findin
 		}
 	}
 	return placed, findings
+}
+
+// matchedAt reports whether one of level's patterns, not its excludes, matches file.
+func matchedAt(lines []format.FileLine, level, file string) bool {
+	return slices.ContainsFunc(lines, func(line format.FileLine) bool {
+		return !line.Exclude && line.Level == level && line.Pattern.Matches(file)
+	})
 }

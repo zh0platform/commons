@@ -1,4 +1,4 @@
-package main
+package format
 
 import (
 	"errors"
@@ -11,18 +11,18 @@ import (
 // three groups of four.
 const maxExpansions = 64
 
-// pattern is one `files` line's pattern: its brace alternatives expanded, each split into path segments.
-type pattern [][]string
+// Pattern is one `files` line's Pattern: its brace alternatives expanded, each split into path segments.
+type Pattern [][]string
 
-// compilePattern reads a pattern of the test map's declaration block. `*` and `?` stay inside one path segment;
+// CompilePattern reads a pattern of the test map's declaration block. `*` and `?` stay inside one path segment;
 // `**` is a whole segment and stands for zero or more folders before further segments, or for everything below
 // (at least one segment) as the last one; `{a,b}` offers alternatives; every other character is literal.
-func compilePattern(text string) (pattern, error) {
+func CompilePattern(text string) (Pattern, error) {
 	expanded, err := expandBraces(text)
 	if err != nil {
 		return nil, err
 	}
-	compiled := make(pattern, 0, len(expanded))
+	compiled := make(Pattern, 0, len(expanded))
 	for _, alternative := range expanded {
 		segments, err := splitSegments(alternative)
 		if err != nil {
@@ -88,8 +88,8 @@ func splitSegments(path string) ([]string, error) {
 	return segments, nil
 }
 
-// matches reports whether a tracked path, as Git lists it, matches any alternative of the pattern.
-func (p pattern) matches(path string) bool {
+// Matches reports whether a tracked path, as Git lists it, Matches any alternative of the pattern.
+func (p Pattern) Matches(path string) bool {
 	parts := strings.Split(path, "/")
 	for _, segments := range p {
 		if matchSegments(segments, parts) {
