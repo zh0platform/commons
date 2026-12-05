@@ -34,6 +34,10 @@ the module, and every product syncing `scripts/` runs `make sync-scripts`):
   `go test -timeout`.
 - `scripts/install-release.sh`: one download attempt is bound (120 s) and retried; the connect bound and the bound on
   all retries are gone, the job's `timeout-minutes` ends them.
+- The reusable `dependabot-group-merge.yml`: its job's `timeout-minutes` is 40, no longer 10, derived for the 100 pull
+  requests it lists; a caller's run bills only the minutes it takes.
+- docs/ci.md: each `timeout-minutes` a product copies needs its own `measured:` or `derived:` note from its own runs;
+  `workarounds` fails on one without.
 
 ## v0.11.0
 
