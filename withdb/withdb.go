@@ -67,24 +67,30 @@ const (
 const (
 	// placeholder starts every variable the embedded Compose files read; the product's Variables replace it.
 	placeholder = "WITHDB_"
-	// startBound covers bringing the services up on a cold machine. Measured 2026-11-23: downloading the arm64 images
-	// takes 35 s (Keycloak, 264 MB) and 28 s (PostgreSQL, 167 MB) one layer after another, a cold Keycloak start about
-	// a minute; with extraction about 3 minutes, so 8 leaves more than twice that. Warm: about 3 s, 36 s with Keycloak.
+	// startBound covers bringing the services up on a cold machine. derived 2026-12-05: two stacks starting at once
+	// from cold images took at most 59 s on GitHub's x64 runners and 46 s on arm64 (n=6 each); the slowest cold start
+	// seen, arm64 images pulled one layer after another with extraction, about 3 minutes (2026-11-23). 8 minutes is
+	// that times 2.7, for a loaded host.
 	startBound = 8 * time.Minute
-	// healthWait is Compose's own wait for the services' health, inside startBound: a cold Keycloak takes about a
-	// minute to be healthy (36 s warm on the CI host), so 4 minutes. Both bounds already held a product's browser runs,
-	// which brought up the same Chromium image beside PostgreSQL and Keycloak through the product's own file.
+	// healthWait is Compose's own wait for the services' health, inside startBound. derived 2026-12-05: the whole cold
+	// `up`, pulls included, took at most 59 s (startBound's runs); 240 s is 4 times that. Both bounds held a product's
+	// browser runs, which brought up the same Chromium image beside PostgreSQL and Keycloak.
 	healthWait = "240"
-	// provisionBound covers creating the logins, the template and the schema: under a second measured, a minute for a
-	// loaded host.
+	// provisionBound covers creating the logins, the template and the schema. derived 2026-12-05: at most 0.11 s for
+	// the test product (n=18, GitHub runners); a minute leaves a product's larger schema and a loaded host room, and
+	// only delays the failure of a hung setup.
 	provisionBound = time.Minute
-	// formsBound covers opening every realm's login form once, Keycloak's first answers to
-	// them: 0.3 s measured for two realms on a warm machine (2026-11-29), a minute for a loaded host.
+	// formsBound covers opening every realm's login form once, Keycloak's first answers to them. derived 2026-12-05:
+	// at most 1.5 s for two realms cold (n=18, GitHub runners); a minute is 40 times that, for a loaded host where the
+	// first answers wait on Keycloak's warm-up.
 	formsBound = time.Minute
-	// removeBound is the fresh bound of the removal, whatever ended the run: removing a project measured 2 to 3 s,
-	// with the browser stack's built images under 10 s; 2 minutes for a loaded daemon.
+	// removeBound is the fresh bound of the removal, whatever ended the run. derived 2026-12-05: `compose down` took
+	// at most 2.1 s (n=18, GitHub runners), with the browser stack's built images under 10 s (2026-11-23); 2 minutes is
+	// 12 times the latter, for a loaded daemon.
 	removeBound = 2 * time.Minute
-	// callBound covers a Compose call that only reads (port, ls, logs): measured well under a second.
+	// callBound covers a Compose call that only reads (port, ls, logs). derived 2026-12-05: at most 4.4 s, the first
+	// `compose ls` while another stack pulls its images (n=12), `port` at most 0.15 s; 30 s is about 7 times the
+	// slowest.
 	callBound = 30 * time.Second
 )
 
