@@ -26,7 +26,7 @@ files script: scripts/check-*.sh
 files host:   test/**/*_test.dart
 files host: !test/guards/**
 files guard: test/guards/**/*_test.dart
-spec: FR NFR
+spec: FR NFR-2
 runs: fuzz`
 	got, findings := parseDeclaration(blockLines(block))
 	if len(findings) != 0 {
@@ -48,6 +48,9 @@ runs: fuzz`
 	wantFiles := []string{"script scripts/check-*.sh", "host test/**/*_test.dart", "host !test/guards/**", "guard test/guards/**/*_test.dart"}
 	if !reflect.DeepEqual(files, wantFiles) {
 		t.Errorf("fileLines = %v, want %v", files, wantFiles)
+	}
+	if want := []string{"FR", "NFR-2"}; !reflect.DeepEqual(got.specPrefixes, want) {
+		t.Errorf("specPrefixes = %v, want %v", got.specPrefixes, want)
 	}
 	wantRuns := map[string]bool{"zap": true, "scan": true, "fuzz": true}
 	if !reflect.DeepEqual(got.runLevels, wantRuns) {

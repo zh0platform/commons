@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -13,7 +14,7 @@ import (
 
 // TestTheCommandUsesOnlyTheStandardLibraryWritesNothingAndStartsOnlyGit reads the command's own source: any repository
 // can run it with go run only while every import is the standard library's; it calls nothing that writes, and it
-// starts no program but git, with fixed arguments.
+// starts no program but git, each value reaching only the command the list names.
 func TestTheCommandUsesOnlyTheStandardLibraryWritesNothingAndStartsOnlyGit(t *testing.T) {
 	names, err := filepath.Glob("*.go")
 	if err != nil {
@@ -36,7 +37,15 @@ func TestTheCommandUsesOnlyTheStandardLibraryWritesNothingAndStartsOnlyGit(t *te
 		}
 		started = append(started, programsStarted(t, name, file)...)
 	}
-	want := []string{"git rev-parse --show-toplevel", "git ls-files -z --deduplicate"}
+	want := []string{
+		"git rev-parse --show-toplevel",
+		"git ls-files -z --deduplicate",
+		`git rev-parse --verify --quiet --end-of-options ref + "^{commit}"`,
+		"git --no-lazy-fetch version",
+		`git config --list --name-only -z`,
+		"git ls-tree -z --end-of-options commit -- name",
+		"git cat-file blob --end-of-options object",
+	}
 	if !slices.Equal(started, want) {
 		t.Errorf("programs started = %q, want only %q", started, want)
 	}
@@ -49,8 +58,9 @@ var (
 	starting = []string{"CommandContext", "Exec", "ForkExec", "StartProcess"}
 )
 
-// programsStarted lists each exec.Command call of a file as its words; an argument that is not a literal, a call that
-// writes or one that starts a program otherwise is an error.
+// programsStarted lists each exec.Command call of a file as its words, an argument that is not a literal as its Go
+// expression, so the list shows which value reaches which command; a call that writes or one that starts a program
+// otherwise is an error.
 func programsStarted(t *testing.T, name string, file *ast.File) []string {
 	t.Helper()
 	var started []string
@@ -68,12 +78,10 @@ func programsStarted(t *testing.T, name string, file *ast.File) []string {
 		}
 		var words []string
 		for _, arg := range call.Args {
-			literal, isLiteral := arg.(*ast.BasicLit)
-			if !isLiteral {
-				t.Errorf("%s starts a program with an argument that is not written in the source", name)
-				return true
+			word := types.ExprString(arg)
+			if literal, isLiteral := arg.(*ast.BasicLit); isLiteral {
+				word, _ = strconv.Unquote(literal.Value)
 			}
-			word, _ := strconv.Unquote(literal.Value)
 			words = append(words, word)
 		}
 		started = append(started, strings.Join(words, " "))

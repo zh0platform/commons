@@ -19,11 +19,12 @@ README guarantee is covered.
 (commons' own checkout, Go 1.27.4 in a linux/arm64 container with 12 cores; a runner with fewer cores takes longer,
 and `@<tag>` adds the download of one module).
 
-It takes no argument and checks the repository holding the working directory, from its top. A default checkout is
-enough (it reads the index and the working tree, no history); a sparse one is not. It needs the module proxy and a Go
-at or above commons' `go` line.
+Without an argument it checks the repository holding the working directory, from its top; `test-map report` prints
+the report on it ("The report"). A default checkout is enough (it reads the index and the working tree, no history;
+`report -base` also reads the base commit, which the clone must hold); a sparse one is not. It needs the module proxy
+and a Go at or above commons' `go` line.
 
-Exit status 0: the map matches, and one line gives the number of rows. 1: findings, one per line
+The check's exit status 0: the map matches, and one line gives the number of rows. 1: findings, one per line
 (`TESTS.md:<line>: ...`, `<path>: ...`, or `<path>:<line>: ...` for a Go file that does not parse), then the missing
 rows ready to paste into the table, then a count; a missing `TESTS.md` is a finding. 2: it could not run (an
 argument, no Git work tree, Git failing), with the reason on standard error. Under `go run` a caller sees only 0 or
@@ -31,7 +32,8 @@ non-zero: Go reports 2 as 1 and prints `exit status 2`.
 
 What it promises (commons' README, G-13 and G-14): it changes nothing, reads only through tracked paths inside the
 repository (a link among them is followed only while it stays inside; one leaving it is a finding), and starts only
-`git`, with fixed arguments. Git itself reads its own metadata and configuration as usual, as every `git` command in the
+`git`: with fixed arguments, and for `report -base <ref>` only read-only commands, with the ref only after
+`--end-of-options`. Git itself reads its own metadata and configuration as usual, as every `git` command in the
 repository does.
 
 ## The format
@@ -55,7 +57,7 @@ line (there are no comments at the end of a line).
 - `runs: <level> ...`: run levels, which hold hand-listed rows of runs no reader sees (a scanner, a fuzzer, a model
   check). A `go` or `files` line may also name a run level: its tests are still found and checked, and their rows
   count as run rows.
-- `spec: <prefix> ...`: the id prefixes the planned report reads from the specification; checked for form only.
+- `spec: <prefix> ...`: the id prefixes the report reads from the specification.
 
 A level name is letters, digits, `_` and `-`; the levels are the ones these lines name.
 
@@ -264,26 +266,82 @@ findings; a Go file that does not parse is reported once, and its rows are not r
 - Tracked files only: a new file counts once `git add` has staged it.
 - `.plimsoll.toml`'s test kinds are a separate declaration; nothing compares them with this block.
 
-## The report (planned)
+## The report
 
-`test-map report [-base <ref>]` will show where tests overlap or are missing; its form is fixed now:
+`test-map report [-base <ref>]` shows where tests overlap or are missing, from the map, the tests the check finds and
+the specification. It exits 0 whatever it finds, and 2 when it cannot start, with the reason on standard error:
+an argument, no Git work tree, Git failing, anything that stops the check before it compares (no `TESTS.md`, one not
+in Git, a map or README guarantees that do not read as their format), a specification file that cannot be read, or
+a base it cannot read. Other findings of the check do not stop it; its first lines then say how many there are, since
+its lines may move once they are fixed.
 
-- It exits 0 whatever it finds, and 2 when it cannot start, which includes a map that does not read as the format.
-  Missing rows do not stop it.
-- Plain text. First the critical ids, each with the levels of its test rows; then one count line per kind of
-  candidate; then the candidates: (1) one id at one level in several test rows, (2) one id at several levels unless
-  Kept names those levels, (3) rows pinning nothing, (4) with a base, rows whose base version cited an `R-n` that
-  Rules no longer lists, (5) specification ids no Features entry lists. A disposition cites a line by its key: (1)
-  by (1, id, level), (2) by (2, id), (3) and (4) by (section, Test, File), (5) by (5, id).
-- Run rows never make a test a candidate. A test row that is the only test row of a critical id is never listed as a
-  candidate under any of its ids; it still counts when another row's duplicate is judged.
-- Specification ids for (5) are whole ids of the form `<prefix>-<digits>`, with an optional capital letter, in the
-  two specification files, whose prefix the block's `spec:` line names, else the prefixes of the Features ids that
-  are no `G-n`.
-- `-base <ref>`: the ref is verified first; a ref the clone lacks is reported as that. The ref is resolved to an
-  object id, and only that id reaches `git cat-file blob`. The base report comes from the base tree alone. A base
-  without `TESTS.md`, or whose `TESTS.md` has no `testmap` block, counts as an empty map, so every line is new; a base
-  map with the block that does not read is reported as that. A line is marked when it is new or a row contributing to
-  it changed since the base; critical marks removed since the base are listed.
-- With a ref given, the trust promise reads: it starts only read-only `git` commands, with the ref only after
-  `--end-of-options`.
+Its first line gives the number of the map's rows, run rows included. It counts each test row once, at the level the
+check derives, with the ids the check knows; a row whose test the check does not find in a file it read (for instance a
+gone test or file, a Test cell the check refuses, or a file whose own finding is printed) counts nowhere. Run rows take
+no part. A row's ids are a set. Then it prints the critical ids, each with the levels of its test rows in map order; one
+count line per kind of candidate; and the candidates, each by the key a disposition cites, with its rows below (map
+line, Test, File, level):
+
+- (1) one id cited by several test rows at one level: `(1, <id>, <level>)`;
+- (2) one id cited at several levels, unless its Kept entry names every one: `(2, <id>)`; rows at levels Kept names
+  are marked `kept`;
+- (3) a test row whose two id cells are `—`: `(3, <Test>, <File>)`, the Test empty for a placed file;
+- (4) with a base, a test row whose base version cited an `R-n` that the base's Rules listed and Rules no longer lists:
+  `(4, <Test>, <File>)`;
+- (5) a specification id no Features entry lists: `(5, <id>)`. Specification ids are the whole ids of the two
+  specification files, range members included, of the form `<prefix>-<digits>` with an optional capital letter, whose
+  prefix the block's `spec:` line names, else one a Features id that is no `G-n` has before its numbered end
+  (`NFR-SEC-01` gives `NFR-SEC`).
+
+A test row that is the only test row of a critical id is marked `protected` in every line it is in, naming each such id:
+it is never a candidate for removal, though it still counts when another row's duplicate is judged. Lines of (1) to
+(4) are grouped by kind, then ordered by the map line of their first row, then by key; (5) by id.
+
+On the Go service example above (with a specification naming FR-001 to FR-004), `test-map report` prints:
+
+```text
+TESTS.md report: 5 rows
+
+Critical ids:
+  FR-001: unit, database
+
+Candidates:
+  (1) one id at one level in several test rows: 0
+  (2) one id at several levels, not all Kept: 2
+  (3) rows pinning nothing: 0
+  (4) rows whose rule is gone: 0
+  (5) specification ids no Features entry lists: 0
+
+(2, FR-002)
+  line 21: TestBookings in booking/booking_test.go at database
+  line 22: TestE2EBookAndCancel in test/journey_e2e_test.go at e2e
+
+(2, FR-003)
+  line 21: TestBookings in booking/booking_test.go at database
+  line 22: TestE2EBookAndCancel in test/journey_e2e_test.go at e2e
+```
+
+**`-base <ref>`** marks the lines that changed since that commit, so a slice close and a merge look only at their own.
+Pass the commit the branch started from (`git merge-base origin/main HEAD`), one that passed the check: the report
+reads the base's `TESTS.md`, `spec/REQUIREMENTS.md` and `spec/SPEC.md` from Git, takes the base map as written (each
+row at its written level, with the ids its cells name) and does not read the base's tests. The header then names the
+ref and its commit, each count line adds how many are new and changed, and each line is marked:
+
+- `[new]`: no line with its key was in the base's report; every (4) line is new, and against a base without
+  `TESTS.md`, or whose `TESTS.md` has no `testmap` block, every line is;
+- `[changed]`: one of the test rows citing its id (for (3) its row) has another level or other ids, joined or
+  left, or for (2) its Kept levels changed.
+
+A last line lists the critical marks removed since the base, in the base's order, or `none`. The ref is verified as a
+commit first (a ref the clone lacks, an empty one or one that names no commit stops it); only the commit's id reaches
+`git ls-tree` and only the object ids it lists reach `git cat-file blob`. A link at one of the three files is followed
+inside the base tree, from file to file; one leaving it, missing, written with `..` after a folder name (`a/../b`) or
+not ending in a file's name (`map.md/`, `map.md/.`), passing through a linked folder, or more than 40 in a row stops it,
+as does a folder or submodule at one of the paths; a linked folder in one of the paths makes that file absent, as the
+check reads it. A base map that has a `testmap` fence and does not read as the format (a block after the first heading
+included) stops it, with its findings as `<ref>:TESTS.md:<line>: ...`.
+
+Every `git` it starts runs with `GIT_NO_LAZY_FETCH=1`, so in a partial clone a base object the clone lacks stops it
+instead of being fetched; that needs Git 2.45 or later, and in a partial clone `-base` refuses an older Git. With a
+ref given, the trust promise reads: it starts only read-only `git` commands, with the ref only after
+`--end-of-options`.

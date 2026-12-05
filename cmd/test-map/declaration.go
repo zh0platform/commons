@@ -22,6 +22,8 @@ type declaration struct {
 	goLines   []goLine
 	fileLines []fileLine
 	runLevels map[string]bool
+	// specPrefixes are the `spec:` line's words: the prefixes of the specification ids the report reads.
+	specPrefixes []string
 }
 
 // fileLine is one `files <level>: <pattern>` line; an exclude starts with `!` and removes files from its level only.
@@ -36,12 +38,12 @@ type fileLine struct {
 var (
 	levelName  = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 	buildTag   = regexp.MustCompile(`^[A-Za-z0-9_.]+$`)
-	specPrefix = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*$`)
+	specPrefix = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*(-[A-Za-z0-9]+)*$`)
 )
 
 const blockForm = "the block's lines are `runs: <levels>`, `go <level>: <tags>`, `files <level>: <pattern>`, `spec: <prefixes>` and # comments"
 
-// parseDeclaration reads the block's lines. A `spec:` line is checked here and read by the report.
+// parseDeclaration reads the block's lines.
 func parseDeclaration(lines []markdownLine) (declaration, []finding) {
 	block := declaration{runLevels: map[string]bool{}}
 	var findings []finding
@@ -64,8 +66,10 @@ func parseDeclaration(lines []markdownLine) (declaration, []finding) {
 		case head == "spec":
 			for word := range strings.FieldsSeq(rest) {
 				if !specPrefix.MatchString(word) {
-					fail(line.number, "%q is not a spec prefix: a letter, then letters and digits", word)
+					fail(line.number, "%q is not a spec prefix: a letter, then letters and digits, in parts joined by hyphens", word)
+					continue
 				}
+				block.specPrefixes = append(block.specPrefixes, word)
 			}
 		case head == "runs":
 			for word := range strings.FieldsSeq(rest) {
