@@ -134,9 +134,13 @@ func openWorkingRepository() (top string, root *os.Root, tracked []string, err e
 	if top, root, err = repo.Open(); err != nil {
 		return "", nil, nil, err
 	}
-	if tracked, err = repo.Tracked(top); err != nil {
+	entries, err := repo.Entries(top)
+	if err != nil {
 		_ = root.Close() // a folder opened only for reading has nothing to flush
 		return "", nil, nil, err
+	}
+	for _, entry := range entries {
+		tracked = append(tracked, entry.Path)
 	}
 	return top, root, tracked, nil
 }

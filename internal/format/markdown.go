@@ -30,18 +30,26 @@ type Markdown struct {
 	FirstHeading int
 }
 
+// Lines splits a file into its lines, without a byte-order mark, the last line's end or carriage returns.
+func Lines(text string) []string {
+	lines := strings.Split(strings.TrimSuffix(strings.TrimPrefix(text, "\ufeff"), "\n"), "\n")
+	for index, line := range lines {
+		lines[index] = strings.TrimSuffix(line, "\r")
+	}
+	return lines
+}
+
 // ReadMarkdown applies the one line rule every Markdown file of the format is read with: a line of three or more
 // backticks or tildes, indented by at most three spaces, opens a fence that a line of the same character, at least
 // as long, closes, unless a backtick line's info string holds a backtick (a code span); inside a fence nothing is a
 // heading. A fence opened inside another is only text.
 func ReadMarkdown(text string) Markdown {
-	text = strings.TrimPrefix(text, "\ufeff")
 	var doc Markdown
 	var open *Fence
 	var current *Section
 	marker := ""
-	for index, raw := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
-		line := Line{Number: index + 1, Text: strings.TrimSuffix(raw, "\r")}
+	for index, text := range Lines(text) {
+		line := Line{Number: index + 1, Text: text}
 		if open != nil {
 			if closesFence(line.Text, marker) {
 				open.Closed = true

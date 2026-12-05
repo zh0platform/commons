@@ -33,7 +33,7 @@ var (
 // judges. fileLines are the repository's declared test levels, which leave TypeScript test files unread.
 func textMarkers(name, text string, fileLines []format.FileLine) reading {
 	markers, problems := fileMarkers(name, text)
-	lines := splitLines(text)
+	lines := format.Lines(text)
 	var limits []limitLine
 	var reader kind
 	switch ext := path.Ext(name); {

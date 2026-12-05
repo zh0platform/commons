@@ -51,7 +51,6 @@ func TestTheChecksUseOnlyTheStandardLibraryWriteNothingAndStartOnlyGit(t *testin
 		"git ls-tree -z --end-of-options commit -- name",
 		"git cat-file blob --end-of-options object",
 		"git rev-parse --show-toplevel",
-		"git ls-files -z --deduplicate",
 		"git ls-files --stage -z",
 	}
 	if !slices.Equal(started, want) {

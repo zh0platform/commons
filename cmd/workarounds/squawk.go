@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/zh0platform/commons/internal/format"
 )
 
 var (
@@ -83,7 +85,7 @@ func squawkReason(lines []textLine, line int) (*marker, *problem, int) {
 // squawkDirectives returns a migration's squawk ignores as written, without a reason after a second `--`.
 func squawkDirectives(text string) []textLine {
 	var directives []textLine
-	for _, block := range commentBlocks(splitLines(text), true) {
+	for _, block := range commentBlocks(format.Lines(text), true) {
 		for _, line := range block {
 			if strings.HasPrefix(line.text, "squawk-ignore") {
 				directive, _, _ := strings.Cut(line.text, " -- ")

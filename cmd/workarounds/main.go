@@ -143,7 +143,7 @@ func readEntry(root *os.Root, name string, frozen bool, fileLines []format.FileL
 
 // generated reports whether a file that is not Go says it is generated in one of its leading comment lines.
 func generated(text string, sql bool) bool {
-	for _, line := range splitLines(text) {
+	for _, line := range format.Lines(text) {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
 			continue

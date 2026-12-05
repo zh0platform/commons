@@ -1,5 +1,6 @@
 // Package repo is what the module's checks share about running in a repository: the Git commands they start, with
-// the environment rule they share, the read that follows no link, and their exit statuses.
+// the environment rule they share, and their exit statuses; and workarounds' read, which follows no link (test-map
+// follows links that stay inside the repository, docs/test-map.md).
 package repo
 
 import (
@@ -50,20 +51,6 @@ func Top(dir string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSuffix(out, "\n"), nil
-}
-
-// Tracked lists the files Git tracks, as paths from the top; a path in conflict is listed once.
-func Tracked(top string) ([]string, error) {
-	command := exec.Command("git", "ls-files", "-z", "--deduplicate")
-	command.Dir = top
-	out, err := Git(command)
-	if err != nil {
-		return nil, err
-	}
-	if out == "" {
-		return nil, nil
-	}
-	return strings.Split(strings.TrimSuffix(out, "\x00"), "\x00"), nil
 }
 
 // Entry is a tracked path and the mode the index holds for it: 120000 for a link, 160000 for a submodule.

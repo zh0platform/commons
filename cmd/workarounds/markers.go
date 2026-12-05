@@ -72,7 +72,7 @@ var (
 
 // fileMarkers lists the markers in a file that is not Go: its comment blocks, or for Markdown its prose blocks.
 func fileMarkers(name, text string) ([]marker, []problem) {
-	lines := splitLines(text)
+	lines := format.Lines(text)
 	var blocks [][]textLine
 	read := func(block []textLine) ([]marker, []problem) { return blockMarkers(block, false) }
 	switch path.Ext(name) {
@@ -91,15 +91,6 @@ func fileMarkers(name, text string) ([]marker, []problem) {
 		markers, problems = append(markers, found...), append(problems, wrong...)
 	}
 	return markers, problems
-}
-
-// splitLines splits a file into its lines, without a byte-order mark or carriage returns.
-func splitLines(text string) []string {
-	lines := strings.Split(strings.TrimSuffix(strings.TrimPrefix(text, "\ufeff"), "\n"), "\n")
-	for index, line := range lines {
-		lines[index] = strings.TrimSuffix(line, "\r")
-	}
-	return lines
 }
 
 // commentBlocks groups consecutive comment lines: a line whose first text is a leader (`//`, `#`, `-- `, `/*`,

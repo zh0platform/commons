@@ -25,32 +25,9 @@ func TestGitListsTrackedFilesFromTheTop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files, err := Tracked(found)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"a b/x_test.go", "sub/y.sh"}; !slices.Equal(files, want) {
-		t.Errorf("trackedFiles = %q, want %q", files, want)
-	}
-}
-
-func TestGitListsAConflictedPathOnce(t *testing.T) {
-	top := gittest.New(t)
-	gittest.Write(t, top, "a.sh", "one\n")
-	gittest.Git(t, top, "add", "a.sh")
-	blob := strings.TrimSpace(gittest.Git(t, top, "hash-object", "-w", "a.sh"))
-	stages := ""
-	for stage := 1; stage <= 3; stage++ {
-		stages += "100644 " + blob + " " + string(rune('0'+stage)) + "\tc.sh\n"
-	}
-	command := exec.Command("git", "update-index", "--index-info")
-	command.Dir, command.Stdin = top, strings.NewReader(stages)
-	if out, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("git update-index: %v\n%s", err, out)
-	}
-	files, err := Tracked(top)
-	if err != nil || !slices.Equal(files, []string{"a.sh", "c.sh"}) {
-		t.Errorf("trackedFiles = %q, %v, want a.sh and c.sh once", files, err)
+	entries, err := Entries(found)
+	if want := []Entry{{"a b/x_test.go", "100644"}, {"sub/y.sh", "100644"}}; err != nil || !slices.Equal(entries, want) {
+		t.Errorf("Entries = %v, %v, want %v", entries, err, want)
 	}
 }
 

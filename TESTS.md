@@ -72,7 +72,6 @@ guarantee counts as built.
 | TestFilePlacement | cmd/test-map/files_test.go | unit | — | — |
 | TestFilePlacementFindings | cmd/test-map/files_test.go | unit | — | — |
 | TestGitListsTrackedFilesFromTheTop | internal/repo/repo_test.go | unit | — | G-14 |
-| TestGitListsAConflictedPathOnce | internal/repo/repo_test.go | unit | — | — |
 | TestEntriesCarryTheIndexModeOfEachPathOnce | internal/repo/repo_test.go | unit | — | — |
 | TestReadTextFollowsNoLinkAndOpensOnlyRegularFiles | internal/repo/repo_test.go | unit | — | — |
 | TestReadTextStopsAtANulByteInTheProbe | internal/repo/repo_test.go | unit | — | — |
