@@ -288,9 +288,9 @@ line, Test, File, level):
 - (1) one id cited by several test rows at one level: `(1, <id>, <level>)`;
 - (2) one id cited at several levels, unless its Kept entry names every one: `(2, <id>)`; rows at levels Kept names
   are marked `kept`;
-- (3) a test row whose two id cells are `—`: `(3, <Test>, <File>)`, the Test empty for a placed file;
+- (3) a test row whose two id cells are `—`: `(3, <Test>, <File>)`, or `(3, <File>)` for a placed file;
 - (4) with a base, a test row whose base version cited an `R-n` that the base's Rules listed and Rules no longer lists:
-  `(4, <Test>, <File>)`;
+  `(4, <Test>, <File>)`, or `(4, <File>)` for a placed file;
 - (5) a specification id no Features entry lists: `(5, <id>)`. Specification ids are the whole ids of the two
   specification files, range members included, of the form `<prefix>-<digits>` with an optional capital letter, whose
   prefix the block's `spec:` line names, else one a Features id that is no `G-n` has before its numbered end

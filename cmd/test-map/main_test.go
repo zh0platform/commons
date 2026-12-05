@@ -75,7 +75,7 @@ func TestCommandInARealRepository(t *testing.T) {
 	gittest.Write(t, top, "TESTS.md", current)
 	head := strings.TrimSpace(gittest.Git(t, top, "rev-parse", "HEAD"))
 	status, out, _ = runIn(t, filepath.Join(top, "a"), "report", "-base", "HEAD")
-	wantReport(t, "report -base HEAD", status, out, "against HEAD ("+head+")", "(4, , scripts/check-x.sh) [new]\n",
+	wantReport(t, "report -base HEAD", status, out, "against HEAD ("+head+")", "(4, scripts/check-x.sh) [new]\n",
 		"(2, G-1) [new]\n", "(5, FR-003)\n", "(5, FR-005) [new]\n", "Critical marks removed since the base: FR-001\n")
 	status, out, _ = runIn(t, top, "report", "-base", "HEAD~1")
 	wantReport(t, "report -base <commit without a map>", status, out, "(5, FR-003) [new]\n")

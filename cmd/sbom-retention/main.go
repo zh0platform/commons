@@ -45,7 +45,7 @@ const (
 	// SBOM with its push, 6.3 s; four times the slowest is a hang guard, not a promise to end before the CI job's limit.
 	callBound = 2 * time.Minute
 	// waitDelay: after a call's deadline kills the tool, how long its pipes may stay open before they are closed.
-	// measured 2026-12-06: a killed stand-in released its pipes within 2 ms of the deadline in 50 runs; 5 s leaves a
+	// measured 2026-12-05: a killed stand-in released its pipes within 2 ms of the deadline in 50 runs; 5 s leaves a
 	// slow host ample room and still ends a call whose child keeps the pipes open.
 	waitDelay = 5 * time.Second
 )

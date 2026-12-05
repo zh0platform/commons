@@ -25,6 +25,9 @@ const reportSpec = "FR-001, FR-002 and FR-003; NFR-1; NFR-SEC-2; UTF-8.\n"
 func TestReportLines(t *testing.T) {
 	noBase := "\x00none"
 	same := reportMap
+	placedNothing := func(m string) string {
+		return strings.Replace(m, "|  | s/x.sh | script | R-1, R-2 | — |", "|  | s/x.sh | script | — | — |", 1)
+	}
 	cases := []struct {
 		name          string
 		edit          func(m string) string
@@ -67,8 +70,10 @@ func TestReportLines(t *testing.T) {
 			return strings.Replace(m, "| TestB | b_test.go | database | FR-002 | — |", "| TestB | b_test.go | database | FR-002, FR-001 | — |", 1)
 		}, same, []string{"  FR-001: unit, database [changed]\n", "(1, FR-002, database) [changed]\n", "(2, FR-002) [changed]\n  line 19: TestA in a_test.go at unit\n",
 			"(3, TestD, d_test.go)\n"}, []string{"protected"}},
+		{"a placed file pinning nothing, at the base too", placedNothing, placedNothing(reportMap),
+			[]string{"  (3) rows pinning nothing: 2, 0 new, 0 changed\n", "(3, s/x.sh)\n  line 22: s/x.sh at script\n"}, []string{"[new]", ", , "}},
 		{"rules gone", func(m string) string { return strings.Replace(m, "- **R-1**: names.\n- **R-2**: paths.\n", "", 1) }, same,
-			[]string{"  (4) rows whose rule is gone: 1, 1 new, 0 changed\n", "(4, , s/x.sh) [new]\n  line 22: s/x.sh at script, cited R-1, R-2 at the base, which Rules no longer lists\n"}, nil},
+			[]string{"  (4) rows whose rule is gone: 1, 1 new, 0 changed\n", "(4, s/x.sh) [new]\n  line 22: s/x.sh at script, cited R-1, R-2 at the base, which Rules no longer lists\n"}, nil},
 		{"one row protecting two critical ids", func(m string) string {
 			m = strings.Replace(m, "- **FR-002**: bookings\n", "- **FR-002**: bookings\n- **FR-003** (critical): help\n", 1)
 			return strings.Replace(m, "| TestA | a_test.go | unit | FR-001, FR-002 | — |", "| TestA | a_test.go | unit | FR-001, FR-002, FR-003 | — |", 1)

@@ -3,6 +3,21 @@
 Versions follow semantic versioning. While the module is `v0`, a breaking change to an exported name is a new minor
 version, noted here for its users.
 
+## v0.12.0
+
+Additive:
+
+- `cmd/workarounds`: lists a repository's workaround markers and squawk ignores, and fails on a marker without its
+  exit (`remove when …`) and on a limit without a `measured:` or `derived:` note. docs/workarounds.md; README G-15 and
+  G-16.
+- `cmd/sbom-retention`: each tool call has a bound; a call without an answer within it counts as failed (README G-11).
+
+Changed (products running `test-map` follow):
+
+- `test-map`: a README `## Guarantees` entry that names its tests (`Tests:`) is a finding; `TESTS.md` maps them.
+- `test-map report`: a row with an empty Test cell is keyed `(3, <File>)` and `(4, <File>)`, no longer
+  `(3, , <File>)`; a disposition citing the old key cites the new one.
+
 ## v0.11.0
 
 Additive:

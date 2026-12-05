@@ -55,7 +55,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     # The job runs on the runner itself, not in a job container: the tests start their stacks with Docker Compose and
     # reach them on the runner's loopback ports.
-    # derived 2026-12-06: the job took at most 232 s (n=94, both runners), the stack test at most 33 s of it; a hung
+    # derived 2026-12-05: the job took at most 232 s (n=94, both runners), the stack test at most 33 s of it; a hung
     # stack run fails by the test's own 17 minutes (Makefile, stack), plus about 3.5 minutes for the rest is 21, and 25
     # leaves the rest more than twice its time on a slow runner while the stack's bound still names the failure.
     timeout-minutes: 25
