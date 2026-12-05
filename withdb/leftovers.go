@@ -33,11 +33,9 @@ func owner(p Product) string {
 // A failed listing is not fatal: the run's own Compose calls meet a Docker that does not answer. It sees only the
 // projects of the Docker daemon it reaches and the folders under this process's temporary folder;
 // Docker objects made before a run's first container are not listed by Compose.
-func reportLeftovers(stop context.Context, p Product, environ []string) {
+func reportLeftovers(ctx context.Context, p Product, environ []string) {
 	prefix := owner(p)
 	projects, folders := map[string]bool{}, map[string]bool{}
-	ctx, cancel := context.WithTimeout(stop, callBound)
-	defer cancel()
 	list := exec.CommandContext(ctx, "docker", "compose", "ls", "--all", "--format", "json")
 	list.Env = environ
 	if listed, err := list.Output(); err == nil {

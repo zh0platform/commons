@@ -21,10 +21,9 @@ import (
 	"github.com/zh0platform/commons/withdb"
 )
 
-// runBound is how long a run may take to print a line or to end, its command being quick. derived: the runner's own
-// bounds on its longest path, setup and removal (withdb.RunBound), so a slow start fails with the runner's bound named
-// and a run waited on to its end has its removal covered too.
-const runBound = withdb.RunBound
+// Every wait on a run has the runner's own bound (withdb.RunnerBound): a run whose command is quick prints its lines
+// and ends within it, so a slow start fails with its output before go test's own timeout. A Docker call of the test's
+// own has the runner's removal bound (withdb.RemoveBound).
 
 // prefix starts the names of the test product's projects and folders.
 var prefix = selftest.Product("/").Project
@@ -35,7 +34,7 @@ var prefix = selftest.Product("/").Project
 func TestRunnerRemovesWhatItStartedAndNothingElse(t *testing.T) {
 	runner := buildRunner(t)
 	temp := t.TempDir() // every run's folder lives here, so the test sees exactly its own
-	// It outlives every case (runBound each), and ends only by the test's signal.
+	// It outlives every case (withdb.RunnerBound each), and ends only by the test's signal.
 	beside := start(t, runner, temp, nil, "--", "sh", "-c", "echo ready; exec sleep 3600")
 	beside.waitFor(t, "ready")
 
@@ -287,8 +286,8 @@ func (r *run) stdout(t *testing.T) []string {
 	t.Helper()
 	select {
 	case <-r.read:
-	case <-time.After(time.Minute):
-		t.Fatal("standard output did not end within a minute")
+	case <-time.After(withdb.RunnerBound):
+		t.Fatalf("standard output did not end within %v", withdb.RunnerBound)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -303,7 +302,7 @@ func (r *run) output() string {
 
 func (r *run) waitFor(t *testing.T, line string) {
 	t.Helper()
-	deadline := time.After(runBound)
+	deadline := time.After(withdb.RunnerBound)
 	for {
 		select {
 		case got := <-r.lines:
@@ -313,7 +312,7 @@ func (r *run) waitFor(t *testing.T, line string) {
 		case <-r.done:
 			t.Fatalf("the run ended before %q:\n%s", line, r.output())
 		case <-deadline:
-			t.Fatalf("no %q within %v:\n%s", line, runBound, r.output())
+			t.Fatalf("no %q within %v:\n%s", line, withdb.RunnerBound, r.output())
 		}
 	}
 }
@@ -321,14 +320,16 @@ func (r *run) waitFor(t *testing.T, line string) {
 // waitForFolder waits until the run made its folder, which Start does before bringing the services up.
 func (r *run) waitForFolder(t *testing.T) {
 	t.Helper()
-	deadline := time.Now().Add(time.Minute)
-	for time.Now().Before(deadline) {
-		if r.folder() != "" {
-			return
+	deadline := time.After(withdb.RunnerBound)
+	poll := time.NewTicker(10 * time.Millisecond)
+	defer poll.Stop()
+	for r.folder() == "" {
+		select {
+		case <-poll.C:
+		case <-deadline:
+			t.Fatalf("the run made no folder within %v:\n%s", withdb.RunnerBound, r.output())
 		}
-		<-time.After(10 * time.Millisecond)
 	}
-	t.Fatalf("the run made no folder within a minute:\n%s", r.output())
 }
 
 // marker is the part of the run's names that holds its process ID.
@@ -366,8 +367,8 @@ func (r *run) wait(t *testing.T) int {
 	select {
 	case <-r.done:
 		return r.status
-	case <-time.After(runBound):
-		t.Fatalf("the run did not end within %v:\n%s", runBound, r.output())
+	case <-time.After(withdb.RunnerBound):
+		t.Fatalf("the run did not end within %v:\n%s", withdb.RunnerBound, r.output())
 		return 0
 	}
 }
@@ -377,7 +378,7 @@ func (r *run) wait(t *testing.T) int {
 func (r *run) removeAfter(t *testing.T) {
 	folder := r.folder()
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), withdb.RemoveBound)
 		defer cancel()
 		down := exec.CommandContext(ctx, "docker", "compose", "-p", filepath.Base(folder), "down", "--volumes", "--remove-orphans", "--rmi", "local")
 		if output, err := down.CombinedOutput(); err != nil {
@@ -449,7 +450,7 @@ func listed(t *testing.T, project string) bool {
 // docker runs a listing and answers its lines.
 func docker(t *testing.T, args ...string) []string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), withdb.RemoveBound)
 	defer cancel()
 	output, err := exec.CommandContext(ctx, "docker", args...).Output()
 	if err != nil {

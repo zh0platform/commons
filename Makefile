@@ -44,11 +44,12 @@ unit:
 	$(RUNNER) -- $(GO_TEST) -tags database ./...
 
 # The runner as a real process: it starts runs of its own. derived: the whole test took at most 33 s on CI (x64 and
-# arm64, 2026-12-05); with one wait hanging to runBound (14 minutes, withdb/export_test.go RunBound) and the removal
-# after it (removeBound, 2) that is 16.6 minutes, so 17: a single hung run fails by its own bound, with its output,
-# before go test kills the binary uncleaned. Two waits hanging at once are not covered: go test's kill ends that case.
+# arm64, 2026-12-05); with one wait hanging to the runner's bound (10 minutes, withdb/export_test.go RunnerBound) and
+# the removal after it (2, RemoveBound) that is 12.6 minutes, so 13: a single hung run fails by its own bound, with its
+# output, before go test kills the binary uncleaned. Two waits hanging at once are not covered: go test's kill ends
+# that case.
 stack:
-	$(GO_TEST) -timeout 17m -tags stack ./withdb
+	$(GO_TEST) -timeout 13m -tags stack ./withdb
 
 # The module's Keycloak, started once.
 keycloak:

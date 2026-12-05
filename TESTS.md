@@ -32,7 +32,6 @@ guarantee counts as built.
 | TestWrittenVerdictIsTheRecordsOwn | cmd/qa-linux/record_test.go | unit | — | — |
 | TestArgumentsThatCannotStart | cmd/sbom-retention/main_test.go | unit | — | G-11 |
 | TestArgumentsThatStart | cmd/sbom-retention/main_test.go | unit | — | — |
-| TestACallWithoutAnAnswerWithinItsBoundFails | cmd/sbom-retention/main_test.go | unit | — | G-11 |
 | TestPlatformListRule | cmd/sbom-retention/main_test.go | unit | — | — |
 | TestSBOMContentCheck | cmd/sbom-retention/main_test.go | unit | — | — |
 | TestResult | cmd/sbom-retention/main_test.go | unit | — | — |

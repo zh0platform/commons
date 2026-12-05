@@ -11,7 +11,6 @@ Additive:
   exit (`remove when …`) and on a limit without a `measured:` or `derived:` note. Its report keeps workarounds and
   limits without a stated basis in separate sections and counts, never one total. docs/workarounds.md; README G-15 and
   G-16.
-- `cmd/sbom-retention`: each tool call has a bound; a call without an answer within it counts as failed (README G-11).
 
 Changed (products running `test-map` follow):
 
