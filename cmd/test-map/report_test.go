@@ -69,6 +69,10 @@ func TestReportLines(t *testing.T) {
 			"(3, TestD, d_test.go)\n"}, []string{"protected"}},
 		{"rules gone", func(m string) string { return strings.Replace(m, "- **R-1**: names.\n- **R-2**: paths.\n", "", 1) }, same,
 			[]string{"  (4) rows whose rule is gone: 1, 1 new, 0 changed\n", "(4, , s/x.sh) [new]\n  line 22: s/x.sh at script, cited R-1, R-2 at the base, which Rules no longer lists\n"}, nil},
+		{"one row protecting two critical ids", func(m string) string {
+			m = strings.Replace(m, "- **FR-002**: bookings\n", "- **FR-002**: bookings\n- **FR-003** (critical): help\n", 1)
+			return strings.Replace(m, "| TestA | a_test.go | unit | FR-001, FR-002 | — |", "| TestA | a_test.go | unit | FR-001, FR-002, FR-003 | — |", 1)
+		}, noBase, []string{"  line 20: TestA in a_test.go at unit, protected: the only test row of critical FR-001, FR-003\n"}, nil},
 		{"a critical mark removed", func(m string) string { return strings.Replace(m, " (critical)", "", 1) }, same,
 			[]string{"Critical ids: none\n", "Critical marks removed since the base: FR-001\n"}, []string{"protected"}},
 	}

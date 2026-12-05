@@ -38,7 +38,7 @@ type fileLine struct {
 var (
 	levelName  = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 	buildTag   = regexp.MustCompile(`^[A-Za-z0-9_.]+$`)
-	specPrefix = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*(-[A-Za-z][A-Za-z0-9]*)*$`)
+	specPrefix = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*(-[A-Za-z0-9]+)*$`)
 )
 
 const blockForm = "the block's lines are `runs: <levels>`, `go <level>: <tags>`, `files <level>: <pattern>`, `spec: <prefixes>` and # comments"
@@ -66,7 +66,7 @@ func parseDeclaration(lines []markdownLine) (declaration, []finding) {
 		case head == "spec":
 			for word := range strings.FieldsSeq(rest) {
 				if !specPrefix.MatchString(word) {
-					fail(line.number, "%q is not a spec prefix: words of a letter, then letters and digits, joined by hyphens", word)
+					fail(line.number, "%q is not a spec prefix: a letter, then letters and digits, in parts joined by hyphens", word)
 					continue
 				}
 				block.specPrefixes = append(block.specPrefixes, word)

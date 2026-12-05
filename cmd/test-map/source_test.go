@@ -41,8 +41,8 @@ func TestTheCommandUsesOnlyTheStandardLibraryWritesNothingAndStartsOnlyGit(t *te
 		"git rev-parse --show-toplevel",
 		"git ls-files -z --deduplicate",
 		`git rev-parse --verify --quiet --end-of-options ref + "^{commit}"`,
-		`git config --list --name-only -z`,
 		"git --no-lazy-fetch version",
+		`git config --list --name-only -z`,
 		"git ls-tree -z --end-of-options commit -- name",
 		"git cat-file blob --end-of-options object",
 	}

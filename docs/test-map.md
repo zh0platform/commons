@@ -20,8 +20,9 @@ README guarantee is covered.
 and `@<tag>` adds the download of one module).
 
 Without an argument it checks the repository holding the working directory, from its top; `test-map report` prints
-the report on it ("The report"). A default checkout is enough (it reads the index and the working tree, no history); a
-sparse one is not. It needs the module proxy and a Go at or above commons' `go` line.
+the report on it ("The report"). A default checkout is enough (it reads the index and the working tree, no history;
+`report -base` also reads the base commit, which the clone must hold); a sparse one is not. It needs the module proxy
+and a Go at or above commons' `go` line.
 
 The check's exit status 0: the map matches, and one line gives the number of rows. 1: findings, one per line
 (`TESTS.md:<line>: ...`, `<path>: ...`, or `<path>:<line>: ...` for a Go file that does not parse), then the missing
@@ -326,14 +327,16 @@ ref and its commit, each count line adds how many are new and changed, and each 
 
 - `[new]`: no line with its key was in the base's report; every (4) line is new, and against a base without
   `TESTS.md`, or whose `TESTS.md` has no `testmap` block, every line is;
-- `[changed]`: one of the test rows citing its id (for (3) and (4) its row) has another level or other ids, joined or
+- `[changed]`: one of the test rows citing its id (for (3) its row) has another level or other ids, joined or
   left, or for (2) its Kept levels changed.
 
 A last line lists the critical marks removed since the base, in the base's order, or `none`. The ref is verified as a
 commit first (a ref the clone lacks, an empty one or one that names no commit stops it); only the commit's id reaches
-`git ls-tree` and only the object ids it lists reach `git cat-file blob`. A link among the three files is followed
-inside the base tree; one leaving it, missing, or more than 40 in a row stops it, as does a folder at one of the
-paths. A base map with the block that does not read stops it, with its findings as `<ref>:TESTS.md:<line>: ...`.
+`git ls-tree` and only the object ids it lists reach `git cat-file blob`. A link at one of the three files is followed
+inside the base tree, from file to file; one leaving it, missing, not written as a plain path (`a/../b`), passing
+through a linked folder, or more than 40 in a row stops it, as does a folder or submodule at one of the paths. A base
+map whose `testmap` block does not read, or comes after the first heading, stops it, with its findings as
+`<ref>:TESTS.md:<line>: ...`.
 
 Every `git` it starts runs with `GIT_NO_LAZY_FETCH=1`, so in a partial clone a base object the clone lacks stops it
 instead of being fetched; that needs Git 2.45 or later, and in a partial clone `-base` refuses an older Git. With a

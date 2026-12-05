@@ -256,6 +256,11 @@ func (c *comparison) compareRow(entry row) {
 	for _, id := range ids {
 		c.cited[id] = append(c.cited[id], level)
 	}
+	// The report takes only rows whose test a reader found in a file it read; a gone or misnamed test counts
+	// nowhere there, though its ids still count for the check until its Test cell is fixed.
+	if claimed, ok := c.claims[entry.file]; ok && (claimed.reported || !slices.Contains(claimed.tests, entry.test)) {
+		return
+	}
 	c.rows = appendTestRow(c.rows, c.tests, entry, level, ids)
 }
 

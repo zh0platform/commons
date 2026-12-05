@@ -49,8 +49,15 @@ func TestCommandInARealRepository(t *testing.T) {
 		t.Errorf("run(pasted rows) = %d, %q, want only the two rows' ids not filled", status, out)
 	}
 
+	// A row whose test is gone counts nowhere in the report: it adds no FR-001 duplicate at unit.
+	pastedMap := readFile(t, top, "TESTS.md")
+	writeFile(t, top, "TESTS.md", strings.Replace(pastedMap, "| zap |", "| TestGone | a/a_test.go | unit | FR-001 | — |\n| zap |", 1))
 	status, out, _ = runIn(t, filepath.Join(top, "a"), "report")
-	wantReport(t, "report(map with findings, from a subfolder)", status, out, "TESTS.md report: 6 rows\nThe check has 2 findings", "  FR-001: unit, database\n", "(5, FR-003)\n")
+	wantReport(t, "report(map with findings, from a subfolder)", status, out, "TESTS.md report: 7 rows\nThe check has 3 findings", "  FR-001: unit, database\n", "(5, FR-003)\n")
+	if strings.Contains(out, "(1, FR-001") {
+		t.Errorf("report(a row whose test is gone) =\n%s\nwant no (1, FR-001, ...) line", out)
+	}
+	writeFile(t, top, "TESTS.md", pastedMap)
 
 	// The base reads spec/SPEC.md through a link inside its tree; the current tree drops a rule, a critical mark and
 	// lists one more specification id.
@@ -80,6 +87,16 @@ func TestCommandInARealRepository(t *testing.T) {
 	status, out, errOut := runIn(t, clone, "report", "-base", "HEAD~1")
 	if status != exitCouldNotRun || out != "" || !strings.HasPrefix(errOut, "test-map: ") || gitIn(t, clone, "count-objects", "-v") != objects {
 		t.Errorf("report -base in a partial clone = %d, %q, %q, want 2 and the object store unchanged", status, out, errOut)
+	}
+
+	// The guard reads the clone's own configuration, whatever GIT_CONFIG names (it redirects only git config).
+	configDir := t.TempDir()
+	writeFile(t, configDir, "empty.gitconfig", "")
+	t.Setenv("GIT_CONFIG", filepath.Join(configDir, "empty.gitconfig"))
+	for dir, want := range map[string]bool{top: false, clone: true} {
+		if partial, err := partialClone(dir); partial != want || err != nil {
+			t.Errorf("partialClone(%s) = %t, %v, want %t", dir, partial, err, want)
+		}
 	}
 }
 
@@ -114,11 +131,26 @@ func TestCommandCouldNotRun(t *testing.T) {
 	gitIn(t, based, "add", ".")
 	commitAll(t, based, "a map that does not read")
 	gitIn(t, based, "tag", "badmap")
+	writeFile(t, based, "TESTS.md", "# Map\n\n## Tests\n\n```testmap\ngo unit:\n```\n")
+	gitIn(t, based, "add", ".")
+	commitAll(t, based, "a map whose block comes after a heading")
+	gitIn(t, based, "tag", "latemap")
 	gitIn(t, based, "rm", "-q", "TESTS.md")
 	writeFile(t, based, "TESTS.md", linkTo+"../outside.md")
 	gitIn(t, based, "add", ".")
 	commitAll(t, based, "a map linked out of the tree")
 	gitIn(t, based, "tag", "linkout")
+	gitIn(t, based, "rm", "-q", "TESTS.md")
+	writeFile(t, based, "map.md", fixture()["TESTS.md"])
+	writeFile(t, based, "TESTS.md", linkTo+"missing/../map.md")
+	gitIn(t, based, "add", ".")
+	commitAll(t, based, "a map linked through a path the tree does not hold")
+	gitIn(t, based, "tag", "linkdetour")
+	gitIn(t, based, "rm", "-q", "TESTS.md", "map.md")
+	writeFile(t, based, "TESTS.md", linkTo+"TESTS.md")
+	gitIn(t, based, "add", ".")
+	commitAll(t, based, "a map linked to itself")
+	gitIn(t, based, "tag", "linkloop")
 	gitIn(t, based, "rm", "-q", "TESTS.md")
 	for name, content := range fixture() {
 		writeFile(t, based, name, content)
@@ -137,7 +169,10 @@ func TestCommandCouldNotRun(t *testing.T) {
 		{"a ref the clone lacks", based, []string{"report", "-base", "nope"}, `test-map: -base "nope" does not name a commit in this clone (fetch it, or pass a commit)`},
 		{"an empty ref", based, []string{"report", "-base", ""}, `test-map: -base "" does not name a commit in this clone`},
 		{"a base map that does not read", based, []string{"report", "-base", "badmap"}, "test-map: the base map does not read as the format:\nbadmap:TESTS.md:9: "},
+		{"a base map whose block comes after a heading", based, []string{"report", "-base", "latemap"}, "test-map: the base map does not read as the format:\nlatemap:TESTS.md:1: no `testmap` block"},
 		{"a base map linked out of the tree", based, []string{"report", "-base", "linkout"}, `test-map: -base "linkout": TESTS.md links to ../outside.md, outside the tree`},
+		{"a base map linked through a path that is not plain", based, []string{"report", "-base", "linkdetour"}, `test-map: -base "linkdetour": TESTS.md links to "missing/../map.md", which is not a plain path`},
+		{"a base map linked to itself", based, []string{"report", "-base", "linkloop"}, `test-map: -base "linkloop": TESTS.md: more than 40 links in a row`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

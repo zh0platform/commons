@@ -18,7 +18,7 @@ const maxLinkHops = 40
 
 // partialCloneKey matches the configuration names (Git lowers section and key) that make a clone partial: a promisor
 // remote, a remote's filter, or the partial-clone extension.
-var partialCloneKey = regexp.MustCompile(`^(remote\..+\.(promisor|partialclonefilter)|extensions\.partialclone)$`)
+var partialCloneKey = regexp.MustCompile(`(?s)^(remote\..+\.(promisor|partialclonefilter)|extensions\.partialclone)$`)
 
 // repositoryTop asks Git for the top of the work tree that holds dir.
 func repositoryTop(dir string) (string, error) {
@@ -56,23 +56,30 @@ func baseCommit(top, ref string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
-// readsWithoutFetching refuses a partial clone whose Git would fetch the base's missing objects: one with a promisor
-// remote or the partial-clone extension, under a Git before 2.45, which lacks --no-lazy-fetch.
+// readsWithoutFetching refuses a partial clone under a Git before 2.45, which lacks --no-lazy-fetch and would fetch
+// the base's missing objects.
 func readsWithoutFetching(top string) error {
-	command := exec.Command("git", "config", "--list", "--name-only", "-z")
-	command.Dir = top
-	out, err := runGit(command)
-	if err != nil {
+	partial, err := partialClone(top)
+	if err != nil || !partial {
 		return err
-	}
-	if !slices.ContainsFunc(strings.Split(out, "\x00"), partialCloneKey.MatchString) {
-		return nil
 	}
 	probe := exec.Command("git", "--no-lazy-fetch", "version")
 	if _, err := runGit(probe); err != nil {
 		return errors.New("this is a partial clone: -base needs Git 2.45 or later, which reads without fetching")
 	}
 	return nil
+}
+
+// partialClone reports whether the clone at top has a promisor remote, a remote's filter or the partial-clone
+// extension in any configuration Git reads there.
+func partialClone(top string) (bool, error) {
+	command := exec.Command("git", "config", "--list", "--name-only", "-z")
+	command.Dir = top
+	out, err := runGit(command)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(strings.Split(out, "\x00"), partialCloneKey.MatchString), nil
 }
 
 // baseFile returns the text at name in the commit's tree, following links while they stay inside the tree, or ""
@@ -100,6 +107,9 @@ func baseFile(top, commit, name string) (string, error) {
 		target, err := blob(top, object)
 		if err != nil {
 			return "", err
+		}
+		if target != path.Clean(target) {
+			return "", fmt.Errorf("%s links to %q, which is not a plain path inside the tree: write the link as a clean relative path", name, target)
 		}
 		next := path.Join(path.Dir(name), target)
 		if path.IsAbs(target) || next == ".." || strings.HasPrefix(next, "../") {
@@ -129,10 +139,12 @@ func blob(top, object string) (string, error) {
 
 // runGit runs one Git command to its end, with lazy fetching off, and returns its output, or an error carrying Git's
 // own message. GIT_NO_LAZY_FETCH keeps a partial clone from fetching (Git 2.45 and later; an older Git ignores it).
+// GIT_CONFIG is dropped: it redirects only git config, which would then miss the clone's own configuration.
 func runGit(command *exec.Cmd) (string, error) {
 	var stdout, stderr bytes.Buffer
 	command.Stdout, command.Stderr = &stdout, &stderr
-	command.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1")
+	environment := slices.DeleteFunc(os.Environ(), func(variable string) bool { return strings.HasPrefix(variable, "GIT_CONFIG=") })
+	command.Env = append(environment, "GIT_NO_LAZY_FETCH=1")
 	err := command.Run()
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 		message := strings.TrimSpace(stderr.String())

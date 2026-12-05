@@ -98,12 +98,8 @@ func appendTestRow(rows []reportRow, tests testMap, entry row, level string, ids
 // lines lists the tree's critical ids and its candidates in printed order; kind 4 needs the base.
 func (t tree) lines(base *baseTree) (critical, candidates []reportLine) {
 	citing := map[string][]reportRow{}
-	var ids []string
 	for _, r := range t.rows {
 		for _, id := range r.ids {
-			if citing[id] == nil {
-				ids = append(ids, id)
-			}
 			citing[id] = append(citing[id], r)
 		}
 	}
@@ -127,8 +123,8 @@ func (t tree) lines(base *baseTree) (critical, candidates []reportLine) {
 		}
 		return r
 	}
-	for _, id := range ids {
-		candidates = append(candidates, t.overlaps(id, citing[id], shown)...)
+	for id, rows := range citing {
+		candidates = append(candidates, t.overlaps(id, rows, shown)...)
 	}
 	for _, r := range t.rows {
 		if r.pinsNothing {
@@ -230,7 +226,7 @@ func (t tree) unlistedSpecIDs() []string {
 	if len(prefixes) == 0 {
 		return nil
 	}
-	form := regexp.MustCompile(`^(?:` + strings.Join(prefixes, "|") + `)-[0-9]+[A-Z]?$`)
+	form := regexp.MustCompile(`^(?:` + strings.Join(distinct(prefixes), "|") + `)-[0-9]+[A-Z]?$`)
 	var unlisted []string
 	for _, id := range slices.Sorted(maps.Keys(t.spec)) {
 		if form.MatchString(id) && !listed[id] {
@@ -274,7 +270,11 @@ func formatReport(current tree, checkFindings int, base *baseTree) string {
 	}
 	out.WriteString(header + "\n")
 	if checkFindings > 0 {
-		fmt.Fprintf(&out, "The check has %d findings (run test-map): these lines may move once they are fixed.\n", checkFindings)
+		findings := "findings"
+		if checkFindings == 1 {
+			findings = "finding"
+		}
+		fmt.Fprintf(&out, "The check has %d %s (run test-map): these lines may move once they are fixed.\n", checkFindings, findings)
 	}
 	critical, candidates := current.lines(base)
 	if base != nil {
