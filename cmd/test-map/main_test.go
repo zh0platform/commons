@@ -146,6 +146,11 @@ func TestCommandCouldNotRun(t *testing.T) {
 	gitIn(t, based, "add", ".")
 	commitAll(t, based, "a map linked through a path the tree does not hold")
 	gitIn(t, based, "tag", "linkdetour")
+	gitIn(t, based, "rm", "-q", "TESTS.md")
+	writeFile(t, based, "TESTS.md", linkTo+"map.md/.")
+	gitIn(t, based, "add", ".")
+	commitAll(t, based, "a map linked to a file as if it were a folder")
+	gitIn(t, based, "tag", "linkdot")
 	gitIn(t, based, "rm", "-q", "TESTS.md", "map.md")
 	writeFile(t, based, "TESTS.md", linkTo+"TESTS.md")
 	gitIn(t, based, "add", ".")
@@ -172,6 +177,7 @@ func TestCommandCouldNotRun(t *testing.T) {
 		{"a base map whose block comes after a heading", based, []string{"report", "-base", "latemap"}, "test-map: the base map does not read as the format:\nlatemap:TESTS.md:1: no `testmap` block"},
 		{"a base map linked out of the tree", based, []string{"report", "-base", "linkout"}, `test-map: -base "linkout": TESTS.md links to ../outside.md, outside the tree`},
 		{"a base map linked through a path that is not plain", based, []string{"report", "-base", "linkdetour"}, `test-map: -base "linkdetour": TESTS.md links to "missing/../map.md", which is not a plain path`},
+		{"a base map linked to a file as a folder", based, []string{"report", "-base", "linkdot"}, `test-map: -base "linkdot": TESTS.md links to "map.md/.", which is not a plain path`},
 		{"a base map linked to itself", based, []string{"report", "-base", "linkloop"}, `test-map: -base "linkloop": TESTS.md: more than 40 links in a row`},
 	}
 	for _, tc := range cases {

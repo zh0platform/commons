@@ -109,7 +109,7 @@ func baseFile(top, commit, name string) (string, error) {
 			return "", err
 		}
 		if !plainLink(target) {
-			return "", fmt.Errorf("%s links to %q, which is not a plain path inside the tree: write the link without .. after a folder name and without a closing slash", name, target)
+			return "", fmt.Errorf("%s links to %q, which is not a plain path inside the tree: write the link without .. after a folder name, ending in the file's name", name, target)
 		}
 		next := path.Join(path.Dir(name), target)
 		if path.IsAbs(target) || next == ".." || strings.HasPrefix(next, "../") {
@@ -121,11 +121,11 @@ func baseFile(top, commit, name string) (string, error) {
 }
 
 // plainLink reports whether a link target can be resolved by joining it to the link's folder: a checkout passes
-// through every folder a target names, so a .. after a folder name, which a join cancels without looking, or a closing
-// slash, which a file cannot have, would read another file than a checkout does. Leading .. climb folders the tree
-// lookup already found.
+// through every folder a target names, so a .. after a folder name, which a join cancels without looking, or a last
+// part that is no name (a closing slash, . or ..), which a file cannot have, would read another file than a checkout
+// does. Leading .. climb folders the tree lookup already found.
 func plainLink(target string) bool {
-	if target == "" || strings.HasSuffix(target, "/") {
+	if last := path.Base("/" + target); target == "" || strings.HasSuffix(target, "/") || last == "." || last == ".." {
 		return false
 	}
 	named := false
