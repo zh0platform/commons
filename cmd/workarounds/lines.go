@@ -126,84 +126,118 @@ type dartFrame struct {
 // interpolations (code, holding strings of their own) and nesting block comments. A quote in a comment opens no
 // string, a comment leader in a string starts no comment.
 func dartCode(lines []string) []dartLine {
-	var open []dartFrame // innermost last; empty in plain code
-	depth := 0           // the block comments open
+	var scan dartScan
 	read := make([]dartLine, 0, len(lines))
 	for _, line := range lines {
-		var code, note strings.Builder
-		commented, at := depth > 0, 0
-		if depth > 0 { // a block comment's line: its leading blanks and stars are no text
-			at = len(line) - len(strings.TrimLeft(line, " \t"))
-			at += leadingStars(line[at:])
-		}
-		for at < len(line) {
-			rest := line[at:]
-			var top dartFrame
-			if len(open) > 0 {
-				top = open[len(open)-1]
-			}
-			switch {
-			case depth > 0 && strings.HasPrefix(rest, "*/"):
-				depth, at = depth-1, at+2
-				note.WriteByte(' ')
-				if depth == 0 && code.Len() > 0 && !strings.HasSuffix(code.String(), " ") {
-					code.WriteByte(' ') // `const/* x */wait` is two words
-				}
-			case depth > 0 && strings.HasPrefix(rest, "/*"):
-				depth, at = depth+1, at+2
-			case depth > 0:
-				note.WriteByte(rest[0])
-				at++
-			case top.quote != "" && !top.raw && rest[0] == '\\' && len(rest) > 1:
-				code.WriteString("  ")
-				at += 2
-			case top.quote != "" && strings.HasPrefix(rest, top.quote):
-				code.WriteString(top.quote)
-				at, open = at+len(top.quote), open[:len(open)-1]
-			case top.quote != "" && !top.raw && strings.HasPrefix(rest, "${"):
-				code.WriteString("${")
-				at, open = at+2, append(open, dartFrame{})
-			case top.quote != "":
-				code.WriteByte(' ')
-				at++
-			case strings.HasPrefix(rest, "//"):
-				note.WriteString(strings.TrimLeft(rest, "/"))
-				commented, at = true, len(line)
-			case strings.HasPrefix(rest, "/*"):
-				depth, commented = 1, true
-				at += 2 + leadingStars(rest[2:])
-			case len(open) > 0 && (rest[0] == '{' || rest[0] == '}'):
-				switch {
-				case rest[0] == '{':
-					open[len(open)-1].braces++
-				case top.braces == 0:
-					open = open[:len(open)-1] // the interpolation ends; its string goes on
-				default:
-					open[len(open)-1].braces--
-				}
-				code.WriteByte(rest[0])
-				at++
-			default:
-				quote, raw := dartQuote(line, at)
-				if quote == "" {
-					code.WriteByte(rest[0])
-					at++
-					continue
-				}
-				start := len(quote)
-				if raw {
-					start++
-				}
-				code.WriteString(rest[:start])
-				at, open = at+start, append(open, dartFrame{quote: quote, raw: raw})
-			}
-		}
-		for len(open) > 0 && len(open[len(open)-1].quote) == 1 {
-			open = open[:len(open)-1] // a single-quoted string ends with its line
-		}
-		read = append(read, dartLine{code.String(), strings.TrimSpace(note.String()), commented})
+		read = append(read, scan.line(line))
 	}
 	return read
+}
+
+// dartScan is dartCode's state, carried from line to line, and the line being read.
+type dartScan struct {
+	open       []dartFrame // innermost last; empty in plain code
+	depth      int         // the block comments open
+	code, note strings.Builder
+	commented  bool
+}
+
+// line reads one line in the state the lines above left, each offset by the reader of its lexical state.
+func (s *dartScan) line(line string) dartLine {
+	s.code.Reset()
+	s.note.Reset()
+	s.commented = s.depth > 0
+	at := 0
+	if s.depth > 0 { // a block comment's line: its leading blanks and stars are no text
+		at = len(line) - len(strings.TrimLeft(line, " \t"))
+		at += leadingStars(line[at:])
+	}
+	for at < len(line) {
+		switch {
+		case s.depth > 0:
+			at = s.inComment(line, at)
+		case len(s.open) > 0 && s.open[len(s.open)-1].quote != "":
+			at = s.inString(line, at)
+		default:
+			at = s.inCode(line, at)
+		}
+	}
+	for len(s.open) > 0 && len(s.open[len(s.open)-1].quote) == 1 {
+		s.open = s.open[:len(s.open)-1] // a single-quoted string ends with its line
+	}
+	return dartLine{s.code.String(), strings.TrimSpace(s.note.String()), s.commented}
+}
+
+// inComment reads at an offset inside a block comment and returns the offset after what it read.
+func (s *dartScan) inComment(line string, at int) int {
+	rest := line[at:]
+	switch {
+	case strings.HasPrefix(rest, "*/"):
+		s.depth--
+		s.note.WriteByte(' ')
+		if s.depth == 0 && s.code.Len() > 0 && !strings.HasSuffix(s.code.String(), " ") {
+			s.code.WriteByte(' ') // `const/* x */wait` is two words
+		}
+		return at + 2
+	case strings.HasPrefix(rest, "/*"):
+		s.depth++
+		return at + 2
+	}
+	s.note.WriteByte(rest[0])
+	return at + 1
+}
+
+// inString reads at an offset inside the innermost open string, blanking its contents.
+func (s *dartScan) inString(line string, at int) int {
+	rest, top := line[at:], s.open[len(s.open)-1]
+	switch {
+	case !top.raw && rest[0] == '\\' && len(rest) > 1:
+		s.code.WriteString("  ")
+		return at + 2
+	case strings.HasPrefix(rest, top.quote):
+		s.code.WriteString(top.quote)
+		s.open = s.open[:len(s.open)-1]
+		return at + len(top.quote)
+	case !top.raw && strings.HasPrefix(rest, "${"):
+		s.code.WriteString("${")
+		s.open = append(s.open, dartFrame{})
+		return at + 2
+	}
+	s.code.WriteByte(' ')
+	return at + 1
+}
+
+// inCode reads at an offset in code: plain, or inside an interpolation, whose closing brace returns to its string.
+func (s *dartScan) inCode(line string, at int) int {
+	rest := line[at:]
+	interpolation := len(s.open) > 0
+	switch {
+	case strings.HasPrefix(rest, "//"):
+		s.note.WriteString(strings.TrimLeft(rest, "/"))
+		s.commented = true
+		return len(line)
+	case strings.HasPrefix(rest, "/*"):
+		s.depth, s.commented = 1, true
+		return at + 2 + leadingStars(rest[2:])
+	case interpolation && rest[0] == '{':
+		s.open[len(s.open)-1].braces++
+	case interpolation && rest[0] == '}' && s.open[len(s.open)-1].braces == 0:
+		s.open = s.open[:len(s.open)-1]
+	case interpolation && rest[0] == '}':
+		s.open[len(s.open)-1].braces--
+	default:
+		if quote, raw := dartQuote(line, at); quote != "" {
+			start := len(quote)
+			if raw {
+				start++
+			}
+			s.code.WriteString(rest[:start])
+			s.open = append(s.open, dartFrame{quote: quote, raw: raw})
+			return at + start
+		}
+	}
+	s.code.WriteByte(rest[0])
+	return at + 1
 }
 
 // dartQuote is the quote of a string that starts at a line's offset, and whether the string is raw (`r'...'`).
