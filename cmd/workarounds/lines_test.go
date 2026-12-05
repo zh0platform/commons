@@ -38,6 +38,8 @@ func TestLineLimits(t *testing.T) {
 		{"a Dart block comment opened inside a string", "lib/a.dart", "const usage = '''\n/* usage\n''';\nconst pollTimeout = Duration(seconds: 5);\n", nil, []string{"4: pollTimeout has no basis"}},
 		{"a TypeScript line in a block comment", "src/a.ts", "/*\nconst X_WAIT = 5;\n*/\n", nil, nil},
 		{"a TypeScript watchdog with sign and parentheses", "src/a.ts", "const WATCHDOG = 30_000;\nconst X_WAIT = -(5e3); /* derived: x */\n", nil, []string{"1: WATCHDOG has no basis"}},
+		{"a TypeScript limit marked as a workaround", "src/a.ts", "// workaround: a; remove when b\nconst X_WAIT = 5;\n", []string{"1: a; remove when b"}, nil},
+		{"a workflow limit marked as a workaround", workflow, "jobs:\n  a:\n    # workaround: a; remove when b\n    timeout-minutes: 30\n", []string{"3: a; remove when b"}, nil},
 		{"a TypeScript test file", "src/a.test.ts", "const X_WAIT = 5;\n", nil, nil},
 		{"workflow timeouts", workflow, "jobs:\n  a:\n    # measured: 2m24s max\n    timeout-minutes: 30\n  b:\n    timeout-minutes: 3\n    steps:\n      - timeout-minutes: 2 # derived: x\n      - timeout-minutes: ${{ inputs.t }}\n      - timeout-minutes: # nothing\n      - timeout-minutes: '${{ inputs.u }}'\n", nil, []string{"6: timeout-minutes has no basis"}},
 		{"a workflow note in prose", workflow, "# Measured 2026-11-24, cold: 2m\ntimeout-minutes: 30\n", nil, []string{"2: note is"}},
