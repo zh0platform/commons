@@ -25,10 +25,6 @@ import (
 	"github.com/zh0platform/commons/internal/repo"
 )
 
-// binaryProbe is how far a file is searched for a NUL byte that makes it binary: Git's own rule (xdiff's
-// buffer_is_binary reads the first 8000 bytes).
-const binaryProbe = 8000
-
 const usage = "run workarounds [-squawk-floor <migration>] in the repository to check"
 
 var generatedLine = regexp.MustCompile(`^(Code generated .* DO NOT EDIT\.|GENERATED CODE - DO NOT MODIFY BY HAND)$`)
@@ -114,9 +110,9 @@ func ownedElsewhere(name string) bool {
 // readEntry reads one tracked file: nothing from a link, a binary or a generated file; a finding when it is missing on
 // disk; the squawk ignores of a migration below the floor, not judged; else what its reader finds.
 func readEntry(root *os.Root, name string, frozen bool, fileLines []format.FileLine) (reading, error) {
-	text, err := repo.ReadPlain(root, name)
+	text, err := repo.ReadText(root, name)
 	switch {
-	case errors.Is(err, repo.ErrSkipped):
+	case errors.Is(err, repo.ErrSkipped), errors.Is(err, repo.ErrBinary):
 		return reading{}, nil
 	case errors.Is(err, fs.ErrNotExist):
 		return reading{problems: []problem{{0, missingKind, "missing on disk: the check needs a full checkout"}}}, nil
@@ -124,8 +120,6 @@ func readEntry(root *os.Root, name string, frozen bool, fileLines []format.FileL
 		return reading{}, fmt.Errorf("a tracked file cannot be read: %w", err)
 	}
 	switch {
-	case strings.Contains(text[:min(len(text), binaryProbe)], "\x00"):
-		return reading{}, nil
 	case frozen:
 		return reading{frozen: squawkDirectives(text)}, nil
 	case path.Ext(name) == ".go":

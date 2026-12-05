@@ -20,8 +20,9 @@
 # is not. On any failure DEST/NAME is unchanged.
 set -eu
 
-# Bounds per download: one attempt 120 s, all retries together 240 s. On the Ampere (2026-11-24, cold) cosign (146 MB),
-# Trivy and its bundle, with both image scans, took 14 s; the slowest download seen (Trivy's database on the Mac) 25 s.
+# Bounds per download: one attempt 120 s, all retries together 240 s. derived: about five times the slowest download
+# measured, Trivy's database on the Mac, 25 s (cold on the Ampere, 2026-11-24, cosign (146 MB), Trivy and its bundle
+# with both image scans took 14 s; in a product's CI the longest install took 2.5 s, 2026-12-05), and two attempts.
 max_time=120
 retry_max_time=240
 

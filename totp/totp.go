@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// Period is the length of one step.
+// Period is the length of one step. derived: RFC 6238, section 5.2, recommends a default time step of 30 seconds.
 const Period = 30 * time.Second
 
 // Step is the step that instant t falls in.

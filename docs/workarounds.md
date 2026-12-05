@@ -25,7 +25,8 @@ or `GENERATED CODE - DO NOT MODIFY BY HAND`. A byte-order mark and CRLF line end
 
 **Comments.** In Go every comment the parser returns, one comment group being one block. In Markdown (`.md`) the
 prose: a block is a paragraph or a list item, ended by a blank line, a heading, the next list item or a fence; quote
-markers, the list marker and a task box are left out, and fences and code spans are not read. In every other file a
+markers, an HTML comment's `<!--` and `-->`, the list marker and a task box are left out, and fences and code spans
+are not read. In every other file a
 comment line is one whose first text is `//`, `#`, `-- ` (with its space; in `.sql` any `--`), `/*` or `<!--`, or a
 line of a `/* */` or `<!-- -->` block still open; consecutive comment lines are one block.
 
@@ -36,12 +37,15 @@ then a space). The block's lines are joined with one space. The limit is the tex
 to the first sentence end followed by a capital letter, the next marker, or the block's end.
 
 ```go
-// Exit statuses. workaround: `go run` reports any non-zero status as 1, so a caller sees only 0 or non-zero;
-// remove when a consumer needs the difference and builds the binary instead.
+// Exit statuses. workaround: `go run` exits 1 for any non-zero status (golang/go#13440); remove when `go help run`
+// no longer says "The exit status of Run is not the exit status of the compiled binary".
 ```
 
-is listed as `path:1: workaround: ...; remove when a consumer needs the difference and builds the binary instead`.
-A marker without `remove when`, with `remove when` not after `; `, or with an empty limit or exit is a finding. "a
+is listed as `path:1: workaround: ...; remove when `go help run` no longer says "The exit status of Run is not the exit
+status of the compiled binary"`.
+A marker without `remove when`, with `remove when` not after `; `, or with an empty limit or exit is a finding. The
+check verifies that an exit is present; review judges whether it is observable (an upstream issue or change, a
+version, or a condition someone can check). "a
 known workaround: restart it" is prose, not a marker; the line `workaround: <limit>; remove when <exit>` explains the
 form and is neither listed nor a finding.
 

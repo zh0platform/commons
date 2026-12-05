@@ -23,6 +23,8 @@ func TestLineLimits(t *testing.T) {
 		{"a TypeScript limit over another constant", "src/a.ts", "const BASE_DELAY = 100; // derived: x\nconst MAX_DELAY = BASE_DELAY * 8\n", nil, []string{"2: MAX_DELAY has no basis"}},
 		{"TypeScript names and values that are no limits", "src/a.tsx", "const DISCLOSURE = \"x\";\nconst ADMIN = 1;\nconst OUTBOUND = 2;\nconst X_MS = 5;\nconst X_WAIT = other.value;\n", nil, nil},
 		{"one TypeScript comment covers the first", "src/a.ts", "/** measured: x */\nconst A_TIMEOUT = 5;\nconst B_TIMEOUT = 6;\n", nil, []string{"3: B_TIMEOUT has no basis"}},
+		{"a Dart line in a block comment", "lib/a.dart", "/*\nconst oldLimit = Duration(seconds: 5);\n*/\n", nil, nil},
+		{"a TypeScript block comment before a line comment", "src/a.ts", "const A_TIMEOUT = 5 /* derived: x */ // ms\nconst B_TIMEOUT = 5 /* x */ // y\n", nil, []string{"2: B_TIMEOUT has no basis"}},
 		{"a TypeScript line in a block comment", "src/a.ts", "/*\nconst X_WAIT = 5;\n*/\n", nil, nil},
 		{"a TypeScript watchdog with sign and parentheses", "src/a.ts", "const WATCHDOG = 30_000;\nconst X_WAIT = -(5e3); /* derived: x */\n", nil, []string{"1: WATCHDOG has no basis"}},
 		{"a TypeScript test file", "src/a.test.ts", "const X_WAIT = 5;\n", nil, nil},

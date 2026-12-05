@@ -2,9 +2,13 @@ package main
 
 import (
 	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestArgumentsThatCannotStart(t *testing.T) {
@@ -165,4 +169,57 @@ func TestReferrersList(t *testing.T) {
 			}
 		})
 	}
+}
+
+// standIn writes a gh that records each call's arguments in the file $calls names and then runs script.
+func standIn(t *testing.T, script string) (tool, calls string) {
+	dir := t.TempDir()
+	tool, calls = filepath.Join(dir, "gh"), filepath.Join(dir, "calls")
+	text := "#!/bin/sh\ncalls='" + calls + "'\necho \"$*\" >> \"$calls\"\n" + script
+	if err := os.WriteFile(tool, []byte(text), 0o700); err != nil { //nolint:gosec // the stand-in runs as a program, so its owner needs the execute bit
+		t.Fatal(err)
+	}
+	return tool, calls
+}
+
+// callsOf returns the recorded calls that hold word.
+func callsOf(t *testing.T, calls, word string) []string {
+	raw, err := os.ReadFile(calls)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return slices.DeleteFunc(strings.Split(string(raw), "\n"), func(line string) bool { return !strings.Contains(line, word) })
+}
+
+func TestACallWithoutAnAnswerWithinItsBoundFails(t *testing.T) {
+	const bound = 300 * time.Millisecond
+	t.Run("a hung listing deletes nothing", func(t *testing.T) {
+		gh, _ := standIn(t, "exec sleep 60\n")
+		reg := newRegistry()
+		reg.releases(5, true)
+		this := reg.release("new", young, true, ociIndexType)
+		store := tools{gh: gh, bound: bound}.store("img", "pkg")
+		store.listTags, store.read, store.remove = reg.listTags, reg.read, reg.remove
+		started := time.Now()
+		err := retention{this: this, keep: 3, cutoff: cutoff, delete: true}.run(store, func(string) {})
+		if err == nil || !strings.Contains(err.Error(), "no answer within 300ms") || len(reg.attempts) > 0 {
+			t.Errorf("run = %v after deletes %q, want the listing failed by its bound and nothing deleted", err, reg.attempts)
+		}
+		if took := time.Since(started); took > bound+waitDelay+time.Second {
+			t.Errorf("the hung listing ended after %v, want its bound", took)
+		}
+	})
+	t.Run("a delete that hangs after a 404 line stops the rest", func(t *testing.T) {
+		gh, calls := standIn(t, "[ \"$(grep -c DELETE \"$calls\")\" = 1 ] && exit 0\necho '(HTTP 404)' >&2\nexec sleep 60\n")
+		reg := newRegistry()
+		reg.releases(5, true)
+		this := reg.release("new", young, true, ociIndexType)
+		listing := reg.listing()
+		store := tools{gh: gh, bound: bound}.store("img", "pkg")
+		store.listVersions, store.listTags, store.read = func() ([]version, error) { return listing, nil }, reg.listTags, reg.read
+		err := retention{this: this, keep: 3, cutoff: cutoff, delete: true}.run(store, func(string) {})
+		if deletes := callsOf(t, calls, "DELETE"); err == nil || !strings.Contains(err.Error(), "no answer within") || len(deletes) != 2 {
+			t.Errorf("run = %v after deletes %q, want the first kept, the second failed by its bound, no third", err, deletes)
+		}
+	})
 }

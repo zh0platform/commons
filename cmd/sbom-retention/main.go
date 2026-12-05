@@ -12,6 +12,7 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -31,11 +32,22 @@ const (
 	// minKeep: whatever -keep says, the newest three releases stay (the newest, the one before it as the usual
 	// rollback target, and one more): a minimum history, not a lookup of what is deployed.
 	minKeep = 3
-	// minAge: nothing younger is deleted, so a parallel run's push survives until its tags have landed.
+	// minAge: nothing younger is deleted, so a parallel run's push survives until its tags have landed. derived: a
+	// push can be untagged for as long as its publish job runs, and docs/ci.md's consumer precondition lets that job
+	// run anywhere well under an hour; a shorter value needs a tighter precondition first. Measured beside it, not
+	// its basis: first push to final tag at most 26.7 s, the job at most 211 s (one product, n=36, 2026-12-05).
 	minAge = time.Hour
 	// githubHost: GHCR's packages live on github.com, whatever host gh would pick from GH_HOST, so the versions listed
 	// and deleted are those of the package the -image check names.
 	githubHost = "github.com"
+	// callBound: a gh, oras or trivy call without an answer within it fails. derived: the slowest calls measured in a
+	// product's runs (n=11, 2026-12-05) are the listing with its registry reads, 29.7 s together, and one platform's
+	// SBOM with its push, 6.3 s; four times the slowest is a hang guard, not a promise to end before the CI job's limit.
+	callBound = 2 * time.Minute
+	// waitDelay: after a call's deadline kills the tool, how long its pipes may stay open before they are closed.
+	// measured 2026-12-06: a killed stand-in released its pipes within 2 ms of the deadline in 50 runs; 5 s leaves a
+	// slow host ample room and still ends a call whose child keeps the pipes open.
+	waitDelay = 5 * time.Second
 )
 
 var (
@@ -157,18 +169,25 @@ func finish(failed []string, retentionErr error, log func(string)) int {
 // tools are the paths of ORAS, Trivy and gh, and the folder for the SBOM files.
 type tools struct {
 	oras, trivy, gh, temp string
+	bound                 time.Duration // each call's deadline: callBound
 }
 
-// run runs a tool in dir and returns its standard output. A failure is "<command> failed (<detail>)", wrapping the
-// detail: the tool's standard error, or how it ended. The error text appears only in the line that reports it.
-func run(dir, name string, args ...string) ([]byte, error) {
-	cmd := exec.Command(name, args...)
-	cmd.Dir = dir
+// run runs a tool in dir and returns its standard output. A failure is "<command> failed (<detail>)", wrapping the detail:
+// "no answer within <bound>" when the deadline fired, whatever the tool printed before, else the tool's standard
+// error, or how it ended. The error text appears only in the line that reports it.
+func (t tools) run(dir, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), t.bound)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir, cmd.WaitDelay = dir, waitDelay
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
 		detail := errors.New(cmp.Or(strings.TrimSpace(stderr.String()), err.Error()))
+		if ctx.Err() != nil {
+			detail = fmt.Errorf("no answer within %v", t.bound)
+		}
 		return nil, fmt.Errorf("%s %s failed (%w)", filepath.Base(name), strings.Join(args, " "), detail)
 	}
 	return out, nil
@@ -178,7 +197,7 @@ func run(dir, name string, args ...string) ([]byte, error) {
 // as no SBOM: an unconfirmed absence would attach a second one.
 func (t tools) attachSBOM(image string, p child, log func(string)) error {
 	subject := image + "@" + p.Digest
-	out, err := run("", t.oras, "discover", "--distribution-spec", "v1.1-referrers-tag", "--artifact-type", cycloneDXType,
+	out, err := t.run("", t.oras, "discover", "--distribution-spec", "v1.1-referrers-tag", "--artifact-type", cycloneDXType,
 		"--format", "json", subject)
 	if err != nil {
 		return err
@@ -193,7 +212,7 @@ func (t tools) attachSBOM(image string, p child, log func(string)) error {
 	}
 	file := "sbom-" + p.Platform.Architecture + ".cdx.json"
 	path := filepath.Join(t.temp, file)
-	if _, err := run("", t.trivy, "image", "--image-src", "remote", "--format", "cyclonedx", "--config", "",
+	if _, err := t.run("", t.trivy, "image", "--image-src", "remote", "--format", "cyclonedx", "--config", "",
 		"--disable-telemetry", "--skip-version-check", "--quiet", "--output", path, subject); err != nil {
 		return err
 	}
@@ -205,7 +224,7 @@ func (t tools) attachSBOM(image string, p child, log func(string)) error {
 		return fmt.Errorf("%s does not describe %s with its Go modules and Debian packages", path, p.Digest)
 	}
 	// From inside the folder with the bare name, so the layer's title is the file name and not a path.
-	out, err = run(t.temp, t.oras, "attach", "--distribution-spec", "v1.1-referrers-tag", "--artifact-type",
+	out, err = t.run(t.temp, t.oras, "attach", "--distribution-spec", "v1.1-referrers-tag", "--artifact-type",
 		cycloneDXType, "--format", "go-template", "--template", "{{.digest}}", subject, file+":"+cycloneDXType)
 	if err != nil {
 		return err
@@ -244,14 +263,14 @@ func referrersOf(out []byte) ([]string, error) {
 func (t tools) store(image, pkg string) packageStore {
 	return packageStore{
 		listVersions: func() ([]version, error) {
-			out, err := run("", t.gh, "api", "--hostname", githubHost, "--paginate", pkg+"/versions?per_page=100", "--jq", ".[]")
+			out, err := t.run("", t.gh, "api", "--hostname", githubHost, "--paginate", pkg+"/versions?per_page=100", "--jq", ".[]")
 			if err != nil {
 				return nil, err
 			}
 			return parseListing(out)
 		},
 		listTags: func() ([]string, error) {
-			out, err := run("", t.oras, "repo", "tags", image)
+			out, err := t.run("", t.oras, "repo", "tags", image)
 			return strings.Fields(string(out)), err
 		},
 		// Retention quotes a failed read or delete as the tool's own error text.
@@ -260,11 +279,11 @@ func (t tools) store(image, pkg string) packageStore {
 			if digestForm.MatchString(ref) {
 				target = image + "@" + ref
 			}
-			out, err := run("", t.oras, "manifest", "fetch", target)
+			out, err := t.run("", t.oras, "manifest", "fetch", target)
 			return out, errors.Unwrap(err)
 		},
 		remove: func(v version) error {
-			_, err := run("", t.gh, "api", "--hostname", githubHost, "-X", "DELETE", pkg+"/versions/"+strconv.FormatInt(v.ID, 10), "--silent")
+			_, err := t.run("", t.gh, "api", "--hostname", githubHost, "-X", "DELETE", pkg+"/versions/"+strconv.FormatInt(v.ID, 10), "--silent")
 			if err = errors.Unwrap(err); err != nil && strings.Contains(err.Error(), "(HTTP 404)") {
 				return errGone
 			}
@@ -275,7 +294,7 @@ func (t tools) store(image, pkg string) packageStore {
 
 // findTools resolves bin/oras and bin/trivy in the working directory, gh on PATH, and RUNNER_TEMP.
 func findTools() (tools, error) {
-	var t tools
+	t := tools{bound: callBound}
 	for _, tool := range []struct {
 		path *string
 		name string

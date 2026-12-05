@@ -43,10 +43,12 @@ fix: check-tools
 unit:
 	$(RUNNER) -- $(GO_TEST) -tags database ./...
 
-# The runner as a real process: it starts runs of its own. Its runs may each take 12 minutes on a cold machine
-# (withdb/stack_test.go, runBound), so the test gets 20, inside the CI job's 30.
+# The runner as a real process: it starts runs of its own. derived: the whole test took at most 33 s on CI (x64 and
+# arm64, 2026-12-05); one wait hanging to runBound (14 minutes, withdb/export_test.go RunBound) plus the removal after
+# it (removeBound, 2) makes 17, so a single hung run fails by its own bound, with its output, before go test kills the
+# binary uncleaned. Two waits hanging at once are not covered: go test's kill ends that case.
 stack:
-	$(GO_TEST) -timeout 20m -tags stack ./withdb
+	$(GO_TEST) -timeout 17m -tags stack ./withdb
 
 # The module's Keycloak, started once.
 keycloak:

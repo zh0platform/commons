@@ -18,11 +18,13 @@ import (
 	"time"
 
 	"github.com/zh0platform/commons/internal/selftest"
+	"github.com/zh0platform/commons/withdb"
 )
 
-// runBound is how long a run may take to print a line or to end: above the runner's own start bound (8 minutes,
-// cold images), provisioning's minute and the removal's two, so a slow start fails with the runner's bound named.
-const runBound = 12 * time.Minute
+// runBound is how long a run may take to print a line or to end, its command being quick. derived: the runner's own
+// bounds on its longest path, setup and removal (withdb.RunBound), so a slow start fails with the runner's bound named
+// and a run waited on to its end has its removal covered too.
+const runBound = withdb.RunBound
 
 // prefix starts the names of the test product's projects and folders.
 var prefix = selftest.Product("/").Project

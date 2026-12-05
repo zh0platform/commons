@@ -39,6 +39,10 @@ permissions: {}
 jobs:
   merge:
     runs-on: ubuntu-slim
+    # derived: a pull request costs at most four reads, two merge tries and the 10 s pause, about 22 s with calls of up
+    # to 2 s each (a product's one-pull-request merge job measured 15 s at most over 9 runs, 2026-12-05); 10 minutes
+    # holds 27 pull requests, above Dependabot's default of five open version-update pull requests per ecosystem for a
+    # caller with five ecosystems.
     timeout-minutes: 10
     permissions:
       contents: write

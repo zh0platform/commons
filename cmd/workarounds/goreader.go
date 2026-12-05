@@ -22,11 +22,11 @@ func goMarkers(src string) reading {
 	files := token.NewFileSet()
 	file, err := parser.ParseFile(files, "", src, parser.ParseComments|parser.SkipObjectResolution)
 	if err != nil {
-		line, message := 1, err.Error()
+		line := 1 // the parser's message quotes file text, which the report never prints
 		if list, ok := errors.AsType[scanner.ErrorList](err); ok && len(list) > 0 {
-			line, message = list[0].Pos.Line, list[0].Msg
+			line = list[0].Pos.Line
 		}
-		return reading{problems: []problem{{line, parseKind, "the file does not parse (" + message + "); fix it, so its comments and limits can be read"}}}
+		return reading{problems: []problem{{line, parseKind, "the file does not parse; fix it, so its comments and limits can be read"}}}
 	}
 	if ast.IsGenerated(file) {
 		return reading{}

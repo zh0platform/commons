@@ -15,8 +15,8 @@ import (
 	"strings"
 )
 
-// Exit statuses. workaround: `go run` reports any non-zero status as 1 and prints "exit status 2", so a caller
-// through go run sees only 0 or non-zero; remove when a consumer needs the difference and builds the binary instead.
+// Exit statuses. workaround: `go run` exits 1 for any non-zero status (golang/go#13440); remove when `go help run`
+// no longer says "The exit status of Run is not the exit status of the compiled binary".
 const (
 	ExitClean       = 0
 	ExitFindings    = 1
@@ -90,35 +90,76 @@ func Entries(top string) ([]Entry, error) {
 	return entries, nil
 }
 
-// ErrSkipped is ReadPlain's answer for a path it does not open: a link, a path below a linked folder, or no regular
-// file.
-var ErrSkipped = errors.New("not a regular file below the top without links")
+// BinaryProbe is how far ReadText searches a file for a NUL byte that makes it binary: Git's own rule (xdiff's
+// buffer_is_binary reads the first 8000 bytes).
+const BinaryProbe = 8000
+
+var (
+	// ErrSkipped is the readers' answer for a path they do not open: a link, a path below a linked folder, or no
+	// regular file.
+	ErrSkipped = errors.New("not a regular file below the top without links")
+	// ErrBinary is ReadText's answer for a file with a NUL byte in its first BinaryProbe bytes.
+	ErrBinary = errors.New("a binary file")
+)
 
 // ReadPlain returns the text of name, a path from the root's top, without following any link: no part of the path
 // may be a link, and the last must be a regular file both before it is opened (so a pipe cannot block the read) and
-// as opened. A path missing on disk gives an error wrapping fs.ErrNotExist.
+// as opened. A path missing on disk, or below a part that is no folder, gives an error wrapping fs.ErrNotExist.
 func ReadPlain(root *os.Root, name string) (string, error) {
-	parts := strings.Split(name, "/")
-	for index := range parts {
-		info, err := root.Lstat(strings.Join(parts[:index+1], "/"))
-		if err != nil {
-			return "", err
-		}
-		last := index == len(parts)-1
-		if info.Mode()&fs.ModeSymlink != 0 || (last && !info.Mode().IsRegular()) {
-			return "", ErrSkipped
-		}
-	}
-	file, err := root.Open(name)
+	file, err := openPlain(root, name)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = file.Close() }()
-	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
-		return "", cmp.Or(err, ErrSkipped)
-	}
 	content, err := io.ReadAll(file)
 	return string(content), err
+}
+
+// ReadText is ReadPlain for a file that may be binary: it reads the first BinaryProbe bytes, answers ErrBinary when
+// they hold a NUL byte, and reads the rest only otherwise, so a large binary costs one small read.
+func ReadText(root *os.Root, name string) (string, error) {
+	file, err := openPlain(root, name)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = file.Close() }()
+	probe := make([]byte, BinaryProbe)
+	n, err := io.ReadFull(file, probe)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	if bytes.IndexByte(probe[:n], 0) >= 0 {
+		return "", ErrBinary
+	}
+	rest, err := io.ReadAll(file)
+	return string(probe[:n]) + string(rest), err
+}
+
+// openPlain opens name by ReadPlain's rule; the caller closes the file.
+func openPlain(root *os.Root, name string) (*os.File, error) {
+	parts := strings.Split(name, "/")
+	for index := range parts {
+		info, err := root.Lstat(strings.Join(parts[:index+1], "/"))
+		if err != nil {
+			return nil, err
+		}
+		last := index == len(parts)-1
+		switch {
+		case info.Mode()&fs.ModeSymlink != 0 || (last && !info.Mode().IsRegular()):
+			return nil, ErrSkipped
+		case !last && !info.IsDir():
+			return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+		}
+	}
+	file, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		_ = file.Close() // opened only for reading
+		return nil, cmp.Or(err, ErrSkipped)
+	}
+	return file, nil
 }
 
 // Git runs one Git command to its end, with lazy fetching off, and returns its output, or an error carrying Git's

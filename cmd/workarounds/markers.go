@@ -168,6 +168,7 @@ func markdownBlocks(lines []string) [][]textLine {
 			text, quoted = strings.CutPrefix(text, ">")
 			text = strings.TrimLeft(text, " ")
 		}
+		text = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(text, "<!--"), "-->"))
 		item := listMarker.FindString(text)
 		text = strings.TrimSpace(strings.TrimPrefix(text[len(item):], taskBox.FindString(text[len(item):])))
 		prose := !fenced[index+1] && text != "" && !strings.HasPrefix(text, "#")
@@ -240,9 +241,16 @@ func joinLines(block []textLine) (string, []int, []int) {
 // followed by a capital letter. Both are counted as the given kind. A marker that explains the format gives neither a
 // marker nor a problem.
 func parseMarker(text string, line int, counted kind) (*marker, *problem) {
-	found := removeWhen.FindStringIndex(text)
-	if found == nil {
+	all := removeWhen.FindAllStringIndex(text, -1)
+	if all == nil {
 		return nil, &problem{line, counted, "workaround has no exit; add it in the one form: " + oneForm}
+	}
+	found := all[0]
+	for _, candidate := range all {
+		if strings.HasSuffix(text[:candidate[0]], "; ") {
+			found = candidate
+			break
+		}
 	}
 	before, rest := text[:found[0]], text[found[1]:]
 	if !strings.HasSuffix(before, "; ") {

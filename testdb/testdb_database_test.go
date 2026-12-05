@@ -325,10 +325,15 @@ func dial(t *testing.T, relay *testdb.Forwarder) net.Conn {
 	return conn
 }
 
+// relayCloseWait is how long assertClosed waits for the relay to close its side. measured 2026-12-06: the relay
+// closed within 0.5 ms in each of 40 closes (20 runs of both relay tests, -race, on the Mac); 1 s leaves a factor of
+// 2000 for a loaded CI runner and keeps a relay that never closes from holding the test for long.
+const relayCloseWait = time.Second
+
 // assertClosed waits until the relay's side of conn is closed.
 func assertClosed(t *testing.T, conn net.Conn) {
 	t.Helper()
-	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	_ = conn.SetReadDeadline(time.Now().Add(relayCloseWait))
 	_, err := conn.Read(make([]byte, 1))
 	if timeout, ok := errors.AsType[net.Error](err); err == nil || ok && timeout.Timeout() {
 		t.Errorf("read from the relay = %v, want its end (EOF or reset): the relay kept the connection open", err)

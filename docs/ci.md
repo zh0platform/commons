@@ -34,6 +34,10 @@ the tree was tested as a pull request head; scope then accepts its skip at that 
 The test map's check runs inside `make qa` in a Go repository; a repository whose qa runs in a container without Go
 adds a job `test-map` and names it in `checks` ([test-map.md](test-map.md), "Running it").
 
+Each copied `timeout-minutes` needs its own note in the repository that copies it, `measured:` or `derived:` from that
+repository's own runs; the values below are examples, and `workarounds` fails on one without a note
+([workarounds.md](workarounds.md)).
+
 ```yaml
 name: CI
 

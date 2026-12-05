@@ -96,7 +96,27 @@ func TestReadPlainFollowsNoLinkAndOpensOnlyRegularFiles(t *testing.T) {
 			t.Errorf("ReadPlain(%s) = %v, want ErrSkipped", name, err)
 		}
 	}
-	if _, err := ReadPlain(root, "gone.txt"); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("ReadPlain(gone.txt) = %v, want a missing file", err)
+	for _, name := range []string{"gone.txt", "dir/a.txt/b.go"} { // the second's folder is a file now
+		if _, err := ReadPlain(root, name); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("ReadPlain(%s) = %v, want a missing file", name, err)
+		}
+	}
+}
+
+func TestReadTextStopsAtANulByteInTheProbe(t *testing.T) {
+	top := t.TempDir()
+	late := strings.Repeat("x", BinaryProbe) + "\x00"
+	gittest.Write(t, top, "binary", "x\x00"+strings.Repeat("x", BinaryProbe))
+	gittest.Write(t, top, "late", late)
+	root, err := os.OpenRoot(top)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	if _, err := ReadText(root, "binary"); !errors.Is(err, ErrBinary) {
+		t.Errorf("ReadText(binary) = %v, want ErrBinary", err)
+	}
+	if text, err := ReadText(root, "late"); text != late || err != nil {
+		t.Errorf("ReadText(late) = %d bytes, %v, want all %d: the NUL lies past the probe", len(text), err, len(late))
 	}
 }

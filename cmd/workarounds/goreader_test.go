@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -43,8 +44,8 @@ func TestGoFileThatIsSkippedOrBroken(t *testing.T) {
 	if found := goMarkers("package x\n\nimport t \"time\"\n\nconst a = t.Second\n"); len(found.problems) != 1 {
 		t.Errorf("renamed import = %v, want one finding", found.problems)
 	}
-	findings := goMarkers("package x\n\nconst = \n").problems
-	if gotMarkers, gotFindings := listed(nil, findings); gotMarkers != nil || !matchFindings(gotFindings, []string{"3: does not parse"}) {
-		t.Errorf("broken file = %q, want one finding at its first error", gotFindings)
+	findings := goMarkers("package x\n\nvar token = \"secret\" \"x\"\n").problems
+	if gotMarkers, gotFindings := listed(nil, findings); gotMarkers != nil || !matchFindings(gotFindings, []string{"3: does not parse"}) || strings.Contains(gotFindings[0], `"x"`) {
+		t.Errorf("broken file = %q, want one finding at its first error, without the file's text", gotFindings)
 	}
 }

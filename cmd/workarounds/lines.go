@@ -80,8 +80,9 @@ func judgeLines(lines []string, limits []limitLine, reader kind) ([]marker, []pr
 }
 
 // dartLimits finds Duration constants: a column-0 `const` or an indented `static const` valued `Duration(...)`,
-// outside multi-line strings.
+// outside multi-line strings and comments.
 func dartLimits(lines []string) []limitLine {
+	inComment := commentLines(lines)
 	var limits []limitLine
 	open := ""
 	for index, line := range lines {
@@ -91,7 +92,7 @@ func dartLimits(lines []string) []limitLine {
 				open = toggle(open, quote)
 			}
 		}
-		if found := dartConst.FindStringSubmatch(line); found != nil && !wasOpen {
+		if found := dartConst.FindStringSubmatch(line); found != nil && !wasOpen && !inComment[index+1] {
 			_, trailing := trailingComment(line, "//")
 			limits = append(limits, limitLine{found[1], index + 1, trailing})
 		}
@@ -110,12 +111,7 @@ func toggle(open, quote string) string {
 // typeScriptLimits finds column-0 constants with a limit's name and a numeric value: numbers, arithmetic and
 // constants already found numeric above in the file.
 func typeScriptLimits(lines []string) []limitLine {
-	inComment := map[int]bool{}
-	for _, block := range commentBlocks(lines, false) {
-		for _, line := range block {
-			inComment[line.number] = true
-		}
-	}
+	inComment := commentLines(lines)
 	var limits []limitLine
 	numeric := map[string]bool{}
 	for index, line := range lines {
@@ -133,20 +129,34 @@ func typeScriptLimits(lines []string) []limitLine {
 	return limits
 }
 
-// trailingComment splits a line at the first of the leaders it holds, tried in order, into the code before it and the
-// comment's text; a `/*` comment ends at its `*/`.
-func trailingComment(line string, leaders ...string) (string, string) {
-	for _, leader := range leaders {
-		code, comment, found := strings.Cut(line, leader)
-		if !found {
-			continue
+// commentLines returns the numbers of the lines that are comments, by commentBlocks' rule.
+func commentLines(lines []string) map[int]bool {
+	inComment := map[int]bool{}
+	for _, block := range commentBlocks(lines, false) {
+		for _, line := range block {
+			inComment[line.number] = true
 		}
-		if leader == "/*" {
-			comment, _, _ = strings.Cut(comment, "*/")
-		}
-		return code, strings.TrimSpace(strings.TrimLeft(comment, leader[len(leader)-1:]))
 	}
-	return line, ""
+	return inComment
+}
+
+// trailingComment splits a line at the earliest of the leaders it holds into the code before it and the comment's
+// text; a `/*` comment ends at its `*/`.
+func trailingComment(line string, leaders ...string) (string, string) {
+	at, first := len(line), ""
+	for _, leader := range leaders {
+		if index := strings.Index(line, leader); index >= 0 && index < at {
+			at, first = index, leader
+		}
+	}
+	if first == "" {
+		return line, ""
+	}
+	comment := line[at+len(first):]
+	if first == "/*" {
+		comment, _, _ = strings.Cut(comment, "*/")
+	}
+	return line[:at], strings.TrimSpace(strings.TrimLeft(comment, first[len(first)-1:]))
 }
 
 // numericValue reports whether a value is only numbers, arithmetic, parentheses and names in numeric.

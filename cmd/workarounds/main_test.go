@@ -62,7 +62,7 @@ func TestCommandInARealRepository(t *testing.T) {
 		"a.go:5: workaround: the runner is slow; remove when it is replaced",
 		"db/001_a.sql:1: squawk-ignore: the column is unused; remove when v2 ships",
 		`"tab\tname.sh":1: workaround: a; remove when b`,
-		"broken.go:3: the file does not parse (expected 'IDENT', found '='); fix it, so its comments and limits can be read",
+		"broken.go:3: the file does not parse; fix it, so its comments and limits can be read",
 		"db/002_b.sql:1: squawk-ignore gives no reason in the one form <limit>; remove when <exit>; write it on the comment lines beside it, or after a second -- on its line",
 		"missing.go: missing on disk: the check needs a full checkout",
 		"web/retry.ts:1: RETRY_LIMIT has no basis; record its basis beside it (measured: ... or derived: ...), or mark it workaround: <limit>; remove when <exit>",
