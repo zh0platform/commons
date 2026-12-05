@@ -3,6 +3,18 @@
 Versions follow semantic versioning. While the module is `v0`, a breaking change to an exported name is a new minor
 version, noted here for its users.
 
+## v0.11.0
+
+Additive:
+
+- `cmd/test-map report [-base <ref>]`: the test map's report: the critical ids with their levels, then the candidates
+  (one id at one level in several test rows, one id at several levels not all Kept, rows pinning nothing, with a base
+  rows whose rule is gone, specification ids not listed), each by the key a disposition cites; with `-base` the lines
+  new or changed since that commit and the critical marks removed. Exit status 0 whatever it finds, 2 when it cannot
+  start. docs/test-map.md, "The report"; README G-13 and G-14 take its promises (with a ref it starts only read-only
+  `git`, the ref only after `--end-of-options`, and never fetches).
+- The block's `spec:` line now names the prefixes the report reads.
+
 ## v0.10.0
 
 Additive:

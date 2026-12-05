@@ -81,7 +81,7 @@ guarantee counts as built.
 | TestIDFields | cmd/test-map/ids_test.go | unit | — | — |
 | TestIDFieldsRejected | cmd/test-map/ids_test.go | unit | — | — |
 | TestIDRangeBound | cmd/test-map/ids_test.go | unit | — | — |
-| TestCommandInARealRepository | cmd/test-map/main_test.go | unit | — | G-13 |
+| TestCommandInARealRepository | cmd/test-map/main_test.go | unit | — | G-13, G-14 |
 | TestCommandCouldNotRun | cmd/test-map/main_test.go | unit | — | G-13 |
 | TestCommandReadsNoLinkOutOfTheRepository | cmd/test-map/main_test.go | unit | — | G-14 |
 | TestMapReadsTheFormat | cmd/test-map/mapfile_test.go | unit | — | — |
@@ -92,6 +92,7 @@ guarantee counts as built.
 | TestMarkdownUnclosedFenceRunsToTheEnd | cmd/test-map/markdown_test.go | unit | — | — |
 | TestPatternMatches | cmd/test-map/pattern_test.go | unit | — | — |
 | TestPatternRejected | cmd/test-map/pattern_test.go | unit | — | — |
+| TestReportLines | cmd/test-map/report_test.go | unit | — | — |
 | TestTheCommandUsesOnlyTheStandardLibraryWritesNothingAndStartsOnlyGit | cmd/test-map/source_test.go | unit | R-1 | G-14 |
 | TestSignInThroughTheRealmsForm | keycloak/keycloak_test.go | keycloak | — | — |
 | TestParallelFirstSignInsToARealm | keycloak/keycloak_test.go | keycloak | — | G-7 |

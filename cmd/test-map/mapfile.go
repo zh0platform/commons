@@ -15,6 +15,8 @@ type testMap struct {
 	rows     []row
 	kept     []keptEntry
 	rules    map[string]int
+	// noBlock marks a text without a `testmap` block, which the report reads as an empty map at the base.
+	noBlock bool
 }
 
 // feature is one built id listed under Features, a range bullet giving one per member.
@@ -77,6 +79,7 @@ func parseMap(text string) (testMap, []finding) {
 	}
 	switch {
 	case len(blocks) == 0:
+		tests.noBlock = true
 		return tests, []finding{{line: 1, message: "no `testmap` block before the first `## ` heading: declare the levels there (docs/test-map.md)"}}
 	case !blocks[0].closed:
 		return tests, []finding{{line: blocks[0].line, message: "the `testmap` block is not closed: end it with ```"}}

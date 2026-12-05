@@ -87,42 +87,57 @@ type comparison struct {
 	guarantees map[string]int
 	claims     map[string]claim
 	// cited holds, per id, the level of each row that cites it.
-	cited    map[string][]string
-	findings []finding
+	cited map[string][]string
+	// rows are the test rows that count, as the report reads them.
+	rows []reportRow
+	// spec holds the ids the tracked specification files name; specProblem is set when one cannot be read.
+	spec        map[string]bool
+	specProblem *finding
+	findings    []finding
 }
 
 // check compares the map at the repository's top with the tracked files there and returns the findings and the
 // number of rows. A map that does not read as the format gives only its format findings.
 func check(root *os.Root, tracked []string) ([]finding, int) {
+	c, stop := compare(root, tracked)
+	if c == nil {
+		return sortFindings(stop), 0
+	}
+	return sortFindings(c.findings), len(c.tests.rows)
+}
+
+// compare reads the map and the README's guarantees and compares them with the tracked files. When the map is
+// missing, or either does not read as its format, it returns no comparison and the findings that stop it.
+func compare(root *os.Root, tracked []string) (*comparison, []finding) {
 	repo := repository{root: root, tracked: map[string]bool{}}
 	for _, file := range tracked {
 		repo.tracked[file] = true
 	}
 	if !repo.tracked[mapFile] {
 		if repo.onDisk(mapFile) {
-			return []finding{{path: mapFile, message: "TESTS.md is not in Git: stage it with git add"}}, 0
+			return nil, []finding{{path: mapFile, message: "TESTS.md is not in Git: stage it with git add"}}
 		}
-		return []finding{{path: mapFile, message: "no TESTS.md at the repository's top: write one (docs/test-map.md in commons)"}}, 0
+		return nil, []finding{{path: mapFile, message: "no TESTS.md at the repository's top: write one (docs/test-map.md in commons)"}}
 	}
 	text, problem := repo.read(mapFile)
 	if problem != nil {
-		return []finding{*problem}, 0
+		return nil, []finding{*problem}
 	}
 	tests, findings := parseMap(text)
 	guarantees := map[string]int{}
 	if repo.tracked["README.md"] {
 		readme, problem := repo.read("README.md")
 		if problem != nil {
-			return sortFindings(append(findings, *problem)), 0
+			return nil, append(findings, *problem)
 		}
 		var more []finding
 		guarantees, more = parseGuarantees(readme)
 		findings = append(findings, more...)
 	}
 	if len(findings) > 0 {
-		return sortFindings(findings), 0
+		return nil, findings
 	}
-	c := comparison{repo: repo, tests: tests, guarantees: guarantees, claims: map[string]claim{}, cited: map[string][]string{}}
+	c := &comparison{repo: repo, tests: tests, guarantees: guarantees, claims: map[string]claim{}, cited: map[string][]string{}}
 	c.readGoFiles(tracked)
 	c.placeFiles(tracked)
 	for _, entry := range tests.rows {
@@ -131,7 +146,7 @@ func check(root *os.Root, tracked []string) ([]finding, int) {
 	c.reportMissingRows(tracked)
 	c.checkFeatures()
 	c.checkKept()
-	return sortFindings(c.findings), len(tests.rows)
+	return c, nil
 }
 
 func (c *comparison) add(f finding) {
@@ -241,6 +256,7 @@ func (c *comparison) compareRow(entry row) {
 	for _, id := range ids {
 		c.cited[id] = append(c.cited[id], level)
 	}
+	c.rows = appendTestRow(c.rows, c.tests, entry, level, ids)
 }
 
 // rowLevel returns the level a row counts at, or false when the row covers nothing.
@@ -409,6 +425,7 @@ func (c *comparison) extendHint(file string, tests []string) string {
 // README guarantee covered.
 func (c *comparison) checkFeatures() {
 	spec, specRead := c.readSpec()
+	c.spec = spec
 	listed := map[string]bool{}
 	for _, f := range c.tests.features {
 		listed[f.id] = true
@@ -454,11 +471,10 @@ func (c *comparison) readSpec() (map[string]bool, []string) {
 		text, problem := c.repo.read(name)
 		if problem != nil {
 			c.add(*problem)
+			c.specProblem = problem
 			return nil, nil
 		}
-		for id := range specIDs(text) {
-			ids[id] = true
-		}
+		maps.Copy(ids, specIDs(text))
 		read = append(read, name)
 	}
 	return ids, read
@@ -475,12 +491,7 @@ func (c *comparison) checkKept() {
 
 // keptProblem says why a Kept entry no longer holds, or "" when it does.
 func (c *comparison) keptProblem(entry keptEntry) string {
-	var levels []string
-	for _, level := range entry.levels {
-		if !slices.Contains(levels, level) {
-			levels = append(levels, level)
-		}
-	}
+	levels := distinct(entry.levels)
 	switch {
 	case !c.known(entry.id):
 		return fmt.Sprintf("%s is not a known id: remove the entry", entry.id)
@@ -498,6 +509,20 @@ func (c *comparison) keptProblem(entry keptEntry) string {
 		}
 	}
 	return ""
+}
+
+// tree is the comparison as the report counts it.
+func (c *comparison) tree() tree { return tree{tests: c.tests, rows: c.rows, spec: c.spec} }
+
+// distinct returns values without repeats, each where it first appears.
+func distinct(values []string) []string {
+	var once []string
+	for _, value := range values {
+		if !slices.Contains(once, value) {
+			once = append(once, value)
+		}
+	}
+	return once
 }
 
 // sortFindings orders findings by map line first, then by path and line.

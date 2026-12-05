@@ -34,6 +34,14 @@ func fixture() map[string]string {
 // runCheck writes the files into a new folder, lists them all as tracked except those named untracked, and checks.
 func runCheck(t *testing.T, files map[string]string, untracked ...string) []finding {
 	t.Helper()
+	findings, _ := check(openFixture(t, files, untracked...))
+	return findings
+}
+
+// openFixture writes the files into a new folder and returns a root opened there and the files tracked: all but
+// those named untracked.
+func openFixture(t *testing.T, files map[string]string, untracked ...string) (*os.Root, []string) {
+	t.Helper()
 	top := t.TempDir()
 	var tracked []string
 	for name, content := range files {
@@ -52,8 +60,7 @@ func runCheck(t *testing.T, files map[string]string, untracked ...string) []find
 			t.Error(err)
 		}
 	})
-	findings, _ := check(root, tracked)
-	return findings
+	return root, tracked
 }
 
 func TestCheckPassesAMatchingMap(t *testing.T) {

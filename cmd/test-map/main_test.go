@@ -19,6 +19,7 @@ func runIn(t *testing.T, dir string, args ...string) (int, string, string) {
 
 func TestCommandInARealRepository(t *testing.T) {
 	top := newRepository(t)
+	commitAll(t, top, "before the map")
 	for name, content := range fixture() {
 		writeFile(t, top, name, content)
 	}
@@ -47,17 +48,96 @@ func TestCommandInARealRepository(t *testing.T) {
 	if status != exitFindings || strings.Count(out, "ids not filled") != 2 || strings.Contains(out, "no row") {
 		t.Errorf("run(pasted rows) = %d, %q, want only the two rows' ids not filled", status, out)
 	}
+
+	status, out, _ = runIn(t, filepath.Join(top, "a"), "report")
+	wantReport(t, "report(map with findings, from a subfolder)", status, out, "TESTS.md report: 6 rows\nThe check has 2 findings", "  FR-001: unit, database\n", "(5, FR-003)\n")
+
+	// The base reads spec/SPEC.md through a link inside its tree; the current tree drops a rule, a critical mark and
+	// lists one more specification id.
+	writeFile(t, top, "docs/spec.md", fixture()["spec/SPEC.md"])
+	gitIn(t, top, "rm", "-qf", "spec/SPEC.md")
+	writeFile(t, top, "spec/SPEC.md", linkTo+"../docs/spec.md")
+	gitIn(t, top, "add", ".")
+	commitAll(t, top, "base")
+	writeFile(t, top, "docs/spec.md", "FR-002 to FR-005.\n")
+	current := strings.Replace(strings.Replace(readFile(t, top, "TESTS.md"), "- **R-1**: the script checks names.\n", "", 1), " (critical)", "", 1)
+	current = strings.Replace(current, "| TestA | a/a_test.go | unit | FR-001 | — |", "| TestA | a/a_test.go | unit | FR-001 | G-1 |", 1)
+	writeFile(t, top, "TESTS.md", current)
+	head := strings.TrimSpace(gitIn(t, top, "rev-parse", "HEAD"))
+	status, out, _ = runIn(t, filepath.Join(top, "a"), "report", "-base", "HEAD")
+	wantReport(t, "report -base HEAD", status, out, "against HEAD ("+head+")", "(4, , scripts/check-x.sh) [new]\n",
+		"(2, G-1) [new]\n", "(5, FR-003)\n", "(5, FR-005) [new]\n", "Critical marks removed since the base: FR-001\n")
+	status, out, _ = runIn(t, top, "report", "-base", "HEAD~1")
+	wantReport(t, "report -base <commit without a map>", status, out, "(5, FR-003) [new]\n")
+
+	// A partial clone lacks the base's blobs; reading them must fetch nothing.
+	gitIn(t, top, "add", ".")
+	commitAll(t, top, "current")
+	gitIn(t, top, "config", "uploadpack.allowFilter", "true")
+	clone := filepath.Join(t.TempDir(), "clone")
+	gitIn(t, top, "clone", "-q", "--filter=blob:none", "file://"+top, clone)
+	objects := gitIn(t, clone, "count-objects", "-v")
+	status, out, errOut := runIn(t, clone, "report", "-base", "HEAD~1")
+	if status != exitCouldNotRun || out != "" || !strings.HasPrefix(errOut, "test-map: ") || gitIn(t, clone, "count-objects", "-v") != objects {
+		t.Errorf("report -base in a partial clone = %d, %q, %q, want 2 and the object store unchanged", status, out, errOut)
+	}
+}
+
+func wantReport(t *testing.T, name string, status int, out string, want ...string) {
+	t.Helper()
+	for _, part := range want {
+		if status != exitMatches || !strings.Contains(out, part) {
+			t.Errorf("%s = %d,\n%s\nwant 0 and %q", name, status, out, part)
+		}
+	}
+}
+
+// commitAll commits what is staged, as a fixed author, without signing.
+func commitAll(t *testing.T, dir, message string) {
+	t.Helper()
+	gitIn(t, dir, "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", message)
+}
+
+func readFile(t *testing.T, top, name string) string {
+	t.Helper()
+	content, err := os.ReadFile(filepath.Join(top, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(content)
 }
 
 func TestCommandCouldNotRun(t *testing.T) {
 	top := newRepository(t)
+	based := newRepository(t)
+	writeFile(t, based, "TESTS.md", "# Map\n\n```testmap\ngo unit:\n```\n\n## Tests\n\n| Test | File |\n")
+	gitIn(t, based, "add", ".")
+	commitAll(t, based, "a map that does not read")
+	gitIn(t, based, "tag", "badmap")
+	gitIn(t, based, "rm", "-q", "TESTS.md")
+	writeFile(t, based, "TESTS.md", linkTo+"../outside.md")
+	gitIn(t, based, "add", ".")
+	commitAll(t, based, "a map linked out of the tree")
+	gitIn(t, based, "tag", "linkout")
+	gitIn(t, based, "rm", "-q", "TESTS.md")
+	for name, content := range fixture() {
+		writeFile(t, based, name, content)
+	}
+	gitIn(t, based, "add", ".")
 	cases := []struct {
 		name, dir string
 		args      []string
 		want      string
 	}{
-		{"an argument it does not know", top, []string{"report"}, `test-map: unknown argument "report"`},
+		{"an argument it does not know", top, []string{"bogus"}, `test-map: unknown argument "bogus"`},
+		{"a report argument it does not know", based, []string{"report", "-base"}, `test-map: unknown argument "-base": run test-map report [-base <ref>]`},
+		{"a word after the base", based, []string{"report", "-base", "HEAD", "extra"}, `test-map: unknown argument "extra"`},
 		{"outside a work tree", filepath.Join(top, ".git"), nil, "test-map: git rev-parse: fatal: this operation must be run in a work tree"},
+		{"a report without a map", top, []string{"report"}, "test-map: the check stops before its comparison, so there is no report:\nTESTS.md: no TESTS.md"},
+		{"a ref the clone lacks", based, []string{"report", "-base", "nope"}, `test-map: -base "nope" does not name a commit in this clone (fetch it, or pass a commit)`},
+		{"an empty ref", based, []string{"report", "-base", ""}, `test-map: -base "" does not name a commit in this clone`},
+		{"a base map that does not read", based, []string{"report", "-base", "badmap"}, "test-map: the base map does not read as the format:\nbadmap:TESTS.md:9: "},
+		{"a base map linked out of the tree", based, []string{"report", "-base", "linkout"}, `test-map: -base "linkout": TESTS.md links to ../outside.md, outside the tree`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

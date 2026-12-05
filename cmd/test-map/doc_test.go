@@ -2,14 +2,13 @@ package main
 
 import (
 	"os"
-	"slices"
 	"strings"
 	"testing"
 )
 
 // TestDocExamples runs each example map of docs/test-map.md through the check, in a repository made from what the
 // map names: every row's file, Go files with the test and the build constraint of their level, the README guarantees
-// and the specification ids it cites.
+// and the specification ids it cites; and wants the documented report of the first.
 func TestDocExamples(t *testing.T) {
 	doc, err := os.ReadFile("../../docs/test-map.md")
 	if err != nil {
@@ -25,6 +24,19 @@ func TestDocExamples(t *testing.T) {
 		if findings := runCheck(t, files); len(findings) != 0 {
 			t.Errorf("example:\n%s\nfindings: %v", text, findings)
 		}
+	}
+
+	// The report's worked example is the first example's report.
+	_, printed, _ := strings.Cut(string(doc), "```text\n")
+	printed, _, _ = strings.Cut(printed, "```\n")
+	first, _, _ := strings.Cut(examples[0], "````\n")
+	root, tracked := openFixture(t, repositoryOf(t, first))
+	c, stop := compare(root, tracked)
+	if c == nil {
+		t.Fatalf("compare(first example) stops: %v", stop)
+	}
+	if got := formatReport(c.tree(), len(c.findings), nil); got != printed {
+		t.Errorf("report(first example) =\n%s\nwant the documented\n%s", got, printed)
 	}
 }
 
@@ -53,11 +65,8 @@ func repositoryOf(t *testing.T, text string) map[string]string {
 		} else {
 			files[file] = "x\n"
 		}
-		for _, field := range slices.Concat(entry.requirements.fields, entry.guarantees.fields) {
-			members, _ := idsOfField(field)
-			for _, id := range members {
-				cited[id] = true
-			}
+		for _, id := range writtenIDs(entry) {
+			cited[id] = true
 		}
 	}
 	var spec, readme strings.Builder

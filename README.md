@@ -199,7 +199,9 @@ toolchain (Makefile and `.github/workflows/ci.yml`).
 - **trust**: G-12. Secrets in commits. A push to main or a pull request fails at the Secrets workflow when a commit since
   `SCAN_SINCE` adds a secret the scanner recognises, in an added, a modified or a merge commit's file.
 - **error mapping**: G-13. Test map. `test-map` exits 0 when `TESTS.md` matches the repository, 1 when it finds a
-  difference (a missing map included), and 2 only when it cannot run (no Git work tree, an unknown argument).
+  difference (a missing map included), and 2 only when it cannot run (no Git work tree, an unknown argument);
+  `test-map report` exits 0 whatever it finds and 2 only when it cannot start (`docs/test-map.md`, "The report").
 - **trust**: G-14. Test map reads. `test-map` changes nothing, reads only through tracked paths inside the repository it
   runs in (a link among them is followed only while it stays inside; one leaving it is a finding), and starts only
-  `git` with fixed arguments, waiting for each git it starts; Git reads its own metadata and configuration as usual.
+  `git`, waiting for each git it starts: with fixed arguments, and for `report -base <ref>` only read-only commands,
+  with the ref only after `--end-of-options`, that never fetch; Git reads its own metadata and configuration as usual.
