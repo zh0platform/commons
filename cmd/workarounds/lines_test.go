@@ -25,6 +25,8 @@ func TestLineLimits(t *testing.T) {
 		{"one TypeScript comment covers the first", "src/a.ts", "/** measured: x */\nconst A_TIMEOUT = 5;\nconst B_TIMEOUT = 6;\n", nil, []string{"3: B_TIMEOUT has no basis"}},
 		{"a Dart line in a block comment", "lib/a.dart", "/*\nconst oldLimit = Duration(seconds: 5);\n*/\n", nil, nil},
 		{"a TypeScript block comment before a line comment", "src/a.ts", "const A_TIMEOUT = 5 /* derived: x */ // ms\nconst B_TIMEOUT = 5 /* x */ // y\n", nil, []string{"2: B_TIMEOUT has no basis"}},
+		{"a TypeScript line comment after a block comment", "src/a.ts", "const RETRY_DELAY = 500 /* ms */; // derived: x\n", nil, nil},
+		{"a Dart block comment opened inside a string", "lib/a.dart", "const usage = '''\n/* usage\n''';\nconst pollTimeout = Duration(seconds: 5);\n", nil, []string{"4: pollTimeout has no basis"}},
 		{"a TypeScript line in a block comment", "src/a.ts", "/*\nconst X_WAIT = 5;\n*/\n", nil, nil},
 		{"a TypeScript watchdog with sign and parentheses", "src/a.ts", "const WATCHDOG = 30_000;\nconst X_WAIT = -(5e3); /* derived: x */\n", nil, []string{"1: WATCHDOG has no basis"}},
 		{"a TypeScript test file", "src/a.test.ts", "const X_WAIT = 5;\n", nil, nil},

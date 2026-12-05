@@ -142,8 +142,8 @@ func compare(root *os.Root, tracked []string) (*comparison, []finding) {
 			return nil, append(findings, *problem)
 		}
 		var more []finding
-		guarantees, more = parseGuarantees(readme)
-		findings, parts = append(findings, more...), testsParts(readme)
+		guarantees, more, parts = parseGuarantees(readme)
+		findings = append(findings, more...)
 	}
 	if len(findings) > 0 {
 		return nil, findings

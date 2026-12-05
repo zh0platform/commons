@@ -152,7 +152,7 @@ func generated(text string, sql bool) bool {
 // files. An unreadable map, or one without a closed block before its first heading, declares none; lines that do not
 // read are left out. test-map reports both.
 func declaredFiles(root *os.Root) []format.FileLine {
-	text, err := repo.ReadPlain(root, "TESTS.md")
+	text, err := repo.ReadText(root, "TESTS.md")
 	if err != nil {
 		return nil
 	}

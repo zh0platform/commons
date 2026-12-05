@@ -41,8 +41,8 @@ to the first sentence end followed by a capital letter, the next marker, or the 
 // no longer says "The exit status of Run is not the exit status of the compiled binary".
 ```
 
-is listed as `path:1: workaround: ...; remove when `go help run` no longer says "The exit status of Run is not the exit
-status of the compiled binary"`.
+is listed as ``path:1: workaround: ...; remove when `go help run` no longer says "The exit status of Run is not the exit
+status of the compiled binary"``.
 A marker without `remove when`, with `remove when` not after `; `, or with an empty limit or exit is a finding. The
 check verifies that an exit is present; review judges whether it is observable (an upstream issue or change, a
 version, or a condition someone can check). "a

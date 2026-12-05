@@ -168,6 +168,7 @@ func markdownBlocks(lines []string) [][]textLine {
 			text, quoted = strings.CutPrefix(text, ">")
 			text = strings.TrimLeft(text, " ")
 		}
+		closes := strings.HasSuffix(text, "-->") // a comment's end ends its block: the paragraph below is not its text
 		text = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(text, "<!--"), "-->"))
 		item := listMarker.FindString(text)
 		text = strings.TrimSpace(strings.TrimPrefix(text[len(item):], taskBox.FindString(text[len(item):])))
@@ -177,6 +178,9 @@ func markdownBlocks(lines []string) [][]textLine {
 		}
 		if prose {
 			current = append(current, textLine{number: index + 1, text: text})
+		}
+		if closes && len(current) > 0 {
+			blocks, current = append(blocks, current), nil
 		}
 	}
 	if len(current) > 0 {
@@ -245,17 +249,11 @@ func parseMarker(text string, line int, counted kind) (*marker, *problem) {
 	if all == nil {
 		return nil, &problem{line, counted, "workaround has no exit; add it in the one form: " + oneForm}
 	}
-	found := all[0]
-	for _, candidate := range all {
-		if strings.HasSuffix(text[:candidate[0]], "; ") {
-			found = candidate
-			break
-		}
-	}
-	before, rest := text[:found[0]], text[found[1]:]
-	if !strings.HasSuffix(before, "; ") {
+	found := slices.IndexFunc(all, func(at []int) bool { return strings.HasSuffix(text[:at[0]], "; ") })
+	if found < 0 {
 		return nil, &problem{line, counted, "workaround is not in the one form; write it as " + oneForm}
 	}
+	before, rest := text[:all[found][0]], text[all[found][1]:]
 	if end := exitEnd.FindStringIndex(rest); end != nil {
 		rest = rest[:end[0]]
 	}

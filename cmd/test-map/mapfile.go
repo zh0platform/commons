@@ -340,9 +340,12 @@ func readIDCell(cell string) idCell {
 
 // parseGuarantees reads the README's `## Guarantees` entries as the workspace's check_guarantees.py does (a `- `
 // line starts one, lines indented by two spaces continue it), each with its id in one place:
-// `- **<kind>**: G-n. <promise>`.
-func parseGuarantees(text string) (map[string]int, []finding) {
-	return readIDBullets(guaranteeLines(text), guaranteeEntry, "README.md", "a guarantee entry reads `- **<kind>**: G-n. <promise>`", "the guarantees")
+// `- **<kind>**: G-n. <promise>`. The third result holds the entries that name their tests: ordinary findings, not
+// format errors.
+func parseGuarantees(text string) (map[string]int, []finding, []finding) {
+	lines := guaranteeLines(text)
+	ids, findings := readIDBullets(lines, guaranteeEntry, "README.md", "a guarantee entry reads `- **<kind>**: G-n. <promise>`", "the guarantees")
+	return ids, findings, testsParts(lines)
 }
 
 // guaranteeLines returns the lines of the README's `## Guarantees` sections, fences left out.
@@ -361,10 +364,10 @@ var testsPart = regexp.MustCompile(`\bTests(\*\*)?:`)
 
 // testsParts finds the guarantee entries (a `- ` line and the lines indented by two spaces after it) that name their
 // tests outside code spans: TESTS.md maps them. Prose between entries is not read.
-func testsParts(text string) []finding {
+func testsParts(lines []format.Line) []finding {
 	var findings []finding
 	inEntry := false
-	for _, line := range guaranteeLines(text) {
+	for _, line := range lines {
 		inEntry = strings.HasPrefix(line.Text, "- ") || inEntry && strings.HasPrefix(line.Text, "  ")
 		outside := []byte(line.Text)
 		for _, span := range format.CodeSpans(line.Text) {

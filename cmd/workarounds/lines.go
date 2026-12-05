@@ -82,17 +82,22 @@ func judgeLines(lines []string, limits []limitLine, reader kind) ([]marker, []pr
 // dartLimits finds Duration constants: a column-0 `const` or an indented `static const` valued `Duration(...)`,
 // outside multi-line strings and comments.
 func dartLimits(lines []string) []limitLine {
-	inComment := commentLines(lines)
-	var limits []limitLine
+	code := slices.Clone(lines) // the lines inside a multi-line string blanked, so the comment rule skips them too
 	open := ""
 	for index, line := range lines {
-		wasOpen := open != ""
+		if open != "" {
+			code[index] = ""
+		}
 		for _, quote := range []string{"'''", `"""`} {
 			if (open == "" || open == quote) && strings.Count(line, quote)%2 == 1 {
 				open = toggle(open, quote)
 			}
 		}
-		if found := dartConst.FindStringSubmatch(line); found != nil && !wasOpen && !inComment[index+1] {
+	}
+	inComment := commentLines(code)
+	var limits []limitLine
+	for index, line := range code {
+		if found := dartConst.FindStringSubmatch(line); found != nil && !inComment[index+1] {
 			_, trailing := trailingComment(line, "//")
 			limits = append(limits, limitLine{found[1], index + 1, trailing})
 		}
@@ -140,8 +145,8 @@ func commentLines(lines []string) map[int]bool {
 	return inComment
 }
 
-// trailingComment splits a line at the earliest of the leaders it holds into the code before it and the comment's
-// text; a `/*` comment ends at its `*/`.
+// trailingComment splits a line at the earliest of the leaders it holds into the code before it and the text of its
+// comments: a `/*` comment ends at its `*/`, and a comment after it adds its text.
 func trailingComment(line string, leaders ...string) (string, string) {
 	at, first := len(line), ""
 	for _, leader := range leaders {
@@ -152,11 +157,12 @@ func trailingComment(line string, leaders ...string) (string, string) {
 	if first == "" {
 		return line, ""
 	}
-	comment := line[at+len(first):]
+	comment, after := line[at+len(first):], ""
 	if first == "/*" {
-		comment, _, _ = strings.Cut(comment, "*/")
+		comment, after, _ = strings.Cut(comment, "*/")
+		_, after = trailingComment(after, leaders...)
 	}
-	return line[:at], strings.TrimSpace(strings.TrimLeft(comment, first[len(first)-1:]))
+	return line[:at], strings.TrimSpace(strings.TrimSpace(strings.TrimLeft(comment, first[len(first)-1:])) + " " + after)
 }
 
 // numericValue reports whether a value is only numbers, arithmetic, parentheses and names in numeric.

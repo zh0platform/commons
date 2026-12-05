@@ -75,7 +75,7 @@ guarantee counts as built.
 | TestGitListsTrackedFilesFromTheTop | internal/repo/repo_test.go | unit | — | G-14 |
 | TestGitListsAConflictedPathOnce | internal/repo/repo_test.go | unit | — | — |
 | TestEntriesCarryTheIndexModeOfEachPathOnce | internal/repo/repo_test.go | unit | — | — |
-| TestReadPlainFollowsNoLinkAndOpensOnlyRegularFiles | internal/repo/repo_test.go | unit | — | — |
+| TestReadTextFollowsNoLinkAndOpensOnlyRegularFiles | internal/repo/repo_test.go | unit | — | — |
 | TestReadTextStopsAtANulByteInTheProbe | internal/repo/repo_test.go | unit | — | — |
 | TestGoTestFunctions | cmd/test-map/goreader_test.go | unit | — | — |
 | TestGoTestMainWithM | cmd/test-map/goreader_test.go | unit | — | — |

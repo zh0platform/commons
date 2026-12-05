@@ -75,7 +75,7 @@ func TestEntriesCarryTheIndexModeOfEachPathOnce(t *testing.T) {
 	}
 }
 
-func TestReadPlainFollowsNoLinkAndOpensOnlyRegularFiles(t *testing.T) {
+func TestReadTextFollowsNoLinkAndOpensOnlyRegularFiles(t *testing.T) {
 	top := t.TempDir()
 	gittest.Write(t, top, "dir/a.txt", "text\n")
 	gittest.Write(t, top, "link.txt", gittest.LinkTo+"dir/a.txt")
@@ -88,25 +88,25 @@ func TestReadPlainFollowsNoLinkAndOpensOnlyRegularFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = root.Close() })
-	if text, err := ReadPlain(root, "dir/a.txt"); text != "text\n" || err != nil {
-		t.Errorf("ReadPlain(dir/a.txt) = %q, %v, want its text", text, err)
+	if text, err := ReadText(root, "dir/a.txt"); text != "text\n" || err != nil {
+		t.Errorf("ReadText(dir/a.txt) = %q, %v, want its text", text, err)
 	}
 	for _, name := range []string{"link.txt", "linked/a.txt", "pipe", "dir"} {
-		if _, err := ReadPlain(root, name); !errors.Is(err, ErrSkipped) {
-			t.Errorf("ReadPlain(%s) = %v, want ErrSkipped", name, err)
+		if _, err := ReadText(root, name); !errors.Is(err, ErrSkipped) {
+			t.Errorf("ReadText(%s) = %v, want ErrSkipped", name, err)
 		}
 	}
 	for _, name := range []string{"gone.txt", "dir/a.txt/b.go"} { // the second's folder is a file now
-		if _, err := ReadPlain(root, name); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("ReadPlain(%s) = %v, want a missing file", name, err)
+		if _, err := ReadText(root, name); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("ReadText(%s) = %v, want a missing file", name, err)
 		}
 	}
 }
 
 func TestReadTextStopsAtANulByteInTheProbe(t *testing.T) {
 	top := t.TempDir()
-	late := strings.Repeat("x", BinaryProbe) + "\x00"
-	gittest.Write(t, top, "binary", "x\x00"+strings.Repeat("x", BinaryProbe))
+	late := strings.Repeat("x", binaryProbe) + "\x00"
+	gittest.Write(t, top, "binary", "x\x00"+strings.Repeat("x", binaryProbe))
 	gittest.Write(t, top, "late", late)
 	root, err := os.OpenRoot(top)
 	if err != nil {

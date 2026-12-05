@@ -90,40 +90,46 @@ func Entries(top string) ([]Entry, error) {
 	return entries, nil
 }
 
-// BinaryProbe is how far ReadText searches a file for a NUL byte that makes it binary: Git's own rule (xdiff's
+// binaryProbe is how far ReadText searches a file for a NUL byte that makes it binary: Git's own rule (xdiff's
 // buffer_is_binary reads the first 8000 bytes).
-const BinaryProbe = 8000
+const binaryProbe = 8000
 
 var (
-	// ErrSkipped is the readers' answer for a path they do not open: a link, a path below a linked folder, or no
+	// ErrSkipped is ReadText's answer for a path it does not open: a link, a path below a linked folder, or no
 	// regular file.
 	ErrSkipped = errors.New("not a regular file below the top without links")
-	// ErrBinary is ReadText's answer for a file with a NUL byte in its first BinaryProbe bytes.
+	// ErrBinary is ReadText's answer for a file with a NUL byte in its first 8000 bytes.
 	ErrBinary = errors.New("a binary file")
 )
 
-// ReadPlain returns the text of name, a path from the root's top, without following any link: no part of the path
+// ReadText returns the text of name, a path from the root's top, without following any link: no part of the path
 // may be a link, and the last must be a regular file both before it is opened (so a pipe cannot block the read) and
-// as opened. A path missing on disk, or below a part that is no folder, gives an error wrapping fs.ErrNotExist.
-func ReadPlain(root *os.Root, name string) (string, error) {
-	file, err := openPlain(root, name)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = file.Close() }()
-	content, err := io.ReadAll(file)
-	return string(content), err
-}
-
-// ReadText is ReadPlain for a file that may be binary: it reads the first BinaryProbe bytes, answers ErrBinary when
-// they hold a NUL byte, and reads the rest only otherwise, so a large binary costs one small read.
+// as opened. A path missing on disk, or below a part that is no folder, gives an error wrapping fs.ErrNotExist. A
+// file with a NUL byte in its first 8000 bytes gives ErrBinary after that one read, so a large binary costs little.
 func ReadText(root *os.Root, name string) (string, error) {
-	file, err := openPlain(root, name)
+	parts := strings.Split(name, "/")
+	for index := range parts {
+		info, err := root.Lstat(strings.Join(parts[:index+1], "/"))
+		if err != nil {
+			return "", err
+		}
+		last := index == len(parts)-1
+		switch {
+		case info.Mode()&fs.ModeSymlink != 0 || (last && !info.Mode().IsRegular()):
+			return "", ErrSkipped
+		case !last && !info.IsDir():
+			return "", &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+		}
+	}
+	file, err := root.Open(name)
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = file.Close() }()
-	probe := make([]byte, BinaryProbe)
+	defer func() { _ = file.Close() }() // opened only for reading
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+		return "", cmp.Or(err, ErrSkipped)
+	}
+	probe := make([]byte, binaryProbe)
 	n, err := io.ReadFull(file, probe)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
 		return "", err
@@ -132,34 +138,7 @@ func ReadText(root *os.Root, name string) (string, error) {
 		return "", ErrBinary
 	}
 	rest, err := io.ReadAll(file)
-	return string(probe[:n]) + string(rest), err
-}
-
-// openPlain opens name by ReadPlain's rule; the caller closes the file.
-func openPlain(root *os.Root, name string) (*os.File, error) {
-	parts := strings.Split(name, "/")
-	for index := range parts {
-		info, err := root.Lstat(strings.Join(parts[:index+1], "/"))
-		if err != nil {
-			return nil, err
-		}
-		last := index == len(parts)-1
-		switch {
-		case info.Mode()&fs.ModeSymlink != 0 || (last && !info.Mode().IsRegular()):
-			return nil, ErrSkipped
-		case !last && !info.IsDir():
-			return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
-		}
-	}
-	file, err := root.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
-		_ = file.Close() // opened only for reading
-		return nil, cmp.Or(err, ErrSkipped)
-	}
-	return file, nil
+	return string(append(probe[:n], rest...)), err
 }
 
 // Git runs one Git command to its end, with lazy fetching off, and returns its output, or an error carrying Git's
