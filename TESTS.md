@@ -66,6 +66,7 @@ guarantee counts as built.
 | TestCheckPassesAMatchingMap | cmd/test-map/check_test.go | unit | — | — |
 | TestCheckFindings | cmd/test-map/check_test.go | unit | — | — |
 | TestCheckNamesTheRowsToExtend | cmd/test-map/check_test.go | unit | — | — |
+| TestGuaranteeEntryNamingItsTestsIsAFinding | cmd/test-map/check_test.go | unit | — | — |
 | TestCheckRefusesLinksOutOfTheRepository | cmd/test-map/check_test.go | unit | — | G-14 |
 | TestDeclarationBlock | internal/format/declaration_test.go | unit | — | — |
 | TestDeclarationBlockRejected | internal/format/declaration_test.go | unit | — | — |

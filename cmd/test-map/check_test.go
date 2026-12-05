@@ -252,3 +252,25 @@ func replace(files map[string]string, name, old, new string) {
 	}
 	files[name] = strings.Replace(files[name], old, new, 1)
 }
+
+// A README guarantee entry that names its tests is a finding at that line, the comparison still runs and reports;
+// prose between entries, fences, code spans and other sections are not read.
+func TestGuaranteeEntryNamingItsTestsIsAFinding(t *testing.T) {
+	files := fixture()
+	replace(files, "README.md", "- **trust**: G-1. Reads only.\n",
+		"- **trust**: G-1. Reads only.\n  Tests: TestB.\n\nProse names Tests: here.\n\n```\n- Tests: x\n```\n")
+	replace(files, "README.md", "- **cleanup**: G-2. Ends what it starts.\n",
+		"- **cleanup**: G-2. Ends **Tests**: `Tests:` what it starts.\n\n## Journeys\n\n| TestE2ESignIn | Tests: |\n")
+	addRow(files, "| TestGone | a/a_test.go | unit | FR-002 | — |")
+	var readme []string
+	gone := false
+	for _, f := range runCheck(t, files) {
+		if f.path == "README.md" {
+			readme = append(readme, f.String())
+		}
+		gone = gone || strings.Contains(f.String(), "TestGone is not a test")
+	}
+	if len(readme) != 2 || !strings.HasPrefix(readme[0], "README.md:6: ") || !strings.HasPrefix(readme[1], "README.md:13: ") || !gone {
+		t.Errorf("README findings = %q, comparison ran = %v; want lines 6 and 13 and the comparison's finding", readme, gone)
+	}
+}

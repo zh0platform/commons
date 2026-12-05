@@ -191,7 +191,7 @@ func blockMarkers(block []textLine, markdown bool) ([]marker, []problem) {
 	text, starts, numbers := joinLines(block)
 	var spans [][2]int
 	if markdown {
-		spans = codeSpans(text)
+		spans = format.CodeSpans(text)
 	}
 	var positions []int
 	for _, found := range markerWord.FindAllStringIndex(text, -1) {
@@ -268,29 +268,6 @@ func parseMarker(text string, line int, counted kind) (*marker, *problem) {
 		return nil, &problem{line, counted, "workaround names no limit or no exit; name both: " + oneForm}
 	}
 	return &marker{line: line, kind: counted, limit: limit, exit: exit}, nil
-}
-
-// codeSpans returns the byte ranges of a Markdown text's code spans: a run of backticks up to the next equal run.
-func codeSpans(text string) [][2]int {
-	var spans [][2]int
-	for start := 0; start < len(text); {
-		if text[start] != '`' {
-			start++
-			continue
-		}
-		end := start
-		for end < len(text) && text[end] == '`' {
-			end++
-		}
-		closing := strings.Index(text[end:], text[start:end])
-		if closing < 0 {
-			start = end
-			continue
-		}
-		spans = append(spans, [2]int{start, end + closing + end - start})
-		start = end + closing + end - start
-	}
-	return spans
 }
 
 // judge returns the reader's finding for a limit whose attached comment holds neither a note nor a marker (a marker

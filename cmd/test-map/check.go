@@ -135,6 +135,7 @@ func compare(root *os.Root, tracked []string) (*comparison, []finding) {
 	}
 	tests, findings := parseMap(text)
 	guarantees := map[string]int{}
+	var parts []finding // not a format error: the comparison runs and reports them
 	if repo.tracked["README.md"] {
 		readme, problem := repo.read("README.md")
 		if problem != nil {
@@ -142,12 +143,15 @@ func compare(root *os.Root, tracked []string) (*comparison, []finding) {
 		}
 		var more []finding
 		guarantees, more = parseGuarantees(readme)
-		findings = append(findings, more...)
+		findings, parts = append(findings, more...), testsParts(readme)
 	}
 	if len(findings) > 0 {
 		return nil, findings
 	}
 	c := &comparison{repo: repo, tests: tests, guarantees: guarantees, claims: map[string]claim{}, cited: map[string][]string{}}
+	for _, part := range parts {
+		c.add(part)
+	}
 	c.readGoFiles(tracked)
 	c.placeFiles(tracked)
 	for _, entry := range tests.rows {

@@ -120,7 +120,10 @@ each have a test row citing the id, and the reason names the fault the second le
 ### README guarantees
 
 The root README's `## Guarantees` entries carry their id in one place, each id once, and name no tests; an entry
-starts at a `- ` line and continues on lines indented by two spaces. The map names their tests:
+starts at a `- ` line and continues on lines indented by two spaces. The map names their tests: an entry line that
+holds `Tests:`, `**Tests**:` or `**Tests:**` outside code spans is a finding at that line, which the comparison prints
+among its own (it does not stop it, and `report` counts it); prose between entries, fences and other sections are not
+read:
 
 ```markdown
 - **trust**: G-1. Reads only. The command changes nothing it reads.

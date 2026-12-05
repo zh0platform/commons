@@ -342,13 +342,41 @@ func readIDCell(cell string) idCell {
 // line starts one, lines indented by two spaces continue it), each with its id in one place:
 // `- **<kind>**: G-n. <promise>`.
 func parseGuarantees(text string) (map[string]int, []finding) {
-	var entries []format.Line
+	return readIDBullets(guaranteeLines(text), guaranteeEntry, "README.md", "a guarantee entry reads `- **<kind>**: G-n. <promise>`", "the guarantees")
+}
+
+// guaranteeLines returns the lines of the README's `## Guarantees` sections, fences left out.
+func guaranteeLines(text string) []format.Line {
+	var lines []format.Line
 	for _, part := range format.ReadMarkdown(text).Sections {
 		if part.Name == "Guarantees" {
-			entries = append(entries, part.Body...)
+			lines = append(lines, part.Body...)
 		}
 	}
-	return readIDBullets(entries, guaranteeEntry, "README.md", "a guarantee entry reads `- **<kind>**: G-n. <promise>`", "the guarantees")
+	return lines
+}
+
+// testsPart is the word Tests with its colon, plain or bold, which a guarantee entry does not hold.
+var testsPart = regexp.MustCompile(`\bTests(\*\*)?:`)
+
+// testsParts finds the guarantee entries (a `- ` line and the lines indented by two spaces after it) that name their
+// tests outside code spans: TESTS.md maps them. Prose between entries is not read.
+func testsParts(text string) []finding {
+	var findings []finding
+	inEntry := false
+	for _, line := range guaranteeLines(text) {
+		inEntry = strings.HasPrefix(line.Text, "- ") || inEntry && strings.HasPrefix(line.Text, "  ")
+		outside := []byte(line.Text)
+		for _, span := range format.CodeSpans(line.Text) {
+			for index := span[0]; index < span[1]; index++ {
+				outside[index] = ' '
+			}
+		}
+		if inEntry && testsPart.Match(outside) {
+			findings = append(findings, finding{path: "README.md", line: line.Number, message: "a guarantee entry names its tests: remove the part, TESTS.md maps them"})
+		}
+	}
+	return findings
 }
 
 // specIDs lists the whole ids a specification names, with the members of every range it writes (`A to B`, `A–B`).
