@@ -1,0 +1,42 @@
+name: runner spike
+
+# US-56 B1 spike, never merged: the runner's phases on cold hosted runners.
+on:
+  push:
+    branches: [us-56-runner-spike]
+
+permissions:
+  contents: read
+
+jobs:
+  spike:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        sample: [1, 2, 3]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45 # derived: spike only, two cold Keycloak starts (8 min bound) plus stack and tests
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: build first, so the stacks start at once
+        run: go build ./... && go test -tags keycloak -run XXX ./keycloak > /dev/null
+      - name: two Keycloak stacks at once, cold images
+        run: |
+          start=$(date +%s)
+          (make keycloak > k1.log 2>&1; echo "k1 exit $?" >> status) &
+          (make keycloak > k2.log 2>&1; echo "k2 exit $?" >> status) &
+          wait
+          echo "both took $(( $(date +%s) - start ))s"; cat status
+          grep -h SPIKE k1.log k2.log
+          grep -h -E '^(ok|FAIL)' k1.log k2.log
+      - name: stack test, Chromium cold
+        run: make stack 2>&1 | grep -E 'SPIKE|^(ok|FAIL|---)'
+      - name: tests on one stack, warm images
+        run: make tests 2>&1 | grep -E 'SPIKE|^(ok|FAIL)'

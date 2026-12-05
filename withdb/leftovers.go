@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // owner is the start of this product's project names on this machine: the product's prefix and a tag of the host
@@ -40,7 +41,10 @@ func reportLeftovers(stop context.Context, p Product, environ []string) {
 	defer cancel()
 	list := exec.CommandContext(ctx, "docker", "compose", "ls", "--all", "--format", "json")
 	list.Env = environ
-	if listed, err := list.Output(); err == nil {
+	spikeList := time.Now()
+	listed, err := list.Output()
+	fmt.Fprintf(os.Stderr, "SPIKE - compose-ls %.3fs\n", time.Since(spikeList).Seconds())
+	if err == nil {
 		var found []struct{ Name string }
 		_ = json.Unmarshal(listed, &found)
 		for _, project := range found {

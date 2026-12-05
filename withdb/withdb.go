@@ -255,9 +255,11 @@ func (s *stack) start() error {
 	// A bound of its own, not what is left of the start's, so an expired one is named truthfully.
 	provisionCtx, cancelProvision := context.WithTimeout(s.stop, provisionBound)
 	defer cancelProvision()
+	spikeProvision := time.Now()
 	if err := testdb.Provision(provisionCtx, s.product.Product, server); err != nil {
 		return s.setupError("provisioning", provisionBound, err)
 	}
+	fmt.Fprintf(os.Stderr, "SPIKE %s provision %.3fs\n", s.name, time.Since(spikeProvision).Seconds())
 	s.commandEnv = s.product.ServerEnviron(server)
 	if s.product.Realms != "" {
 		host, port, err := s.published(keycloakService, keycloakPort)
@@ -267,9 +269,11 @@ func (s *stack) start() error {
 		address := "https://" + net.JoinHostPort(host, port)
 		formsCtx, cancelForms := context.WithTimeout(s.stop, formsBound)
 		defer cancelForms()
+		spikeForms := time.Now()
 		if err := openLoginForms(formsCtx, address, server.CA, s.product.Realms); err != nil {
 			return s.setupError("opening the realms' login forms", formsBound, err)
 		}
+		fmt.Fprintf(os.Stderr, "SPIKE %s forms %.3fs\n", s.name, time.Since(spikeForms).Seconds())
 		s.commandEnv = append(s.commandEnv, keycloakURL.in(s.product)+"="+address, keycloakCA.in(s.product)+"="+server.CA)
 	}
 	if s.product.Browser {
@@ -540,7 +544,18 @@ func quoted(path string) string {
 func (s *stack) compose(ctx context.Context, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "docker", append([]string{"compose", "--project-name", s.name}, args...)...)
 	cmd.Dir, cmd.Env, cmd.Stderr = s.product.Root, slices.Concat(s.base, s.composeEnv), os.Stderr
+	spikeStarted := time.Now()
 	output, err := cmd.Output()
+	verb := ""
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--file" {
+			i++
+			continue
+		}
+		verb = args[i]
+		break
+	}
+	fmt.Fprintf(os.Stderr, "SPIKE %s compose-%s %.3fs\n", s.name, verb, time.Since(spikeStarted).Seconds())
 	if err != nil && ctx.Err() != nil {
 		// A process the context killed reports only "signal: killed": the context says why.
 		err = fmt.Errorf("%w (%w)", err, ctx.Err())
