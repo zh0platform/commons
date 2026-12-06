@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,7 +41,8 @@ func failureOf(t *testing.T, helper func(testing.TB)) (message string) {
 }
 
 // A server that stops answering, during the handshake or after it, ends the lock wait at its own deadline with its
-// message. Without that deadline the helper waits until go test's timeout kills the run.
+// message. Without that deadline the helper waits until go test's timeout kills the run. A server that refuses the
+// connection is reported as that failure, not as a wait that ran out.
 func TestWaitForLockWaitEndsAtItsDeadlineOnAServerThatStopsAnswering(t *testing.T) {
 	authority, err := nettest.NewAuthority()
 	if err != nil {
@@ -71,6 +74,10 @@ func TestWaitForLockWaitEndsAtItsDeadlineOnAServerThatStopsAnswering(t *testing.
 				t.Errorf("WaitForLockWait(stalled server) failed with %q, want %q", got, want)
 			}
 		})
+	}
+	refused := &Database{Name: "x", server: Server{Host: "127.0.0.1", Port: strconv.Itoa(nettest.ClosedPort(t)), CA: authority.PEM()}}
+	if got := failureOf(t, func(t testing.TB) { refused.WaitForLockWait(t, "waiter", 1, time.Minute) }); got == "" || strings.HasPrefix(got, "fewer than") {
+		t.Errorf("WaitForLockWait(refused connection) failed with %q, want the connection's error", got)
 	}
 	select {
 	case <-queried:

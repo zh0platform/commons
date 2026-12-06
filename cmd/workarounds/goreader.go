@@ -271,10 +271,9 @@ func mentionsIota(value ast.Expr) bool {
 	found := false
 	if value != nil {
 		ast.Inspect(value, func(node ast.Node) bool {
-			if ident, ok := node.(*ast.Ident); ok && ident.Name == "iota" {
-				found = true
-			}
-			return !found
+			ident, ok := node.(*ast.Ident)
+			found = found || ok && ident.Name == "iota"
+			return true
 		})
 	}
 	return found

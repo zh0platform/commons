@@ -53,6 +53,7 @@ func TestGoLimits(t *testing.T) {
 		{"a comment beside code on the line above is not attached", "func f() {\n\t/* derived: x */ g()\n\t_ = time.After(time.Second)\n}\n", nil, []string{"7: time.After"}},
 		{"a map key is no field", "func f() {\n\tconst Timeout = \"t\"\n\t_ = map[string]time.Duration{Timeout: time.Second}\n}\n", nil, nil},
 		{"a bound inside a pause's argument", "func f() {\n\t<-time.After(d(time.NewTimer(time.Second)))\n}\n", nil, []string{"6: time.NewTimer"}},
+		{"an incomplete marker on a limit is the marker's finding only", "// workaround: the runner is slow\nconst runBound = time.Minute\n", nil, []string{"5: workaround has no exit"}},
 		{"a cite of the own spec without the owner", "// derived: SPEC \"Deadlines\" sets it\nconst runBound = time.Minute\n", nil, []string{"6: runBound's derived note names"}},
 		{"a refused choice on an inline bound", "func f() {\n\t_ = time.After(time.Second) // choice: ops, 1 s\n}\n", nil, []string{"6: the inline bound of time.After's choice note"}},
 		{"a pause in parentheses", "func f() {\n\t(<-time.After(5 * time.Millisecond))\n}\n", nil, nil},
