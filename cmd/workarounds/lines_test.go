@@ -58,6 +58,9 @@ func TestLineLimits(t *testing.T) {
 			checkListed(t, found.markers, found.problems, tc.markers, tc.findings)
 		})
 	}
+	if found := textMarkers("src/a.ts", "// choice: design, a poll needs a period\nconst POLL_TIMEOUT = 5;\n", nil); found.choices != 1 || len(found.problems) != 0 {
+		t.Errorf("a TypeScript choice = %d choices, findings %v; want 1, none", found.choices, found.problems)
+	}
 }
 
 func TestTypeScriptTestFiles(t *testing.T) {

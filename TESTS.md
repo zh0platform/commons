@@ -104,6 +104,7 @@ guarantee counts as built.
 | TestAMapIndexedAsALinkPlacesNoFile | cmd/workarounds/main_test.go | unit | — | G-16 |
 | TestCommandCouldNotRun | cmd/workarounds/main_test.go | unit | — | G-15 |
 | TestGoLimits | cmd/workarounds/goreader_test.go | unit | — | — |
+| TestGoMargins | cmd/workarounds/goreader_test.go | unit | — | — |
 | TestGoFileThatIsSkippedOrBroken | cmd/workarounds/goreader_test.go | unit | — | — |
 | TestMarkersInComments | cmd/workarounds/markers_test.go | unit | — | — |
 | TestMarkersInMarkdown | cmd/workarounds/markers_test.go | unit | — | — |
@@ -137,6 +138,7 @@ guarantee counts as built.
 | TestRelayDropsTheAnswerAfterTheSkippedCompletions | testdb/testdb_database_test.go | database | — | — |
 | TestRelayCountsCommitsThenStallsWhenArmed | testdb/testdb_database_test.go | database | — | — |
 | TestWaitForLockWaitSeesAWaitingConnection | testdb/testdb_database_test.go | database | — | — |
+| TestWaitForLockWaitEndsAtItsDeadlineOnAServerThatStopsAnswering | testdb/testdb_test.go | unit | — | — |
 | TestTemplateDatabaseIsTheRunsTemplate | testdb/testdb_database_test.go | database | — | — |
 | TestCodeMatchesTheRFCVectors | totp/totp_test.go | unit | — | — |
 | TestCheckNamesTheFieldThatCannotBuildAStack | withdb/product_test.go | unit | — | — |

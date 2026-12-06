@@ -45,24 +45,23 @@ func textMarkers(name, text string, fileLines []format.FileLine) reading {
 	case (ext == ".yml" || ext == ".yaml") && path.Dir(name) == ".github/workflows":
 		limits, reader = workflowLimits(lines), workflowKind
 	}
-	markers, problems := fileMarkers(name, marked)
-	found, wrong := judgeLines(lines, limits, reader)
-	return reading{markers: append(markers, found...), problems: append(problems, wrong...), reader: reader, limits: len(limits)}
+	result := reading{reader: reader}
+	result.markers, result.problems = fileMarkers(name, marked)
+	judgeLines(&result, lines, limits)
+	return result
 }
 
 // judgeLines judges each limit by its attached comment: the comment block directly above (annotation lines between
 // them skipped) and the comment on its line, whose markers are listed here because the block scan reads no comment
 // after code.
-func judgeLines(lines []string, limits []limitLine, reader kind) ([]marker, []problem) {
+func judgeLines(result *reading, lines []string, limits []limitLine) {
 	if len(limits) == 0 {
-		return nil, nil
+		return
 	}
 	above := map[int][]textLine{}
 	for _, block := range commentBlocks(lines, false) {
 		above[block[len(block)-1].number] = block
 	}
-	var markers []marker
-	var problems []problem
 	listed := map[int]bool{} // a line's own comment is listed once, however many limits the line holds
 	for _, limit := range limits {
 		end := limit.line - 1
@@ -74,16 +73,13 @@ func judgeLines(lines []string, limits []limitLine, reader kind) ([]marker, []pr
 			own := []textLine{{number: limit.line, text: limit.trailing}}
 			if !listed[limit.line] {
 				found, wrong := blockMarkers(own, false)
-				markers, problems = append(markers, found...), append(problems, wrong...)
+				result.markers, result.problems = append(result.markers, found...), append(result.problems, wrong...)
 				listed[limit.line] = true
 			}
 			comment = append(slices.Clone(comment), own...)
 		}
-		if wrong := judge(reader, limit.name, limit.line, comment); wrong != nil {
-			problems = append(problems, *wrong)
-		}
+		result.judgeLimit(limit.name, limit.line, comment)
 	}
-	return markers, problems
 }
 
 // dartLimits finds Duration constants, a column-0 `const` or an indented `static const` valued `Duration(...)`, and

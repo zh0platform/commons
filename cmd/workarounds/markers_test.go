@@ -45,6 +45,7 @@ func TestMarkersInComments(t *testing.T) {
 		{"a word that only ends with remove", "a.sh", "# workaround: x; theremove when ready\n", nil, []string{"1: workaround has no exit"}},
 		{"a heading's mark inside an HTML comment", "a.md", "<!--\nworkaround: x; remove when the\n#42 fix ships\n-->\n", []string{"2: x; remove when the #42 fix ships"}, nil},
 		{"the exit ends at its sentence", "a.sh", "# workaround: x; remove when y ships. Then more text.\n", []string{"1: x; remove when y ships"}, nil},
+		{"the exit ends at a note", "a.sh", "# workaround: x; remove when y ships. choice: ops, a period\n# workaround: a; remove when b measured 2026-01-02: 3 s\n", []string{"1: x; remove when y ships", "2: a; remove when b"}, nil},
 		{"a first marker does not borrow the second's exit", "a.sh", "# workaround: a.\n# Workaround: b; remove when c.\n", []string{"2: b; remove when c"}, []string{"1: no exit"}},
 		{"remove when inside the limit", "a.sh", "# workaround: we cannot remove when busy; remove when x ships\n", []string{"1: we cannot remove when busy; remove when x ships"}, nil},
 		{"remove when without its semicolon", "a.sh", "# workaround: a, remove when b\n", nil, []string{"1: one form"}},
@@ -112,19 +113,55 @@ func matchFindings(got, want []string) bool {
 
 func TestNoteForm(t *testing.T) {
 	for _, tc := range []struct {
-		text        string
-		note, prose bool
+		text string
+		// finding holds words of the one basis finding, "" for none.
+		finding string
+		choice  bool
 	}{
-		{"measured: two stacks, 3m10s", true, false},
-		{"startBound: Measured 2026-11-23: cold up", true, false},
-		{"(derived: 2x the slowest)", true, false},
-		{"Measured 2026-11-24, cold: 3m", false, true},
-		{"derived from the docs", false, true},
-		{"unmeasured: nothing", false, false},
-		{"Derived 2026-1-2: x", false, true},
+		{"measured: two stacks, 3m10s", "", false},
+		{"startBound: Measured 2026-11-23: cold up", "", false},
+		{"(derived: 2x the slowest)", "", false},
+		{"Measured 2026-11-24, cold: 3m", "note is", false},
+		{"derived from the docs", "note is", false},
+		{"unmeasured: nothing", "has no basis", false},
+		{"Derived 2026-1-2: x", "note is", false},
+		{"a sensible choice for now", "note is", false},
+		{"choice: design, a poll needs a period", "", true},
+		{"choice: #42, #2", "", true},
+		{"Choice 2026-12-06: Elephants (PLATFORM, 2026-11-22), a poll needs a period", "", true},
+		{"derived: twice the slowest run. choice: design, SPEC \"Deadlines\" asks for an end", "", true},
+		{"derived: SPEC \"ID token\" sets 30 s. choice: design, the checks need a tolerance", "derived note names", true},
+		{"measured 2026-11-22: 0.47 s a batch (SPEC \"Capacity\")", "measured note names", false},
+		{"derived: owner 2026-12-01, half of the standard's limit (SPEC \"Sessions\")", "", false},
+		{"derived: OWNER 2026-12-01; Requirements FR-6", "", false},
+		{"derived: owner, 2026-12-01 (FR-6), ... (SPEC \"Sessions\")", "derived note names", false},
+		{"derived: owner 2026-12-011 per SPEC", "derived note names", false},
+		{"measured: SPEC sizes it. derived: owner 2026-12-01, the same", "measured note names", false},
+		{"derived: SPEC sets it. measured: REQUIREMENTS say so", "derived note names", false},
+		{"Measured 2026-11-23: cold, 3 m. Derived 2026-12-05: doubled (requirements)", "derived note names", false},
+		{"SPEC \"Deadlines\" names it. derived: twice the slowest run", "", false},
+		{"derived: the provider's specs", "", false},
+		{"derived: PLATFORM, \"Timeouts\"", "", false},
+		{"derived: see PLATFORM.md, \"Timeouts\"", "derived note names", false},
+		{"choice: 30 s", "choice", false},
+		{"choice: , a poll needs a period", "choice", false},
+		{"choice: operator, 200", "choice", false},
+		{"choice: operator, 30 s.", "choice", false},
+		{"choice: operator, 1e999", "choice", false},
+		{"choice: operator, 30 s..", "choice", false},
+		{"choice: operator, .", "choice", false},
+		{"choice: operator, 30 s. measured: 2 s", "choice", false},
+		{"measured: 2 s at most. choice: 30 s", "choice", false},
+		{"choice: ops, 30 s. workaround: <limit>; remove when <exit>", "choice", false},
+		{"choice: ops, a poll needs a period. workaround: <limit>; remove when <exit>", "", true},
 	} {
-		if note, prose := noteIn(tc.text); note != tc.note || prose != tc.prose {
-			t.Errorf("noteIn(%q) = %v, %v, want %v, %v", tc.text, note, prose, tc.note, tc.prose)
+		wrong, choice := judge(goKind, "x", 1, []textLine{{number: 1, text: tc.text}})
+		got := ""
+		if wrong != nil {
+			got = wrong.message
+		}
+		if (tc.finding == "") != (wrong == nil) || !strings.Contains(got, tc.finding) || choice != tc.choice {
+			t.Errorf("judge(%q) = %q, choice %v; want a finding with %q, choice %v", tc.text, got, choice, tc.finding, tc.choice)
 		}
 	}
 }

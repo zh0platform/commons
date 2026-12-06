@@ -8,12 +8,17 @@ version, noted here for its users.
 Additive:
 
 - `cmd/workarounds`: lists a repository's workaround markers and squawk ignores, and fails on a marker without its
-  exit (`remove when …`) and on a limit without a `measured:` or `derived:` note. Its report keeps workarounds and
-  limits without a stated basis in separate sections and counts, never one total. It also reads bounds written in
+  exit (`remove when …`), on a limit without a `measured:`, `derived:` or `choice:` note, and on a Go limit set as a
+  margin on another. Its report keeps workarounds and limits without a stated basis in separate sections and counts,
+  never one total. It also reads bounds written in
   place (Go: `context.WithTimeout` and `WithDeadline` and their `Cause` forms, `time.After` and `time.NewTimer`, a
   `select` case included, any `Timeout` field set in a literal or by assignment; Dart: `Duration(...)` passed to
   `.timeout`, `Future.delayed`, `Timer` or a `*timeout`/`*limit` argument), and `-limits-max <count>` fails when the
-  repository has more limits than the count. docs/workarounds.md; README G-15 and G-16.
+  repository has more limits than the count. A `choice: <who>, <why>` note is a basis, counted on its own
+  `choices N` line and held by `-choices-max <count>`; a `measured:` or `derived:` note naming the project's own SPEC,
+  REQUIREMENTS or PLATFORM.md without `owner YYYY-MM-DD` is refused; a Go limit set as another limit of the same
+  package plus or minus a literal is a margin finding; a constant inheriting an `iota` value is no limit.
+  docs/workarounds.md; README G-15 and G-16.
 
 Changed (products running `test-map` follow):
 
@@ -24,6 +29,9 @@ Changed (products running `test-map` follow):
 Changed bounds (no exported name changes; every product using `withdb`, `testdb` or `keycloak` gets them by updating
 the module, and every product syncing `scripts/` runs `make sync-scripts`):
 
+- `testdb`: `WaitForLockWait` connects and looks under its own `within` deadline, on a ticker: a server that stops
+  answering fails the test at `within` with its "fewer than" message, and a look answered after `within` no longer
+  counts.
 - `withdb`: the setup has one bound, 8 minutes, over the leftovers listing, Compose's health wait, provisioning and the
   login forms; Compose's own `--wait-timeout` and the per-step and per-call bounds are gone. A setup that runs over
   fails with `setup failed: <step>: the setup took longer than 8m0s: ...`. A Docker call gives up its output pipes

@@ -18,11 +18,21 @@ type entry struct {
 }
 
 // report is what the command found in the repository: the marker list, the ignores below the squawk floor, the
-// findings, the limits each reader judged, and the most limits the repository allows (-limits-max), when it names one.
+// findings, the limits each reader judged, the choices among them, and the most limits and choices the repository
+// allows (-limits-max, -choices-max), when it names them.
 type report struct {
 	markers, frozen, problems []entry
 	limits                    map[kind]int
-	ceiling                   *int
+	choices                   int
+	limitsMax, choicesMax     *int
+	// declared holds each counted Go package-level limit by folder, package and name; candidates the margins to resolve.
+	declared   map[scopedName]bool
+	candidates []candidate
+}
+
+// newReport is an empty report, holding no ceiling.
+func newReport() *report {
+	return &report{limits: map[kind]int{}, declared: map[scopedName]bool{}}
 }
 
 // limitCount is the number of limits all readers judged.
@@ -34,16 +44,24 @@ func (r *report) limitCount() int {
 	return total
 }
 
-// checkCeiling adds a finding when the repository has more limits than its ceiling allows: a new limit needs a reason
-// to exist, given in the change that raises the ceiling.
-func (r *report) checkCeiling() {
-	if r.ceiling == nil || r.limitCount() <= *r.ceiling {
+// checkCeilings adds a finding for each ceiling the repository exceeds: a new limit needs a reason to exist, and a new
+// choice who chose it and why, given in the change that raises the ceiling.
+func (r *report) checkCeilings() {
+	r.checkCeiling("limit", r.limitCount(), r.limitsMax, "why it exists: it bounds a wait on something outside the process "+
+		"that can hang and nothing else ends, a requirement or contract sets it, an operator needs to set it, or removing it "+
+		"weakens security or a guarantee")
+	r.checkCeiling("choice", r.choices, r.choicesMax, "who chose its value and the behaviour that cannot exist without it")
+}
+
+// checkCeiling adds the finding for one ceiling, named by what it counts, when the count exceeds it; why is what the
+// change raising it writes beside the new one.
+func (r *report) checkCeiling(counted string, count int, ceiling *int, why string) {
+	if ceiling == nil || count <= *ceiling {
 		return
 	}
-	r.problems = append(r.problems, entry{"-limits-max", 0, ceilingKind, fmt.Sprintf("%d limits, more than %d; remove a limit, "+
-		"or raise -limits-max in the same change and write beside the new limit why it exists: it bounds a wait on "+
-		"something outside the process that can hang and nothing else ends, a requirement or contract sets it, an "+
-		"operator needs to set it, or removing it weakens security or a guarantee", r.limitCount(), *r.ceiling)})
+	flag := "-" + counted + "s-max"
+	r.problems = append(r.problems, entry{flag, 0, ceilingKind, fmt.Sprintf("%d %ss, more than %d; remove one no longer needed, "+
+		"or raise %s in the same change and write beside the new %s %s", count, counted, *ceiling, flag, counted, why)})
 }
 
 func (r *report) add(name string, read reading) {
@@ -61,6 +79,8 @@ func (r *report) add(name string, read reading) {
 		r.problems = append(r.problems, entry{name, p.line, p.kind, p.message})
 	}
 	r.limits[read.reader] += read.limits
+	r.choices += read.choices
+	r.addPackage(name, read)
 }
 
 // sort orders each list by path bytewise, then by line.
@@ -71,24 +91,26 @@ func (r *report) sort() {
 	}
 }
 
-// String prints four sections, each only when it has a line: the workarounds (the markers and complete squawk
-// ignores, the ignores below the floor, the findings on them), the limits without a stated basis, the limits over the
-// ceiling, and the files not read. Then one count line for each kind; workarounds and limits are never added into one
-// number.
+// String prints five sections, each only when it has a line: the workarounds (the markers and complete squawk
+// ignores, the ignores below the floor, the findings on them), the limits without a stated basis, the margins, the
+// limits and choices over their ceilings, and the files not read. Then one count line for each kind; workarounds and
+// limits are never added into one number.
 func (r *report) String() string {
 	var out strings.Builder
 	workaround := func(e entry) bool { return e.kind == markerKind || e.kind == squawkKind }
 	limit := func(e entry) bool {
 		return e.kind == goKind || e.kind == dartKind || e.kind == typeScriptKind || e.kind == workflowKind
 	}
+	margin := func(e entry) bool { return e.kind == marginKind }
 	ceiling := func(e entry) bool { return e.kind == ceilingKind }
-	unread := func(e entry) bool { return !workaround(e) && !limit(e) && !ceiling(e) }
+	unread := func(e entry) bool { return !workaround(e) && !limit(e) && !margin(e) && !ceiling(e) }
 	for _, section := range []struct {
 		title string
 		lists [][]entry
 	}{
 		{"Workarounds", [][]entry{r.markers, r.frozen, only(r.problems, workaround)}},
 		{"Limits without a stated basis", [][]entry{only(r.problems, limit)}},
+		{"Limits set as a margin on another", [][]entry{only(r.problems, margin)}},
 		{"Limits over the ceiling", [][]entry{only(r.problems, ceiling)}},
 		{"Files not read", [][]entry{only(r.problems, unread)}},
 	} {
@@ -116,13 +138,19 @@ func (r *report) String() string {
 	}{{"Go", goKind}, {"Dart", dartKind}, {"TypeScript", typeScriptKind}, {"workflow", workflowKind}} {
 		limits = append(limits, fmt.Sprintf("%s %d of %d", reader.name, count(r.problems, reader.kind), r.limits[reader.kind]))
 	}
-	total := fmt.Sprintf("limits %d", r.limitCount())
-	if r.ceiling != nil {
-		total += fmt.Sprintf(", at most %d", *r.ceiling)
-	}
-	fmt.Fprintf(&out, "limits without a stated basis: %s; %s\n", strings.Join(limits, ", "), total)
+	fmt.Fprintf(&out, "limits without a stated basis: %s; %s\n", strings.Join(limits, ", "), counted("limits", r.limitCount(), r.limitsMax))
+	fmt.Fprintln(&out, counted("choices", r.choices, r.choicesMax))
 	fmt.Fprintf(&out, "files not read: missing %d, not parsing %d\n", count(r.problems, missingKind), count(r.problems, parseKind))
 	return out.String()
+}
+
+// counted prints a count, and the ceiling it is held to when there is one.
+func counted(name string, count int, ceiling *int) string {
+	line := fmt.Sprintf("%s %d", name, count)
+	if ceiling != nil {
+		line += fmt.Sprintf(", at most %d", *ceiling)
+	}
+	return line
 }
 
 // only returns the entries of a list that keep holds, in their order.

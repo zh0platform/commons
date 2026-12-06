@@ -1,7 +1,7 @@
 // Command workarounds lists a repository's workaround markers and squawk ignores, and fails on a marker that is not
 // in the one form `workaround: <limit>; remove when <exit>` and on a limit (a Go duration or limit constant, a Dart
-// Duration constant, a TypeScript limit constant, a workflow's timeout-minutes) without a `measured:` or `derived:`
-// note or a marker. The forms and each reader's rule are in docs/workarounds.md.
+// Duration constant, a TypeScript limit constant, a workflow's timeout-minutes) without a valid `measured:`,
+// `derived:` or `choice:` note or a marker, and on a Go limit set as a margin on another. The forms and each reader's rule are in docs/workarounds.md.
 //
 // It changes nothing, reads only tracked regular files inside the repository it runs in (no link, no submodule), and
 // starts only git. It uses the standard library and the module's shared packages alone (internal/repo: the Git calls,
@@ -26,7 +26,7 @@ import (
 	"github.com/zh0platform/commons/internal/repo"
 )
 
-const usage = "run workarounds [-squawk-floor <migration>] [-limits-max <count>] in the repository to check"
+const usage = "run workarounds [-squawk-floor <migration>] [-limits-max <count>] [-choices-max <count>] in the repository to check"
 
 var generatedLine = regexp.MustCompile(`^(Code generated .* DO NOT EDIT\.|GENERATED CODE - DO NOT MODIFY BY HAND)$`)
 
@@ -59,15 +59,9 @@ func check(args []string) (*report, error) {
 		floor = &value
 		return nil
 	})
-	var ceiling *int
-	flags.Func("limits-max", "the most limits the repository may have", func(value string) error {
-		count, err := strconv.Atoi(value)
-		if err != nil || count < 0 {
-			return errors.New("give the number of limits the repository has")
-		}
-		ceiling = &count
-		return nil
-	})
+	found := newReport()
+	countFlag(flags, "limits", &found.limitsMax)
+	countFlag(flags, "choices", &found.choicesMax)
 	if err := flags.Parse(args); err != nil {
 		return nil, fmt.Errorf("%w: %s", err, usage)
 	}
@@ -97,7 +91,6 @@ func check(args []string) (*report, error) {
 	if slices.ContainsFunc(entries, func(entry repo.Entry) bool { return entry.Path == "TESTS.md" && !linked(entry) }) {
 		fileLines = declaredFiles(root)
 	}
-	found := &report{limits: map[kind]int{}, ceiling: ceiling}
 	for _, entry := range entries {
 		if linked(entry) || ownedElsewhere(entry.Path) {
 			continue
@@ -108,9 +101,23 @@ func check(args []string) (*report, error) {
 		}
 		found.add(entry.Path, read)
 	}
-	found.checkCeiling()
+	found.resolveMargins()
+	found.checkCeilings()
 	found.sort()
 	return found, nil
+}
+
+// countFlag defines the flag `-<counted>-max`, the most of the counted things the repository may have, kept in ceiling
+// when it is given.
+func countFlag(flags *flag.FlagSet, counted string, ceiling **int) {
+	flags.Func(counted+"-max", "the most "+counted+" the repository may have", func(value string) error {
+		count, err := strconv.Atoi(value)
+		if err != nil || count < 0 {
+			return errors.New("give the number of " + counted + " the repository has")
+		}
+		*ceiling = &count
+		return nil
+	})
 }
 
 // ownedElsewhere reports whether a path lies under a `vendor` or `testdata` folder: not the repository's own settings.
