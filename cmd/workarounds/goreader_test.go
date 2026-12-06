@@ -65,8 +65,8 @@ func TestGoLimits(t *testing.T) {
 		t.Errorf("an inline bound counts %d limits, want 1", found.limits)
 	}
 	for src, want := range map[string]int{
-		"// choice: design, x\nconst a, b = time.Second, 2 * time.Second\n":            2,
-		"func f() {\n\t_ = time.After(time.Second) // choice: ops, a poll period\n}\n": 1,
+		"// choice: design, x\nconst a, b = time.Second, 2 * time.Second\n":               2,
+		"func f() {\n\t_ = time.After(time.Second) // choice: ops, a poll period\n}\n":    1,
 		"// workaround: x; remove when y. choice: ops, a period\nconst a = time.Second\n": 0,
 	} {
 		if found := goMarkers(head + src); found.choices != want || len(found.problems) != 0 {

@@ -18,11 +18,13 @@ type entry struct {
 }
 
 // report is what the command found in the repository: the marker list, the ignores below the squawk floor, the
-// findings, the limits each reader judged, and the most limits the repository allows (-limits-max), when it names one.
+// findings, the limits each reader judged, the choices among them, and the most limits and choices the repository
+// allows (-limits-max, -choices-max), when it names them.
 type report struct {
 	markers, frozen, problems []entry
 	limits                    map[kind]int
-	ceiling                   *int
+	choices                   int
+	limitsMax, choicesMax     *int
 }
 
 // limitCount is the number of limits all readers judged.
@@ -34,16 +36,20 @@ func (r *report) limitCount() int {
 	return total
 }
 
-// checkCeiling adds a finding when the repository has more limits than its ceiling allows: a new limit needs a reason
-// to exist, given in the change that raises the ceiling.
-func (r *report) checkCeiling() {
-	if r.ceiling == nil || r.limitCount() <= *r.ceiling {
-		return
+// checkCeilings adds a finding for each ceiling the repository exceeds: a new limit needs a reason to exist, and a new
+// choice who chose it and why, given in the change that raises the ceiling.
+func (r *report) checkCeilings() {
+	if r.limitsMax != nil && r.limitCount() > *r.limitsMax {
+		r.problems = append(r.problems, entry{"-limits-max", 0, ceilingKind, fmt.Sprintf("%d limits, more than %d; remove a limit, "+
+			"or raise -limits-max in the same change and write beside the new limit why it exists: it bounds a wait on "+
+			"something outside the process that can hang and nothing else ends, a requirement or contract sets it, an "+
+			"operator needs to set it, or removing it weakens security or a guarantee", r.limitCount(), *r.limitsMax)})
 	}
-	r.problems = append(r.problems, entry{"-limits-max", 0, ceilingKind, fmt.Sprintf("%d limits, more than %d; remove a limit, "+
-		"or raise -limits-max in the same change and write beside the new limit why it exists: it bounds a wait on "+
-		"something outside the process that can hang and nothing else ends, a requirement or contract sets it, an "+
-		"operator needs to set it, or removing it weakens security or a guarantee", r.limitCount(), *r.ceiling)})
+	if r.choicesMax != nil && r.choices > *r.choicesMax {
+		r.problems = append(r.problems, entry{"-choices-max", 0, ceilingKind, fmt.Sprintf("%d choices, more than %d; remove a choice, "+
+			"or raise -choices-max in the same change and write beside the new choice who chose its value and the behaviour that "+
+			"cannot exist without it", r.choices, *r.choicesMax)})
+	}
 }
 
 func (r *report) add(name string, read reading) {
@@ -61,6 +67,7 @@ func (r *report) add(name string, read reading) {
 		r.problems = append(r.problems, entry{name, p.line, p.kind, p.message})
 	}
 	r.limits[read.reader] += read.limits
+	r.choices += read.choices
 }
 
 // sort orders each list by path bytewise, then by line.
@@ -116,13 +123,19 @@ func (r *report) String() string {
 	}{{"Go", goKind}, {"Dart", dartKind}, {"TypeScript", typeScriptKind}, {"workflow", workflowKind}} {
 		limits = append(limits, fmt.Sprintf("%s %d of %d", reader.name, count(r.problems, reader.kind), r.limits[reader.kind]))
 	}
-	total := fmt.Sprintf("limits %d", r.limitCount())
-	if r.ceiling != nil {
-		total += fmt.Sprintf(", at most %d", *r.ceiling)
-	}
-	fmt.Fprintf(&out, "limits without a stated basis: %s; %s\n", strings.Join(limits, ", "), total)
+	fmt.Fprintf(&out, "limits without a stated basis: %s; %s\n", strings.Join(limits, ", "), counted("limits", r.limitCount(), r.limitsMax))
+	fmt.Fprintln(&out, counted("choices", r.choices, r.choicesMax))
 	fmt.Fprintf(&out, "files not read: missing %d, not parsing %d\n", count(r.problems, missingKind), count(r.problems, parseKind))
 	return out.String()
+}
+
+// counted prints a count, and the ceiling it is held to when there is one.
+func counted(name string, count int, ceiling *int) string {
+	line := fmt.Sprintf("%s %d", name, count)
+	if ceiling != nil {
+		line += fmt.Sprintf(", at most %d", *ceiling)
+	}
+	return line
 }
 
 // only returns the entries of a list that keep holds, in their order.
