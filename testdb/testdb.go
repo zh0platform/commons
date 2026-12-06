@@ -327,15 +327,16 @@ func (d *Database) WaitForLockWait(t testing.TB, application string, waiters int
 	if err != nil {
 		late(err)
 	}
-	defer func() { _ = conn.Close(context.Background()) }() // closing a read-only inspection loses nothing
+	defer func() { _ = conn.Close(ctx) }()
+	deadline, _ := ctx.Deadline()
 	tick := time.NewTicker(5 * time.Millisecond)
 	defer tick.Stop()
 	for {
 		var waiting int
 		err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
 			WHERE datname = $1 AND application_name = $2 AND wait_event_type = 'Lock'`, d.Name, application).Scan(&waiting)
-		if err == nil && ctx.Err() != nil { // an answer that came after within does not count
-			err = ctx.Err()
+		if err == nil && !time.Now().Before(deadline) { // an answer that came after within does not count
+			err = context.DeadlineExceeded
 		}
 		if err != nil {
 			late(err)

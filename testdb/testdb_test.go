@@ -1,6 +1,7 @@
 package testdb
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"io"
@@ -19,6 +20,14 @@ type fatal struct{ testing.TB }
 
 type failure string
 
+// ended stands in for a test whose own context has ended.
+type ended struct {
+	testing.TB
+	ctx context.Context
+}
+
+func (e ended) Context() context.Context { return e.ctx }
+
 func (fatal) Helper() {}
 
 func (fatal) Fatalf(format string, args ...any) { panic(failure(fmt.Sprintf(format, args...))) }
@@ -26,7 +35,7 @@ func (fatal) Fatalf(format string, args ...any) { panic(failure(fmt.Sprintf(form
 func (fatal) Fatal(args ...any) { panic(failure(fmt.Sprint(args...))) }
 
 // failureOf runs a helper and returns the message it failed the test with, or "" when it returned.
-func failureOf(t *testing.T, helper func(testing.TB)) (message string) {
+func failureOf(t testing.TB, helper func(testing.TB)) (message string) {
 	defer func() {
 		switch stopped := recover().(type) {
 		case nil:
@@ -42,7 +51,7 @@ func failureOf(t *testing.T, helper func(testing.TB)) (message string) {
 
 // A server that stops answering, during the handshake or after it, ends the lock wait at its own deadline with its
 // message. Without that deadline the helper waits until go test's timeout kills the run. A server that refuses the
-// connection is reported as that failure, not as a wait that ran out.
+// connection, or a test whose own context ended, is reported as that failure, not as a wait that ran out.
 func TestWaitForLockWaitEndsAtItsDeadlineOnAServerThatStopsAnswering(t *testing.T) {
 	authority, err := nettest.NewAuthority()
 	if err != nil {
@@ -78,6 +87,12 @@ func TestWaitForLockWaitEndsAtItsDeadlineOnAServerThatStopsAnswering(t *testing.
 	refused := &Database{Name: "x", server: Server{Host: "127.0.0.1", Port: strconv.Itoa(nettest.ClosedPort(t)), CA: authority.PEM()}}
 	if got := failureOf(t, func(t testing.TB) { refused.WaitForLockWait(t, "waiter", 1, time.Minute) }); got == "" || strings.HasPrefix(got, "fewer than") {
 		t.Errorf("WaitForLockWait(refused connection) failed with %q, want the connection's error", got)
+	}
+	over, stop := context.WithTimeout(t.Context(), 0)
+	stop()
+	stalled := &Database{Name: "x", server: Server{Host: "127.0.0.1", Port: stalledServer(t, func(net.Conn) {}), CA: authority.PEM()}}
+	if got := failureOf(ended{t, over}, func(t testing.TB) { stalled.WaitForLockWait(t, "waiter", 1, time.Minute) }); got == "" || strings.HasPrefix(got, "fewer than") {
+		t.Errorf("WaitForLockWait(test context ended) failed with %q, want the context's error", got)
 	}
 	select {
 	case <-queried:

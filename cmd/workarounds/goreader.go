@@ -62,8 +62,8 @@ type inlineBound struct {
 
 // inlineBounds finds duration expressions written in place as a bound: passed to context.WithTimeout(Cause),
 // time.After or time.NewTimer, to context.WithDeadline(Cause) as time.Now().Add(<duration>), or set as a Timeout field
-// (an http.Client's, a net.Dialer's) in a literal or by assignment. A bound held by a name is judged where the name is
-// declared; a `<-time.After(d)` statement is a pause, not a bound, while the same receive as a select case bounds the
+// (an http.Client's, a net.Dialer's) in a literal or by assignment. A bound held by a package-level name is judged where the name
+// is declared; a `<-time.After(d)` statement is a pause, not a bound, while the same receive as a select case bounds the
 // other cases.
 func inlineBounds(file *ast.File, timeName, contextName string) []inlineBound {
 	var bounds []inlineBound

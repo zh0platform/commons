@@ -94,7 +94,7 @@ func TestCommandInARealRepository(t *testing.T) {
 	}
 
 	status, out, _ = runIn(t, top, "-limits-max", "4")
-	if status != repo.ExitFindings || !strings.Contains(out, "\nLimits over the ceiling:\n-limits-max: 5 limits, more than 4; remove a limit, or raise -limits-max in the same change") ||
+	if status != repo.ExitFindings || !strings.Contains(out, "\nLimits over the ceiling:\n-limits-max: 5 limits, more than 4; remove one no longer needed, or raise -limits-max in the same change") ||
 		!strings.Contains(out, "; limits 5, at most 4\n") {
 		t.Errorf("run(-limits-max 4) = %d, %q, want the ceiling's finding and the count against it", status, out)
 	}
@@ -102,7 +102,7 @@ func TestCommandInARealRepository(t *testing.T) {
 		t.Errorf("run(-limits-max 5) = %q, want no ceiling finding", out)
 	}
 	status, out, _ = runIn(t, top, "-choices-max", "0", "-limits-max", "5")
-	if status != repo.ExitFindings || !strings.Contains(out, "\nLimits over the ceiling:\n-choices-max: 1 choices, more than 0; remove a choice, or raise -choices-max in the same change") ||
+	if status != repo.ExitFindings || !strings.Contains(out, "\nLimits over the ceiling:\n-choices-max: 1 choices, more than 0; remove one no longer needed, or raise -choices-max in the same change") ||
 		!strings.Contains(out, "; limits 5, at most 5\nchoices 1, at most 0\n") {
 		t.Errorf("run(-choices-max 0) = %d, %q, want the choices ceiling's finding and the count against it", status, out)
 	}

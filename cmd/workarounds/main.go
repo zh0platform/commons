@@ -1,7 +1,7 @@
 // Command workarounds lists a repository's workaround markers and squawk ignores, and fails on a marker that is not
 // in the one form `workaround: <limit>; remove when <exit>` and on a limit (a Go duration or limit constant, a Dart
-// Duration constant, a TypeScript limit constant, a workflow's timeout-minutes) without a `measured:` or `derived:`
-// note or a marker. The forms and each reader's rule are in docs/workarounds.md.
+// Duration constant, a TypeScript limit constant, a workflow's timeout-minutes) without a valid `measured:`,
+// `derived:` or `choice:` note or a marker, and on a Go limit set as a margin on another. The forms and each reader's rule are in docs/workarounds.md.
 //
 // It changes nothing, reads only tracked regular files inside the repository it runs in (no link, no submodule), and
 // starts only git. It uses the standard library and the module's shared packages alone (internal/repo: the Git calls,

@@ -60,8 +60,8 @@ func (r *report) checkCeiling(counted string, count int, ceiling *int, why strin
 		return
 	}
 	flag := "-" + counted + "s-max"
-	r.problems = append(r.problems, entry{flag, 0, ceilingKind, fmt.Sprintf("%d %ss, more than %d; remove a %s, or raise %s "+
-		"in the same change and write beside the new %s %s", count, counted, *ceiling, counted, flag, counted, why)})
+	r.problems = append(r.problems, entry{flag, 0, ceilingKind, fmt.Sprintf("%d %ss, more than %d; remove one no longer needed, "+
+		"or raise %s in the same change and write beside the new %s %s", count, counted, *ceiling, flag, counted, why)})
 }
 
 func (r *report) add(name string, read reading) {

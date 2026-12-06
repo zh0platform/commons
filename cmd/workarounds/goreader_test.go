@@ -70,6 +70,8 @@ func TestGoLimits(t *testing.T) {
 		"type k int\n\nconst (\n\tfirst k = iota\n\tStreamLimit\n\tSearchTimeout\n)\n": 0,
 		"const (\n\tA, B = iota, 7\n\tCWait, DWait\n)\n":                               1,
 		"type k int\n\nconst (\n\tXLimit k = iota\n\tYLimit k = 1 << iota\n)\n":        2,
+		"const (\n\ta time.Duration = iota\n\tb\n)\n":                                  1,
+		"const (\n\ta = 1 << iota\n\tbLimit\n)\n":                                      0,
 	} {
 		if got := goMarkers(head + src).limits; got != want {
 			t.Errorf("goMarkers(%q) counts %d limits, want %d", src, got, want)
@@ -111,7 +113,7 @@ func TestGoMargins(t *testing.T) {
 	}{
 		{"a name plus a literal", map[string]string{"x/a.go": head + "const runBound = base + time.Second // derived: x\n"}, []string{"x/a.go:7: runBound is base"}},
 		{"a literal minus a name and a chain", map[string]string{"x/a.go": head + "const (\n\taWait = 2*time.Second - base\n\tbWait = time.Second - base - 2\n)\n"}, []string{"x/a.go:8: aWait is base", "x/a.go:9: bWait is base"}},
-		{"parentheses around the sum and the name", map[string]string{"x/a.go": head + "const (\n\taWait = (base + time.Second)\n\tbWait = (base) + 2\n)\n"}, []string{"x/a.go:8: aWait", "x/a.go:9: bWait"}},
+		{"parentheses around the sum and the name", map[string]string{"x/a.go": head + "const (\n\taWait = (base + time.Second)\n\tbWait = (base) + 2\n\tcWait = time.Second + (base)\n)\n"}, []string{"x/a.go:8: aWait", "x/a.go:9: bWait", "x/a.go:10: cWait"}},
 		{"in another file of the package", map[string]string{"x/a.go": head, "x/b.go": "package x\n\nimport \"time\"\n\nvar runBound time.Duration = base - 1\n"}, []string{"x/b.go:5: runBound is base"}},
 		{"what passes", map[string]string{"x/a.go": head + "var n = 3\n\nconst (\n\taWait = 1 - (base + 2)\n\tbWait = base * 2\n\tcWait = base\n\tdWait = time.Duration(base) + time.Second\n\teWait = -base + time.Second\n\tfWait = base + cWait + 1\n\tgWait = n + time.Second\n\thWait = base + n\n)\n"}, nil},
 		{"a marked margin", map[string]string{"x/a.go": head + "// workaround: x; remove when y\nconst runBound = base + time.Second\n"}, nil},

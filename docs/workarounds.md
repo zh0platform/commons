@@ -56,8 +56,9 @@ form and is neither listed nor a finding.
 
 ## Limits
 
-A limit whose attached comment holds a marker, complete or not, is the marker's: it is listed as a workaround and gets
-no finding of its own. Otherwise its comment must hold at least one note and no refused one. A note starts at the word
+A limit whose attached comment holds a marker, complete or not, is the marker's: a complete marker is listed as a
+workaround, an incomplete one is that marker's finding, and the limit gets no basis or margin finding of its own and
+is no choice. Otherwise its comment must hold at least one note and no refused one. A note starts at the word
 `measured`, `derived` or `choice` (any case), an optional space and ISO date, then a colon: `measured: 2m24s at most`,
 `Derived 2026-12-05: ...`, `choice: design, a poll needs a period`. Its text runs to the next note, the next
 `workaround:` or the comment's end. `Measured 2026-11-24, cold: ...` is not one; a comment that names a note word in
@@ -79,7 +80,7 @@ prose gets the form added to its finding.
 | Reader | A limit is | Its attached comment |
 |---|---|---|
 | Go (`.go`, tests included) | a package-level constant or variable typed `time.Duration`, valued by a duration expression (`30 * time.Second`), or a constant whose name ends in `Bound`, `Timeout`, `Limit`, `Max` or `Wait` in that case, unless its value is a text that reads as neither a number nor a duration (`"ADMISSION_LIMIT"`); a constant without a value of its own that inherits one naming `iota` is an enumeration's member and no limit (`XLimit Kind = iota`, with its own value, is judged as before) | the specification's own comment above or on its line; a declaration's comment only without parentheses |
-| Go, inline | a duration expression written in place as a bound: passed to `context.WithTimeout`, `context.WithTimeoutCause`, `time.After` or `time.NewTimer`, to `context.WithDeadline` or `context.WithDeadlineCause` as `time.Now().Add(...)`, or set as any `Timeout` field (an `http.Client`'s, a `net.Dialer`'s), in a literal or by assignment; a bound held by a name is judged where the name is declared, and a `<-time.After(d)` statement on its own is a pause, not a bound, while the same receive as a `select` case is one | the comment alone on its lines (only blanks before and after it) ending on the line above and a comment starting on its line |
+| Go, inline | a duration expression written in place as a bound: passed to `context.WithTimeout`, `context.WithTimeoutCause`, `time.After` or `time.NewTimer`, to `context.WithDeadline` or `context.WithDeadlineCause` as `time.Now().Add(...)`, or set as any `Timeout` field (an `http.Client`'s, a `net.Dialer`'s), in a literal or by assignment; a bound held by a package-level name is judged where the name is declared, and a `<-time.After(d)` statement on its own is a pause, not a bound, while the same receive as a `select` case is one | the comment alone on its lines (only blanks before and after it) ending on the line above and a comment starting on its line |
 | Dart (`.dart`) | a column-0 `const` or an indented `static const` valued `Duration(...)`, and a `Duration(...)` written in place as a bound: passed to `.timeout(`, `Future.delayed(` or `Timer(`, or as a named argument ending in `timeout` or `limit` (any first letter's case); in code, read by Dart's own rules: not inside a string (single, triple or raw, which takes no escapes) or a comment (block comments nest), but inside a string's `${...}` interpolation. Date arithmetic (`now.add(Duration(days: 2))`) is no limit | the comment lines directly above, annotations skipped, and a `//` or `/* */` comment on its line; a comment-like line inside a string is none |
 | TypeScript (`.ts`, `.tsx`, not test files) | a column-0 `const` or `export const`, UPPER_SNAKE, last part `BOUND`, `TIMEOUT`, `LIMIT`, `MAX`, `MIN`, `WAIT`, `DELAY`, `INTERVAL`, `WINDOW` or `AFTER` (or `WATCHDOG`), with a numeric value | the comment lines directly above and a comment on its line |
 | Workflows (`.github/workflows/*.yml`, `*.yaml`) | a `timeout-minutes:` line whose value is no `${{ }}` expression | the `#` lines directly above and a `#` comment on its line |
@@ -109,13 +110,13 @@ A TypeScript test file is one named `*.test.ts(x)` or `*.spec.ts(x)`, one under 
 
 `-limits-max <count>` in the repository's qa line holds its number of limits (all readers together, at the count line's
 `limits N`) to at most that count, so the number may shrink and never grow unnoticed. More limits than the count is a
-finding, `-limits-max: N limits, more than M; remove a limit, or raise -limits-max in the same change and write beside
-the new limit why it exists`, with the four reasons a limit may exist (code-architecture.md, "Written for a human
-reader"). A repository that removes limits lowers the count in the same change. Without the flag nothing is held.
+finding, `-limits-max: N limits, more than M; remove one no longer needed, or raise -limits-max in the same change and
+write beside the new limit why it exists`, with the four reasons a limit may exist (code-architecture.md, "Written
+for a human reader"). A repository that removes limits lowers the count in the same change. Without the flag nothing is held.
 
 `-choices-max <count>` holds the number of choices (the `choices N` line) the same way, independently: more is the
-finding `-choices-max: N choices, more than M; remove a choice, or raise -choices-max in the same change ...`, listed
-with the limits ceiling's.
+finding `-choices-max: N choices, more than M; remove one no longer needed, or raise -choices-max in the same
+change ...`, listed with the limits ceiling's.
 
 ## squawk ignores
 
@@ -180,8 +181,10 @@ Under `go run` a caller sees only 0 or non-zero.
 - A `timeout-minutes:` line inside a workflow's `run: |` script is read as a limit (a false finding).
 - Margins of inline bounds and in TypeScript, Dart and workflows; a name converted before the sum
   (`int64(x) + 1`); build-tag variants of one package, read as one package; names declared only in a generated file
-  or one that does not parse; a limit held by a name inside a function.
-- The cite words over- and under-match: "latency requirements" is read as a cite, `specs` and `SPEC-123` are not; a
-  note word before a colon in prose ("a hard choice: ...") is read as a note; a note ends at a later `workaround:` word
-  in prose.
+  or one that does not parse; a margin set on a name no reader counts (untyped, without a limit suffix, such as
+  `drainDelay = 14*time.Second - shutdownTimeout`).
+- The cite words over- and under-match: "latency requirements" and `SPEC-123` are read as naming the project's own
+  documents, `PLATFORM` without `.md` and `specs` are not; a choice's why that is a value written as arithmetic
+  (`2*15s`) is read as prose; a note word before a colon in prose ("a hard choice: ...") is read as a note; a note
+  ends at a later `workaround:` word in prose.
 - A typed `time.Duration` series built on `iota` is no longer counted in its inherited members.
