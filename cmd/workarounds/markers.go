@@ -1,10 +1,14 @@
 package main
 
 import (
+	"errors"
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
+	"unicode"
 
 	"github.com/zh0platform/commons/internal/format"
 )
@@ -51,7 +55,20 @@ type reading struct {
 	problems []problem
 	reader   kind
 	limits   int
+	choices  int
 	frozen   []textLine
+}
+
+// judgeLimit counts a limit of the reading's reader, with its basis finding and whether it is a choice.
+func (r *reading) judgeLimit(name string, line int, comment []textLine) {
+	wrong, choice := judge(r.reader, name, line, comment)
+	r.limits++
+	if wrong != nil {
+		r.problems = append(r.problems, *wrong)
+	}
+	if choice {
+		r.choices++
+	}
 }
 
 const oneForm = "workaround: <limit>; remove when <exit>"
@@ -65,8 +82,10 @@ var (
 	exitEnd     = regexp.MustCompile(`[.!?]\s+\p{Lu}`)
 	removeWhen  = regexp.MustCompile(`(?i)\bremove when\b`)
 	formMiddle  = regexp.MustCompile(`(?i); remove when\b`) // the one form's middle
-	notePattern = regexp.MustCompile(`(?i)\b(measured|derived)( \d{4}-\d{2}-\d{2})?:`)
-	noteWord    = regexp.MustCompile(`(?i)\b(measured|derived)\b`)
+	noteHead    = regexp.MustCompile(`(?i)\b(measured|derived|choice)( \d{4}-\d{2}-\d{2})?:`)
+	noteWord    = regexp.MustCompile(`(?i)\b(measured|derived|choice)\b`)
+	ownDocument = regexp.MustCompile(`(?i)\b(SPEC|REQUIREMENTS|PLATFORM\.md)\b`)
+	ownerCite   = regexp.MustCompile(`(?i)\bowner \d{4}-\d{2}-\d{2}\b`)
 	listMarker  = regexp.MustCompile(`^([-*+]|\d+[.)])(\s+|$)`)
 	taskBox     = regexp.MustCompile(`^\[[ xX]\]\s*`)
 )
@@ -275,25 +294,66 @@ func parseMarker(text string, line int, counted kind) (*marker, *problem) {
 	return &marker{line: line, kind: counted, limit: limit, exit: exit}, nil
 }
 
-// judge returns the reader's finding for a limit whose attached comment holds neither a note nor a marker (a marker
-// there, complete or not, is reported by the marker scan), or nil.
-func judge(reader kind, name string, line int, comment []textLine) *problem {
-	markers, problems := blockMarkers(comment, false)
+// judge returns the reader's finding for a limit, or nil, and whether the limit is a choice. A limit whose attached
+// comment holds a marker, complete or not, is the marker scan's: no finding, no choice. Otherwise the finding is the
+// missing basis when the comment holds no note, else the first refused note; the limit is a choice when one of its
+// notes is a valid choice.
+func judge(reader kind, name string, line int, comment []textLine) (*problem, bool) {
+	if markers, problems := blockMarkers(comment, false); len(markers)+len(problems) > 0 {
+		return nil, false
+	}
 	text, _, _ := joinLines(comment)
-	note, prose := noteIn(text)
-	if note || len(markers)+len(problems) > 0 {
-		return nil
+	heads := noteHead.FindAllStringSubmatchIndex(text, -1)
+	if len(heads) == 0 {
+		message := name + " has no basis; record its basis beside it (measured: ..., derived: ... or choice: <who>, <why>), or mark it " + oneForm
+		if noteWord.MatchString(text) {
+			message += " (a note is measured:, derived: or choice:, an ISO date allowed before the colon)"
+		}
+		return &problem{line, reader, message}, false
 	}
-	message := name + " has no basis; record its basis beside it (measured: ... or derived: ...), or mark it " + oneForm
-	if prose {
-		message += " (a note is measured: or derived:, an ISO date allowed before the colon)"
+	var refused *problem
+	choice := false
+	for index, head := range heads {
+		end := len(text)
+		if index+1 < len(heads) {
+			end = heads[index+1][0]
+		}
+		body := text[head[1]:end]
+		if at := markerWord.FindStringIndex(body); at != nil {
+			body = body[:at[0]]
+		}
+		word := strings.ToLower(text[head[2]:head[3]])
+		var message string
+		switch {
+		case word == "choice" && validChoice(body):
+			choice = true
+		case word == "choice":
+			message = name + "'s choice note is not choice: <who>, <why>; name who chose the value and the behaviour that needs it, not a value"
+		case ownDocument.MatchString(body) && !ownerCite.MatchString(body):
+			message = name + "'s " + word + " note names the project's own SPEC, REQUIREMENTS or PLATFORM.md; cite the owner's decision as owner YYYY-MM-DD, or write choice: <who>, <why>"
+		}
+		if message != "" && refused == nil {
+			refused = &problem{line, reader, message}
+		}
 	}
-	return &problem{line, reader, message}
+	return refused, choice
 }
 
-// noteIn reports whether text holds a note (`measured` or `derived`, an optional ISO date, a colon), and, when it does
-// not, whether it holds one of the two words in prose.
-func noteIn(text string) (note, prose bool) {
-	note = notePattern.MatchString(text)
-	return note, !note && noteWord.MatchString(text)
+// validChoice reports whether a choice note's text is `<who>, <why>`: both parts hold a letter or digit, and the why,
+// without white space and closing `.`, `!` or `?`, is neither a number nor a Go duration.
+func validChoice(body string) bool {
+	who, why, found := strings.Cut(body, ",")
+	if !found || !hasWord(who) || !hasWord(why) {
+		return false
+	}
+	value := strings.TrimRight(strings.Join(strings.Fields(why), ""), ".!?")
+	_, err := strconv.ParseFloat(value, 64)
+	isNumber := err == nil || errors.Is(err, strconv.ErrRange)
+	_, err = time.ParseDuration(value)
+	return !isNumber && err != nil
+}
+
+// hasWord reports whether text holds a letter or a digit.
+func hasWord(text string) bool {
+	return strings.ContainsFunc(text, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
 }

@@ -41,19 +41,15 @@ func goMarkers(src string) reading {
 	timeName := importName(file, "time")
 	for _, decl := range file.Decls {
 		if gen, ok := decl.(*ast.GenDecl); ok && (gen.Tok == token.CONST || gen.Tok == token.VAR) {
-			wrong, limits := declarationProblems(files, gen, timeName)
-			result.problems, result.limits = append(result.problems, wrong...), result.limits+limits
+			judgeDeclaration(&result, files, gen, timeName)
 		}
 	}
 	bounds := inlineBounds(file, timeName, importName(file, "context"))
 	lines := strings.Split(src, "\n")
 	for _, bound := range bounds {
 		line := files.PositionFor(bound.at, false).Line
-		if wrong := judge(goKind, "the inline bound of "+bound.call, line, lineComment(files, file.Comments, lines, line)); wrong != nil {
-			result.problems = append(result.problems, *wrong)
-		}
+		result.judgeLimit("the inline bound of "+bound.call, line, lineComment(files, file.Comments, lines, line))
 	}
-	result.limits += len(bounds)
 	return result
 }
 
@@ -170,12 +166,10 @@ func lineComment(files *token.FileSet, groups []*ast.CommentGroup, lines []strin
 	return comment
 }
 
-// declarationProblems judges each name of a declaration's specifications and counts the limits among them. A
+// judgeDeclaration judges each limit among the names of a declaration's specifications into the reading. A
 // constant that repeats the expression above it is judged with that expression and type; only a specification's own
 // comment is attached, and a declaration's comment only when it has no parentheses.
-func declarationProblems(files *token.FileSet, gen *ast.GenDecl, timeName string) ([]problem, int) {
-	var problems []problem
-	limits := 0
+func judgeDeclaration(result *reading, files *token.FileSet, gen *ast.GenDecl, timeName string) {
 	var declared ast.Expr
 	var values []ast.Expr
 	for _, s := range gen.Specs {
@@ -195,13 +189,9 @@ func declarationProblems(files *token.FileSet, gen *ast.GenDecl, timeName string
 			if name.Name == "_" || !isLimit(gen.Tok, name.Name, declared, value, timeName) {
 				continue
 			}
-			limits++
-			if wrong := judge(goKind, name.Name, files.PositionFor(name.Pos(), false).Line, comment); wrong != nil {
-				problems = append(problems, *wrong)
-			}
+			result.judgeLimit(name.Name, files.PositionFor(name.Pos(), false).Line, comment)
 		}
 	}
-	return problems, limits
 }
 
 // isLimit reports whether a name is a limit: typed time.Duration, valued by a duration expression, or, for a

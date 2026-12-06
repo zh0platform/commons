@@ -52,6 +52,8 @@ func TestGoLimits(t *testing.T) {
 		{"a comment beside code on the line above is not attached", "func f() {\n\t/* derived: x */ g()\n\t_ = time.After(time.Second)\n}\n", nil, []string{"7: time.After"}},
 		{"a map key is no field", "func f() {\n\tconst Timeout = \"t\"\n\t_ = map[string]time.Duration{Timeout: time.Second}\n}\n", nil, nil},
 		{"a bound inside a pause's argument", "func f() {\n\t<-time.After(d(time.NewTimer(time.Second)))\n}\n", nil, []string{"6: time.NewTimer"}},
+		{"a cite of the own spec without the owner", "// derived: SPEC \"Deadlines\" sets it\nconst runBound = time.Minute\n", nil, []string{"6: runBound's derived note names"}},
+		{"a refused choice on an inline bound", "func f() {\n\t_ = time.After(time.Second) // choice: ops, 1 s\n}\n", nil, []string{"6: the inline bound of time.After's choice note"}},
 		{"a pause in parentheses", "func f() {\n\t(<-time.After(5 * time.Millisecond))\n}\n", nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -61,6 +63,15 @@ func TestGoLimits(t *testing.T) {
 	}
 	if found := goMarkers(head + "func f() {\n\t_ = time.After(time.Second) // derived: x\n}\n"); found.limits != 1 {
 		t.Errorf("an inline bound counts %d limits, want 1", found.limits)
+	}
+	for src, want := range map[string]int{
+		"// choice: design, x\nconst a, b = time.Second, 2 * time.Second\n":            2,
+		"func f() {\n\t_ = time.After(time.Second) // choice: ops, a poll period\n}\n": 1,
+		"// workaround: x; remove when y. choice: ops, a period\nconst a = time.Second\n": 0,
+	} {
+		if found := goMarkers(head + src); found.choices != want || len(found.problems) != 0 {
+			t.Errorf("goMarkers(%q) = %d choices, findings %v; want %d, none", src, found.choices, found.problems, want)
+		}
 	}
 }
 

@@ -66,7 +66,7 @@ func TestCommandInARealRepository(t *testing.T) {
 		"db/002_b.sql:1: squawk-ignore gives no reason in the one form <limit>; remove when <exit>; write it on the comment lines beside it, or after a second -- on its line",
 		"",
 		"Limits without a stated basis:",
-		"web/retry.ts:1: RETRY_LIMIT has no basis; record its basis beside it (measured: ... or derived: ...), or mark it workaround: <limit>; remove when <exit>",
+		"web/retry.ts:1: RETRY_LIMIT has no basis; record its basis beside it (measured: ..., derived: ... or choice: <who>, <why>), or mark it workaround: <limit>; remove when <exit>",
 		"",
 		"Files not read:",
 		"broken.go:3: the file does not parse; fix it, so its comments and limits can be read",
