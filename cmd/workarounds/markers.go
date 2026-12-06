@@ -269,7 +269,7 @@ func joinLines(block []textLine) (string, []int, []int) {
 }
 
 // parseMarker reads the text after the word: the limit up to `; remove when`, the exit up to the first sentence end
-// followed by a capital letter. Both are counted as the given kind. A marker that explains the format gives neither a
+// followed by a capital letter or the first note. Both are counted as the given kind. A marker that explains the format gives neither a
 // marker nor a problem.
 func parseMarker(text string, line int, counted kind) (*marker, *problem) {
 	if !removeWhen.MatchString(text) {
@@ -282,6 +282,9 @@ func parseMarker(text string, line int, counted kind) (*marker, *problem) {
 	before, rest := text[:middle[0]], text[middle[1]:]
 	if end := exitEnd.FindStringIndex(rest); end != nil {
 		rest = rest[:end[0]]
+	}
+	if head := noteHead.FindStringIndex(rest); head != nil {
+		rest = rest[:head[0]]
 	}
 	limit := strings.TrimSpace(before)
 	exit := strings.TrimSpace(strings.TrimRight(strings.TrimSpace(rest), ".!?"))

@@ -45,6 +45,7 @@ func TestMarkersInComments(t *testing.T) {
 		{"a word that only ends with remove", "a.sh", "# workaround: x; theremove when ready\n", nil, []string{"1: workaround has no exit"}},
 		{"a heading's mark inside an HTML comment", "a.md", "<!--\nworkaround: x; remove when the\n#42 fix ships\n-->\n", []string{"2: x; remove when the #42 fix ships"}, nil},
 		{"the exit ends at its sentence", "a.sh", "# workaround: x; remove when y ships. Then more text.\n", []string{"1: x; remove when y ships"}, nil},
+		{"the exit ends at a note", "a.sh", "# workaround: x; remove when y ships. choice: ops, a period\n# workaround: a; remove when b measured 2026-01-02: 3 s\n", []string{"1: x; remove when y ships", "2: a; remove when b"}, nil},
 		{"a first marker does not borrow the second's exit", "a.sh", "# workaround: a.\n# Workaround: b; remove when c.\n", []string{"2: b; remove when c"}, []string{"1: no exit"}},
 		{"remove when inside the limit", "a.sh", "# workaround: we cannot remove when busy; remove when x ships\n", []string{"1: we cannot remove when busy; remove when x ships"}, nil},
 		{"remove when without its semicolon", "a.sh", "# workaround: a, remove when b\n", nil, []string{"1: one form"}},
