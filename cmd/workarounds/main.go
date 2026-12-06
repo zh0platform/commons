@@ -100,6 +100,7 @@ func check(args []string) (*report, error) {
 		}
 		found.add(entry.Path, read)
 	}
+	found.resolveMargins()
 	found.checkCeilings()
 	found.sort()
 	return found, nil

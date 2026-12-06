@@ -46,6 +46,7 @@ const (
 	missingKind
 	parseKind
 	ceilingKind
+	marginKind
 )
 
 // reading is what a reader found in one file: its markers, its findings and how many limits the reader judged; for a
@@ -57,6 +58,17 @@ type reading struct {
 	limits   int
 	choices  int
 	frozen   []textLine
+	// pkg is a Go file's package clause name, declared its counted package-level limits, margins its candidates.
+	pkg      string
+	declared []string
+	margins  []margin
+}
+
+// margin is a Go limit whose value is a name plus or minus literals: a margin when the name is a counted limit of the
+// same package.
+type margin struct {
+	line          int
+	name, operand string
 }
 
 // judgeLimit counts a limit of the reading's reader, with its basis finding and whether it is a choice.
@@ -302,7 +314,7 @@ func parseMarker(text string, line int, counted kind) (*marker, *problem) {
 // missing basis when the comment holds no note, else the first refused note; the limit is a choice when one of its
 // notes is a valid choice.
 func judge(reader kind, name string, line int, comment []textLine) (*problem, bool) {
-	if markers, problems := blockMarkers(comment, false); len(markers)+len(problems) > 0 {
+	if marked(comment) {
 		return nil, false
 	}
 	text, _, _ := joinLines(comment)
@@ -340,6 +352,12 @@ func judge(reader kind, name string, line int, comment []textLine) (*problem, bo
 		}
 	}
 	return refused, choice
+}
+
+// marked reports whether a limit's attached comment holds a workaround marker, complete or not.
+func marked(comment []textLine) bool {
+	markers, problems := blockMarkers(comment, false)
+	return len(markers)+len(problems) > 0
 }
 
 // validChoice reports whether a choice note's text is `<who>, <why>`: both parts hold a letter or digit, and the why,

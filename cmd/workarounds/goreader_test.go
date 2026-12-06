@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -81,6 +82,48 @@ func TestGoLimits(t *testing.T) {
 		if found := goMarkers(head + src); found.choices != want || len(found.problems) != 0 {
 			t.Errorf("goMarkers(%q) = %d choices, findings %v; want %d, none", src, found.choices, found.problems, want)
 		}
+	}
+}
+
+// marginsOf reads Go files as the command does and returns the margin findings as "path:line: text".
+func marginsOf(files map[string]string) []string {
+	found := &report{limits: map[kind]int{}}
+	for name, src := range files {
+		found.add(name, goMarkers(src))
+	}
+	found.resolveMargins()
+	found.sort()
+	var margins []string
+	for _, e := range only(found.problems, func(e entry) bool { return e.kind == marginKind }) {
+		margins = append(margins, fmt.Sprintf("%s:%d: %s", e.path, e.line, e.text))
+	}
+	return margins
+}
+
+func TestGoMargins(t *testing.T) {
+	const head = "package x\n\nimport \"time\"\n\nconst base = time.Second // derived: x\n\n"
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		// want holds "path:line: <part of the text>" for each margin.
+		want []string
+	}{
+		{"a name plus a literal", map[string]string{"x/a.go": head + "const runBound = base + time.Second // derived: x\n"}, []string{"x/a.go:7: runBound is base"}},
+		{"a literal minus a name and a chain", map[string]string{"x/a.go": head + "const (\n\taWait = 2*time.Second - base\n\tbWait = time.Second - base - 2\n)\n"}, []string{"x/a.go:8: aWait is base", "x/a.go:9: bWait is base"}},
+		{"parentheses around the sum and the name", map[string]string{"x/a.go": head + "const (\n\taWait = (base + time.Second)\n\tbWait = (base) + 2\n)\n"}, []string{"x/a.go:8: aWait", "x/a.go:9: bWait"}},
+		{"in another file of the package", map[string]string{"x/a.go": head, "x/b.go": "package x\n\nimport \"time\"\n\nvar runBound time.Duration = base - 1\n"}, []string{"x/b.go:5: runBound is base"}},
+		{"what passes", map[string]string{"x/a.go": head + "var n = 3\n\nconst (\n\taWait = 1 - (base + 2)\n\tbWait = base * 2\n\tcWait = base\n\tdWait = time.Duration(base) + time.Second\n\teWait = -base + time.Second\n\tfWait = base + cWait + 1\n\tgWait = n + time.Second\n\thWait = base + n\n)\n"}, nil},
+		{"a marked margin", map[string]string{"x/a.go": head + "// workaround: x; remove when y\nconst runBound = base + time.Second\n"}, nil},
+		{"another package of the folder", map[string]string{"x/a.go": head, "x/a_test.go": "package x_test\n\nimport \"time\"\n\nconst runBound = base + time.Second // derived: x\n"}, nil},
+		{"another folder", map[string]string{"x/a.go": head, "y/a.go": "package x\n\nimport \"time\"\n\nconst runBound = base + time.Second // derived: x\n"}, nil},
+		{"an enumeration's member", map[string]string{"x/a.go": "package x\n\nconst (\n\tfirst = iota\n\tSecondLimit\n)\n\nconst ThirdLimit = SecondLimit + 1 // derived: x\n"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := marginsOf(tc.files)
+			if !matchFindings(got, tc.want) {
+				t.Errorf("margins = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

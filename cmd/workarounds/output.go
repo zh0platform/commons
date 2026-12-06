@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"fmt"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,6 +26,18 @@ type report struct {
 	limits                    map[kind]int
 	choices                   int
 	limitsMax, choicesMax     *int
+	// declared holds each counted Go package-level limit by folder, package and name; candidates the margins to resolve.
+	declared   map[scopedName]bool
+	candidates []candidate
+}
+
+// scopedName is a name declared in a Go package: its folder, package clause name and name.
+type scopedName struct{ folder, pkg, name string }
+
+// candidate is a margin found in a file, a margin when its operand is a counted limit of the file's package.
+type candidate struct {
+	path, pkg string
+	margin
 }
 
 // limitCount is the number of limits all readers judged.
@@ -68,6 +81,27 @@ func (r *report) add(name string, read reading) {
 	}
 	r.limits[read.reader] += read.limits
 	r.choices += read.choices
+	for _, declared := range read.declared {
+		if r.declared == nil {
+			r.declared = map[scopedName]bool{}
+		}
+		r.declared[scopedName{path.Dir(name), read.pkg, declared}] = true
+	}
+	for _, m := range read.margins {
+		r.candidates = append(r.candidates, candidate{name, read.pkg, m})
+	}
+}
+
+// resolveMargins adds a finding for each candidate whose operand is a counted limit of its package, once every file is
+// read.
+func (r *report) resolveMargins() {
+	for _, c := range r.candidates {
+		if r.declared[scopedName{path.Dir(c.path), c.pkg, c.operand}] {
+			r.problems = append(r.problems, entry{c.path, c.line, marginKind, fmt.Sprintf("%s is %s plus or minus a number, "+
+				"a margin on a limit of the same package; use %s itself, or give %s a value and basis of its own, or mark it %s",
+				c.name, c.operand, c.operand, c.name, oneForm)})
+		}
+	}
 }
 
 // sort orders each list by path bytewise, then by line.
@@ -78,24 +112,26 @@ func (r *report) sort() {
 	}
 }
 
-// String prints four sections, each only when it has a line: the workarounds (the markers and complete squawk
-// ignores, the ignores below the floor, the findings on them), the limits without a stated basis, the limits over the
-// ceiling, and the files not read. Then one count line for each kind; workarounds and limits are never added into one
-// number.
+// String prints five sections, each only when it has a line: the workarounds (the markers and complete squawk
+// ignores, the ignores below the floor, the findings on them), the limits without a stated basis, the margins, the
+// limits and choices over their ceilings, and the files not read. Then one count line for each kind; workarounds and
+// limits are never added into one number.
 func (r *report) String() string {
 	var out strings.Builder
 	workaround := func(e entry) bool { return e.kind == markerKind || e.kind == squawkKind }
 	limit := func(e entry) bool {
 		return e.kind == goKind || e.kind == dartKind || e.kind == typeScriptKind || e.kind == workflowKind
 	}
+	margin := func(e entry) bool { return e.kind == marginKind }
 	ceiling := func(e entry) bool { return e.kind == ceilingKind }
-	unread := func(e entry) bool { return !workaround(e) && !limit(e) && !ceiling(e) }
+	unread := func(e entry) bool { return !workaround(e) && !limit(e) && !margin(e) && !ceiling(e) }
 	for _, section := range []struct {
 		title string
 		lists [][]entry
 	}{
 		{"Workarounds", [][]entry{r.markers, r.frozen, only(r.problems, workaround)}},
 		{"Limits without a stated basis", [][]entry{only(r.problems, limit)}},
+		{"Limits set as a margin on another", [][]entry{only(r.problems, margin)}},
 		{"Limits over the ceiling", [][]entry{only(r.problems, ceiling)}},
 		{"Files not read", [][]entry{only(r.problems, unread)}},
 	} {

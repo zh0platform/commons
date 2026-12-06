@@ -33,7 +33,7 @@ func goMarkers(src string) reading {
 	if ast.IsGenerated(file) {
 		return reading{}
 	}
-	result := reading{reader: goKind}
+	result := reading{reader: goKind, pkg: file.Name.Name}
 	for _, group := range file.Comments {
 		found, wrong := blockMarkers(goComment(files, group), false)
 		result.markers, result.problems = append(result.markers, found...), append(result.problems, wrong...)
@@ -191,9 +191,42 @@ func judgeDeclaration(result *reading, files *token.FileSet, gen *ast.GenDecl, t
 			if name.Name == "_" || inherits && mentionsIota(value) || !isLimit(gen.Tok, name.Name, declared, value, timeName) {
 				continue
 			}
-			result.judgeLimit(name.Name, files.PositionFor(name.Pos(), false).Line, comment)
+			line := files.PositionFor(name.Pos(), false).Line
+			result.judgeLimit(name.Name, line, comment)
+			result.declared = append(result.declared, name.Name)
+			if operand := marginOperand(value, timeName); operand != "" && !marked(comment) {
+				result.margins = append(result.margins, margin{line, name.Name, operand})
+			}
 		}
 	}
+}
+
+// marginOperand returns the one bare name of a value that is a sum, read left to right with + and -, of that name and
+// at least one literal (a duration expression without names), parentheses around the value and each term removed; else
+// "".
+func marginOperand(value ast.Expr, timeName string) string {
+	terms := []ast.Expr{}
+	sum := ast.Unparen(value)
+	for {
+		binary, ok := sum.(*ast.BinaryExpr)
+		if !ok || binary.Op != token.ADD && binary.Op != token.SUB {
+			break
+		}
+		terms, sum = append(terms, ast.Unparen(binary.Y)), ast.Unparen(binary.X)
+	}
+	terms = append(terms, sum)
+	operand := ""
+	for _, term := range terms {
+		if name, ok := term.(*ast.Ident); ok && operand == "" {
+			operand = name.Name
+		} else if literal, _ := durationExpr(term, timeName); !literal {
+			return ""
+		}
+	}
+	if len(terms) < 2 {
+		return ""
+	}
+	return operand
 }
 
 // mentionsIota reports whether an expression names iota.
