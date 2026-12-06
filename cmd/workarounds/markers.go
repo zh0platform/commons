@@ -345,9 +345,9 @@ func judge(reader kind, name string, line int, comment []textLine) (*problem, bo
 		case word == "choice" && validChoice(body):
 			choice = true
 		case word == "choice":
-			message = name + "'s choice note is not choice: <who>, <why>; name who chose the value and the behaviour that needs it, not a value"
+			message = name + "'s choice note is not choice: <who>, <why>; before the first comma name who chose the value, after it the behaviour that needs it, not the value itself"
 		case ownDocument.MatchString(body) && !ownerCite.MatchString(body):
-			message = name + "'s " + word + " note names the project's own SPEC, REQUIREMENTS or PLATFORM.md; cite the owner's decision as owner YYYY-MM-DD, or write choice: <who>, <why>"
+			message = name + "'s " + word + " note names the project's own SPEC, REQUIREMENTS or PLATFORM.md; cite the owner's decision in that same note as owner YYYY-MM-DD, the decision's date, or write choice: <who>, <why>"
 		}
 		if message != "" && refused == nil {
 			refused = &problem{line, reader, message}
