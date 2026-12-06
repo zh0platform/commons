@@ -167,14 +167,16 @@ func lineComment(files *token.FileSet, groups []*ast.CommentGroup, lines []strin
 }
 
 // judgeDeclaration judges each limit among the names of a declaration's specifications into the reading. A
-// constant that repeats the expression above it is judged with that expression and type; only a specification's own
-// comment is attached, and a declaration's comment only when it has no parentheses.
+// constant that repeats the expression above it is judged with that expression and type, except that one repeating an
+// expression that mentions iota is an enumeration's member, no limit; only a specification's own comment is attached,
+// and a declaration's comment only when it has no parentheses.
 func judgeDeclaration(result *reading, files *token.FileSet, gen *ast.GenDecl, timeName string) {
 	var declared ast.Expr
 	var values []ast.Expr
 	for _, s := range gen.Specs {
 		spec, _ := s.(*ast.ValueSpec)
-		if gen.Tok == token.VAR || spec.Type != nil || spec.Values != nil {
+		inherits := gen.Tok == token.CONST && spec.Type == nil && spec.Values == nil
+		if !inherits {
 			declared, values = spec.Type, spec.Values
 		}
 		comment := slices.Concat(goComment(files, spec.Doc), goComment(files, spec.Comment))
@@ -186,12 +188,26 @@ func judgeDeclaration(result *reading, files *token.FileSet, gen *ast.GenDecl, t
 			if len(values) == len(spec.Names) {
 				value = values[index]
 			}
-			if name.Name == "_" || !isLimit(gen.Tok, name.Name, declared, value, timeName) {
+			if name.Name == "_" || inherits && mentionsIota(value) || !isLimit(gen.Tok, name.Name, declared, value, timeName) {
 				continue
 			}
 			result.judgeLimit(name.Name, files.PositionFor(name.Pos(), false).Line, comment)
 		}
 	}
+}
+
+// mentionsIota reports whether an expression names iota.
+func mentionsIota(value ast.Expr) bool {
+	found := false
+	if value != nil {
+		ast.Inspect(value, func(node ast.Node) bool {
+			if ident, ok := node.(*ast.Ident); ok && ident.Name == "iota" {
+				found = true
+			}
+			return !found
+		})
+	}
+	return found
 }
 
 // isLimit reports whether a name is a limit: typed time.Duration, valued by a duration expression, or, for a
