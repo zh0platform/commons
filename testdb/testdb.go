@@ -318,8 +318,9 @@ func (d *Database) WaitForLockWait(t testing.TB, application string, waiters int
 	late := func(err error) {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) && t.Context().Err() == nil {
 			t.Fatalf("fewer than %d %s connections waited on a lock within %v", waiters, application, within)
+		} else {
+			t.Fatal(err)
 		}
-		t.Fatal(err)
 	}
 	conn, err := connect(ctx, d.server, admin, d.server.AdminPassword, d.Name)
 	if err != nil {
@@ -332,7 +333,7 @@ func (d *Database) WaitForLockWait(t testing.TB, application string, waiters int
 		var waiting int
 		err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
 			WHERE datname = $1 AND application_name = $2 AND wait_event_type = 'Lock'`, d.Name, application).Scan(&waiting)
-		if err == nil && ctx.Err() != nil {
+		if err == nil && ctx.Err() != nil { // an answer that came after within does not count
 			err = ctx.Err()
 		}
 		if err != nil {

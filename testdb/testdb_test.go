@@ -1,9 +1,7 @@
 package testdb
 
 import (
-	"bufio"
 	"crypto/tls"
-	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
@@ -122,12 +120,7 @@ func startSession(conn net.Conn, config *tls.Config, queried chan<- struct{}) {
 		return
 	}
 	secure := tls.Server(conn, config)
-	reader := bufio.NewReader(secure)
-	var length uint32
-	if binary.Read(reader, binary.BigEndian, &length) != nil || length < 4 {
-		return
-	}
-	if _, err := io.ReadFull(reader, make([]byte, length-4)); err != nil { // the startup message
+	if _, err := readMessage(secure, false); err != nil { // the startup message
 		return
 	}
 	authenticated := []byte{'R', 0, 0, 0, 8, 0, 0, 0, 0}
@@ -135,7 +128,7 @@ func startSession(conn net.Conn, config *tls.Config, queried chan<- struct{}) {
 	if _, err := secure.Write(append(authenticated, ready...)); err != nil {
 		return
 	}
-	if _, err := reader.ReadByte(); err == nil {
+	if _, err := readMessage(secure, true); err == nil {
 		close(queried)
 	}
 }

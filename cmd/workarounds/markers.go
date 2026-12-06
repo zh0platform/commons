@@ -71,16 +71,22 @@ type margin struct {
 	name, operand string
 }
 
-// judgeLimit counts a limit of the reading's reader, with its basis finding and whether it is a choice.
-func (r *reading) judgeLimit(name string, line int, comment []textLine) {
-	wrong, choice := judge(r.reader, name, line, comment)
+// judgeLimit counts a limit of the reading's reader, with its basis finding and whether it is a choice, and reports
+// whether its attached comment holds a workaround marker, complete or not: such a limit is the marker scan's, with no
+// finding and no choice.
+func (r *reading) judgeLimit(name string, line int, comment []textLine) (marked bool) {
 	r.limits++
+	if markers, problems := blockMarkers(comment, false); len(markers)+len(problems) > 0 {
+		return true
+	}
+	wrong, choice := judge(r.reader, name, line, comment)
 	if wrong != nil {
 		r.problems = append(r.problems, *wrong)
 	}
 	if choice {
 		r.choices++
 	}
+	return false
 }
 
 const oneForm = "workaround: <limit>; remove when <exit>"
@@ -309,14 +315,10 @@ func parseMarker(text string, line int, counted kind) (*marker, *problem) {
 	return &marker{line: line, kind: counted, limit: limit, exit: exit}, nil
 }
 
-// judge returns the reader's finding for a limit, or nil, and whether the limit is a choice. A limit whose attached
-// comment holds a marker, complete or not, is the marker scan's: no finding, no choice. Otherwise the finding is the
-// missing basis when the comment holds no note, else the first refused note; the limit is a choice when one of its
-// notes is a valid choice.
+// judge returns the reader's finding for a limit whose attached comment holds no marker, or nil, and whether the limit
+// is a choice. The finding is the missing basis when the comment holds no note, else the first refused note; the limit
+// is a choice when one of its notes is a valid choice.
 func judge(reader kind, name string, line int, comment []textLine) (*problem, bool) {
-	if marked(comment) {
-		return nil, false
-	}
 	text, _, _ := joinLines(comment)
 	heads := noteHead.FindAllStringSubmatchIndex(text, -1)
 	if len(heads) == 0 {
@@ -352,12 +354,6 @@ func judge(reader kind, name string, line int, comment []textLine) (*problem, bo
 		}
 	}
 	return refused, choice
-}
-
-// marked reports whether a limit's attached comment holds a workaround marker, complete or not.
-func marked(comment []textLine) bool {
-	markers, problems := blockMarkers(comment, false)
-	return len(markers)+len(problems) > 0
 }
 
 // validChoice reports whether a choice note's text is `<who>, <why>`: both parts hold a letter or digit, and the why,

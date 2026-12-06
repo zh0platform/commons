@@ -87,7 +87,7 @@ func TestGoLimits(t *testing.T) {
 
 // marginsOf reads Go files as the command does and returns the margin findings as "path:line: text".
 func marginsOf(files map[string]string) []string {
-	found := &report{limits: map[kind]int{}}
+	found := newReport()
 	for name, src := range files {
 		found.add(name, goMarkers(src))
 	}

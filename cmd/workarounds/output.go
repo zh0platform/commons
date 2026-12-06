@@ -3,7 +3,6 @@ package main
 import (
 	"cmp"
 	"fmt"
-	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,13 +30,9 @@ type report struct {
 	candidates []candidate
 }
 
-// scopedName is a name declared in a Go package: its folder, package clause name and name.
-type scopedName struct{ folder, pkg, name string }
-
-// candidate is a margin found in a file, a margin when its operand is a counted limit of the file's package.
-type candidate struct {
-	path, pkg string
-	margin
+// newReport is an empty report, holding no ceiling.
+func newReport() *report {
+	return &report{limits: map[kind]int{}, declared: map[scopedName]bool{}}
 }
 
 // limitCount is the number of limits all readers judged.
@@ -52,17 +47,21 @@ func (r *report) limitCount() int {
 // checkCeilings adds a finding for each ceiling the repository exceeds: a new limit needs a reason to exist, and a new
 // choice who chose it and why, given in the change that raises the ceiling.
 func (r *report) checkCeilings() {
-	if r.limitsMax != nil && r.limitCount() > *r.limitsMax {
-		r.problems = append(r.problems, entry{"-limits-max", 0, ceilingKind, fmt.Sprintf("%d limits, more than %d; remove a limit, "+
-			"or raise -limits-max in the same change and write beside the new limit why it exists: it bounds a wait on "+
-			"something outside the process that can hang and nothing else ends, a requirement or contract sets it, an "+
-			"operator needs to set it, or removing it weakens security or a guarantee", r.limitCount(), *r.limitsMax)})
+	r.checkCeiling("limit", r.limitCount(), r.limitsMax, "why it exists: it bounds a wait on something outside the process "+
+		"that can hang and nothing else ends, a requirement or contract sets it, an operator needs to set it, or removing it "+
+		"weakens security or a guarantee")
+	r.checkCeiling("choice", r.choices, r.choicesMax, "who chose its value and the behaviour that cannot exist without it")
+}
+
+// checkCeiling adds the finding for one ceiling, named by what it counts, when the count exceeds it; why is what the
+// change raising it writes beside the new one.
+func (r *report) checkCeiling(counted string, count int, ceiling *int, why string) {
+	if ceiling == nil || count <= *ceiling {
+		return
 	}
-	if r.choicesMax != nil && r.choices > *r.choicesMax {
-		r.problems = append(r.problems, entry{"-choices-max", 0, ceilingKind, fmt.Sprintf("%d choices, more than %d; remove a choice, "+
-			"or raise -choices-max in the same change and write beside the new choice who chose its value and the behaviour that "+
-			"cannot exist without it", r.choices, *r.choicesMax)})
-	}
+	flag := "-" + counted + "s-max"
+	r.problems = append(r.problems, entry{flag, 0, ceilingKind, fmt.Sprintf("%d %ss, more than %d; remove a %s, or raise %s "+
+		"in the same change and write beside the new %s %s", count, counted, *ceiling, counted, flag, counted, why)})
 }
 
 func (r *report) add(name string, read reading) {
@@ -81,27 +80,7 @@ func (r *report) add(name string, read reading) {
 	}
 	r.limits[read.reader] += read.limits
 	r.choices += read.choices
-	for _, declared := range read.declared {
-		if r.declared == nil {
-			r.declared = map[scopedName]bool{}
-		}
-		r.declared[scopedName{path.Dir(name), read.pkg, declared}] = true
-	}
-	for _, m := range read.margins {
-		r.candidates = append(r.candidates, candidate{name, read.pkg, m})
-	}
-}
-
-// resolveMargins adds a finding for each candidate whose operand is a counted limit of its package, once every file is
-// read.
-func (r *report) resolveMargins() {
-	for _, c := range r.candidates {
-		if r.declared[scopedName{path.Dir(c.path), c.pkg, c.operand}] {
-			r.problems = append(r.problems, entry{c.path, c.line, marginKind, fmt.Sprintf("%s is %s plus or minus a number, "+
-				"a margin on a limit of the same package; use %s itself, or give %s a value and basis of its own, or mark it %s",
-				c.name, c.operand, c.operand, c.name, oneForm)})
-		}
-	}
+	r.addPackage(name, read)
 }
 
 // sort orders each list by path bytewise, then by line.
