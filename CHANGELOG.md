@@ -8,8 +8,9 @@ version, noted here for its users.
 Additive:
 
 - `cmd/workarounds`: lists a repository's workaround markers and squawk ignores, and fails on a marker without its
-  exit (`remove when …`) and on a limit without a `measured:`, `derived:` or `choice:` note. Its report keeps workarounds and
-  limits without a stated basis in separate sections and counts, never one total. It also reads bounds written in
+  exit (`remove when …`), on a limit without a `measured:`, `derived:` or `choice:` note, and on a Go limit set as a
+  margin on another. Its report keeps workarounds and limits without a stated basis in separate sections and counts,
+  never one total. It also reads bounds written in
   place (Go: `context.WithTimeout` and `WithDeadline` and their `Cause` forms, `time.After` and `time.NewTimer`, a
   `select` case included, any `Timeout` field set in a literal or by assignment; Dart: `Duration(...)` passed to
   `.timeout`, `Future.delayed`, `Timer` or a `*timeout`/`*limit` argument), and `-limits-max <count>` fails when the

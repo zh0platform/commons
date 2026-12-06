@@ -67,11 +67,12 @@ func TestGoLimits(t *testing.T) {
 		t.Errorf("an inline bound counts %d limits, want 1", found.limits)
 	}
 	for src, want := range map[string]int{
-		"type k int\n\nconst (\n\tfirst k = iota\n\tStreamLimit\n\tSearchTimeout\n)\n": 0,
-		"const (\n\tA, B = iota, 7\n\tCWait, DWait\n)\n":                               1,
-		"type k int\n\nconst (\n\tXLimit k = iota\n\tYLimit k = 1 << iota\n)\n":        2,
-		"const (\n\ta time.Duration = iota\n\tb\n)\n":                                  1,
-		"const (\n\ta = 1 << iota\n\tbLimit\n)\n":                                      0,
+		"type k int\n\nconst (\n\tfirst k = iota\n\tStreamLimit\n\tSearchTimeout\n)\n":     0,
+		"const (\n\tA, B = iota, 7\n\tCWait, DWait\n)\n":                                   1,
+		"type k int\n\nconst (\n\tXLimit k = iota\n\tYLimit k = 1 << iota\n)\n":            2,
+		"const (\n\ta time.Duration = iota\n\tb\n)\n":                                      1,
+		"const (\n\ta = 1 << iota\n\tbLimit\n)\n":                                          0,
+		"var s struct{ iota [3]byte }\n\nconst (\n\tsize = len(s.iota)\n\tRetryLimit\n)\n": 1,
 	} {
 		if got := goMarkers(head + src).limits; got != want {
 			t.Errorf("goMarkers(%q) counts %d limits, want %d", src, got, want)

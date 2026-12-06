@@ -271,8 +271,13 @@ func mentionsIota(value ast.Expr) bool {
 	found := false
 	if value != nil {
 		ast.Inspect(value, func(node ast.Node) bool {
-			ident, ok := node.(*ast.Ident)
-			found = found || ok && ident.Name == "iota"
+			switch node := node.(type) {
+			case *ast.SelectorExpr: // a field named iota is no enumeration
+				found = found || mentionsIota(node.X)
+				return false
+			case *ast.Ident:
+				found = found || node.Name == "iota"
+			}
 			return true
 		})
 	}

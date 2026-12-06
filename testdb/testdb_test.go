@@ -20,13 +20,13 @@ type fatal struct{ testing.TB }
 
 type failure string
 
-// ended stands in for a test whose own context has ended.
-type ended struct {
+// endedTest stands in for a test whose own context has ended.
+type endedTest struct {
 	testing.TB
 	ctx context.Context
 }
 
-func (e ended) Context() context.Context { return e.ctx }
+func (e endedTest) Context() context.Context { return e.ctx }
 
 func (fatal) Helper() {}
 
@@ -90,8 +90,7 @@ func TestWaitForLockWaitEndsAtItsDeadlineOnAServerThatStopsAnswering(t *testing.
 	}
 	over, stop := context.WithTimeout(t.Context(), 0)
 	stop()
-	stalled := &Database{Name: "x", server: Server{Host: "127.0.0.1", Port: stalledServer(t, func(net.Conn) {}), CA: authority.PEM()}}
-	if got := failureOf(ended{t, over}, func(t testing.TB) { stalled.WaitForLockWait(t, "waiter", 1, time.Minute) }); got == "" || strings.HasPrefix(got, "fewer than") {
+	if got := failureOf(endedTest{t, over}, func(t testing.TB) { refused.WaitForLockWait(t, "waiter", 1, time.Minute) }); !strings.Contains(got, context.DeadlineExceeded.Error()) {
 		t.Errorf("WaitForLockWait(test context ended) failed with %q, want the context's error", got)
 	}
 	select {

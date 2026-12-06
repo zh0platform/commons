@@ -315,9 +315,11 @@ func (d *Database) WaitForLockWait(t testing.TB, application string, waiters int
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), within)
 	defer cancel()
+	// The clock, not ctx.Err(), says whether within has passed: the context learns it only when its timer runs.
+	deadline, _ := ctx.Deadline()
 	late := func(err error) {
 		t.Helper()
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) && t.Context().Err() == nil {
+		if !time.Now().Before(deadline) && t.Context().Err() == nil {
 			t.Fatalf("fewer than %d %s connections waited on a lock within %v", waiters, application, within)
 		} else {
 			t.Fatal(err)
@@ -328,14 +330,16 @@ func (d *Database) WaitForLockWait(t testing.TB, application string, waiters int
 		late(err)
 	}
 	defer func() { _ = conn.Close(ctx) }()
-	deadline, _ := ctx.Deadline()
 	tick := time.NewTicker(5 * time.Millisecond)
 	defer tick.Stop()
 	for {
 		var waiting int
 		err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
 			WHERE datname = $1 AND application_name = $2 AND wait_event_type = 'Lock'`, d.Name, application).Scan(&waiting)
-		if err == nil && !time.Now().Before(deadline) { // an answer that came after within does not count
+		if err == nil { // an answer read after within, or after the test ended, does not count
+			err = ctx.Err()
+		}
+		if err == nil && !time.Now().Before(deadline) {
 			err = context.DeadlineExceeded
 		}
 		if err != nil {
