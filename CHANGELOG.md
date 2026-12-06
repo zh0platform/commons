@@ -47,6 +47,12 @@ the module, and every product syncing `scripts/` runs `make sync-scripts`):
 - docs/ci.md: each `timeout-minutes` a product copies needs its own `measured:` or `derived:` note from its own runs;
   `workarounds` fails on one without.
 
+Fixed:
+
+- `withdb`: a run's removal kills the project before `down`, so a one-off container the command left running
+  (`docker compose run`, its client still attached) no longer survives it with the network and volumes it holds; the
+  removal command a leftover line prints does the same.
+
 ## v0.11.0
 
 Additive:

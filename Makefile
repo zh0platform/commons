@@ -66,7 +66,7 @@ flake:
 # Mutation testing on the lines changed since BASE (.gomutants.yml).
 mutate:
 	@test -z "$$(git status --porcelain)" || { echo "make mutate needs a clean tree: commit first"; exit 1; }
-	$(RUNNER) -- go run github.com/gomutants/gomutants@v0.7.3 --workers 2 --changed-since $(BASE) --tags database \
+	$(RUNNER) -- go run github.com/gomutants/gomutants@v0.7.4 --workers 2 --changed-since $(BASE) --tags database \
 		--cache=bin/gomutants-cache.json --output bin/mutation-report.json ./...
 
 lint: check-tools
