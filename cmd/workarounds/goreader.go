@@ -244,15 +244,15 @@ func (r *report) resolveMargins() {
 func marginOperand(value ast.Expr, timeName string) string {
 	var terms []ast.Expr
 	sum := ast.Unparen(value)
-	if binary, ok := sum.(*ast.BinaryExpr); !ok || binary.Op != token.ADD && binary.Op != token.SUB {
-		return ""
-	}
 	for {
 		binary, ok := sum.(*ast.BinaryExpr)
 		if !ok || binary.Op != token.ADD && binary.Op != token.SUB {
 			break
 		}
 		terms, sum = append(terms, ast.Unparen(binary.Y)), ast.Unparen(binary.X)
+	}
+	if len(terms) == 0 {
+		return ""
 	}
 	terms = append(terms, sum)
 	operand := ""

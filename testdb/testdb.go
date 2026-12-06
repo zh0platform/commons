@@ -316,6 +316,7 @@ func (d *Database) WaitForLockWait(t testing.TB, application string, waiters int
 	ctx, cancel := context.WithTimeout(t.Context(), within)
 	defer cancel()
 	late := func(err error) {
+		t.Helper()
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) && t.Context().Err() == nil {
 			t.Fatalf("fewer than %d %s connections waited on a lock within %v", waiters, application, within)
 		} else {
