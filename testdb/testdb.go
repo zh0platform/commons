@@ -309,23 +309,44 @@ func runOnServer(ctx context.Context, conn *pgx.Conn, program string) error {
 }
 
 // WaitForLockWait waits until at least waiters connections of the given application name wait on a lock here. Only
-// the administrator sees another login's wait state.
+// the administrator sees another login's wait state. Connecting and every look end at within, so a server that stops
+// answering fails the test there too.
 func (d *Database) WaitForLockWait(t testing.TB, application string, waiters int, within time.Duration) {
 	t.Helper()
-	admin := d.Admin(t)
-	deadline := time.Now().Add(within)
-	for time.Now().Before(deadline) {
+	ctx, cancel := context.WithTimeout(t.Context(), within)
+	defer cancel()
+	late := func(err error) {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) && t.Context().Err() == nil {
+			t.Fatalf("fewer than %d %s connections waited on a lock within %v", waiters, application, within)
+		}
+		t.Fatal(err)
+	}
+	conn, err := connect(ctx, d.server, admin, d.server.AdminPassword, d.Name)
+	if err != nil {
+		late(err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }() // closing a read-only inspection loses nothing
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for {
 		var waiting int
-		if err := admin.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity
-			WHERE datname = $1 AND application_name = $2 AND wait_event_type = 'Lock'`, d.Name, application).Scan(&waiting); err != nil {
-			t.Fatal(err)
+		err := conn.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = $1 AND application_name = $2 AND wait_event_type = 'Lock'`, d.Name, application).Scan(&waiting)
+		if err == nil && ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		if err != nil {
+			late(err)
 		}
 		if waiting >= waiters {
 			return
 		}
-		<-time.After(5 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			late(ctx.Err())
+		case <-tick.C:
+		}
 	}
-	t.Fatalf("fewer than %d %s connections waited on a lock within %v", waiters, application, within)
 }
 
 // Settings are the plain connection settings of one login on a database; an empty CA means plaintext.
