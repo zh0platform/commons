@@ -2,6 +2,8 @@ package withdb_test
 
 import (
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -147,5 +149,20 @@ func TestACallEndsAlthoughAChildHoldsItsOutput(t *testing.T) {
 		}
 	case <-time.After(withdb.PipeWait + 5*time.Second):
 		t.Fatalf("the call has not returned %v after docker ended; a child holds its output", withdb.PipeWait+5*time.Second)
+	}
+}
+
+// A login form whose answer breaks off is not opened: the realm's first form is not ready (G-7).
+func TestAFormThatBreaksOffIsNotOpened(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		_, _ = io.WriteString(w, "<html>")
+		if connection, _, err := http.NewResponseController(w).Hijack(); err == nil {
+			_ = connection.Close()
+		}
+	}))
+	t.Cleanup(server.Close)
+	if err := withdb.OpenForm(t.Context(), server.Client(), server.URL); err == nil {
+		t.Error("openForm(an answer that breaks off) = nil, want its read error")
 	}
 }

@@ -8,6 +8,7 @@ var (
 	Inherited   = inherited
 	RunnerNames = runnerNames
 	PipeWait    = pipeWait
+	OpenForm    = openForm
 )
 
 // Compose is a Compose call of a bare run, from root, in the test's own environment.

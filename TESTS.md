@@ -129,6 +129,7 @@ guarantee counts as built.
 | TestInheritedDropsRunnerSettingsComposeAndRefusedVariables | withdb/withdb_test.go | unit | — | G-3 |
 | TestPublishedAddressFollowsTheNamedHost | withdb/withdb_test.go | unit | — | — |
 | TestACallEndsAlthoughAChildHoldsItsOutput | withdb/withdb_test.go | unit | — | — |
+| TestAFormThatBreaksOffIsNotOpened | withdb/withdb_test.go | unit | — | G-7 |
 
 ## Rules
 
