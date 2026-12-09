@@ -94,7 +94,8 @@ module of the workspace file with its commit and its own clean or dirty tree, an
 ## Development
 
 `make fix` formats and tidies; `make qa` runs every check: format, vet, lint, `go mod tidy -diff`, the check that no Go,
-YAML, shell, TOML or template file names a product (`make names`), the allow lists and their proof (below), the test map
+YAML, shell, TOML or template file names a product (`make names`), the check that no script, workflow or hook sleeps
+(`make sleeps`), the allow lists and their proof (below), the test map
 (`TESTS.md` against the tests, `make test-map`; the format is in [docs/test-map.md](docs/test-map.md)), the unit,
 database and Keycloak tests on one stack under the module's own runner (`make tests`; `make unit` and `make keycloak`
 run them apart), the runner as a real process (`make stack`) and govulncheck (`make vuln`). The tests need Docker;

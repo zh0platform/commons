@@ -28,10 +28,10 @@ export GOTOOLCHAIN := local
 export GOFLAGS := -mod=readonly
 
 .NOTPARALLEL:
-.PHONY: qa fix unit stack keycloak tests flake mutate lint check-tools fmt-check vet tidy-check names vuln hooks \
+.PHONY: qa fix unit stack keycloak tests flake mutate lint check-tools fmt-check vet tidy-check names sleeps vuln hooks \
 	install-betterleaks betterleaks-version allowlists allowlists-proof shared-list ci-form test-map secrets-staged secrets-history
 
-qa: check-tools fmt-check vet lint tidy-check names vuln allowlists allowlists-proof shared-list ci-form test-map tests stack
+qa: check-tools fmt-check vet lint tidy-check names sleeps vuln allowlists allowlists-proof shared-list ci-form test-map tests stack
 
 fix: check-tools
 	$(LINT) fmt
@@ -88,6 +88,13 @@ names:
 
 vuln:
 	go run $(GOVULNCHECK) -tags $(TAGS) ./...
+
+# No script, workflow or hook sleeps (Go's sleeps: forbidigo in .golangci.yml). The one pause it lists, with its reason:
+# the Dependabot group merge tries a refused merge once more after 10 s, as GitHub reports no end to recomputing a pull
+# request's mergeability after the merge before it (cli/cli#8092).
+SCRIPTS := '*.sh' '*.yml' '*.yaml' Makefile '.githooks/*' ':!.github/workflows/dependabot-group-merge.yml'
+sleeps:
+	@! git grep --untracked -nE '(^|[^[:alnum:]_./$$"-])sleep[[:space:]]+([0-9.$$"{]|inf)' -- $(SCRIPTS) || { echo "sleeps: wait for a condition, bounded by a timeout; a poll or backoff pause stands only where the Makefile lists it with its reason"; exit 1; }
 
 hooks:
 	git config core.hooksPath .githooks
