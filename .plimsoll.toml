@@ -37,9 +37,6 @@ unit = ["**/*_test.go"]
 name = "sleep"
 pattern = '\btime\.Sleep\(|(^|[=(,{;]|return)\s*<-\s*time\.(After|Tick|NewTimer|NewTicker)\('
 files = ["**/*.go"]
-allowed = [
-  "testdb/testdb.go",  # WaitForLockWait's poll, listed in .golangci.yml
-]
 reason = "a sleep stands only in a place .golangci.yml lists with its reason; a test waits for a condition or uses a fake clock"
 
 # A lone receive on a timer's or ticker's channel, outside a select.
