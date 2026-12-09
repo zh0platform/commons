@@ -216,7 +216,7 @@ func TestRelayDropsTheAnswerAfterTheSkippedCompletions(t *testing.T) {
 }
 
 // A relay counts the commits sent through it; once armed, it withholds every answer after the next query and leaves
-// the connection open, so the client waits until its own deadline.
+// the connection open, so the client waits until it gives up.
 func TestRelayCountsCommitsThenStallsWhenArmed(t *testing.T) {
 	relay := forwarder(t, testdb.NewPlaintext(t, product(t)))
 	conn, err := plainConnect(relay.Settings(selftest.RuntimeLogin))
@@ -238,10 +238,25 @@ func TestRelayCountsCommitsThenStallsWhenArmed(t *testing.T) {
 		t.Fatalf("after two commits and a query: Commits() = %d, %v; want 2", relay.Commits(), err)
 	}
 	relay.StallAfterNextQuery()
-	stalled, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
-	defer cancel()
-	if _, err := conn.Exec(stalled, "SELECT 1"); !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("a query after the arm = %v, want the client's own deadline, not an answer or a closed connection", err)
+	stalled, giveUp := context.WithCancel(ctx)
+	defer giveUp()
+	answered := make(chan error, 1)
+	go func() {
+		_, err := conn.Exec(stalled, "SELECT 1")
+		answered <- err
+	}()
+	within, stop := context.WithTimeout(ctx, 30*time.Second)
+	defer stop()
+	select {
+	case <-relay.StallHeld():
+	case err := <-answered:
+		t.Fatalf("a query after the arm = %v before the relay held its answer, want no answer", err)
+	case <-within.Done():
+		t.Fatal("the relay never reported holding back the server's answer")
+	}
+	giveUp()
+	if err := <-answered; !errors.Is(err, context.Canceled) {
+		t.Errorf("a query after the arm = %v, want the client's own cancel, not an answer or a closed connection", err)
 	}
 }
 

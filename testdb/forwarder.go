@@ -27,6 +27,7 @@ type Forwarder struct {
 	dropMu     sync.Mutex
 	drop       dropArm // guarded by dropMu
 	stallArmed atomic.Bool
+	stallHeld  chan struct{} // receives when a stalled connection has held back the server's whole answer
 	commits    atomic.Int32
 	wg         sync.WaitGroup
 	mu         sync.Mutex
@@ -45,7 +46,7 @@ func NewForwarder(t testing.TB, db *Database) (*Forwarder, error) {
 	if err != nil {
 		return nil, err
 	}
-	f := &Forwarder{db: db, listener: listener, open: map[net.Conn]struct{}{}}
+	f := &Forwarder{db: db, listener: listener, stallHeld: make(chan struct{}, 1), open: map[net.Conn]struct{}{}}
 	f.wg.Go(f.accept)
 	t.Cleanup(func() {
 		_ = listener.Close()
@@ -202,7 +203,7 @@ func (f *Forwarder) toServer(client, server net.Conn, stalled *atomic.Bool) {
 
 // toClient copies backend messages. From an armed statement's CommandComplete on it withholds everything and closes
 // at the server's ReadyForQuery, when the work has committed; while stalled it reads and withholds everything, so the
-// client waits on an open connection.
+// client waits on an open connection, and reports each ReadyForQuery it held back.
 func (f *Forwarder) toClient(server, client net.Conn, stalled *atomic.Bool) {
 	dropping := false
 	for {
@@ -211,6 +212,12 @@ func (f *Forwarder) toClient(server, client net.Conn, stalled *atomic.Bool) {
 			return
 		}
 		if stalled.Load() {
+			if message[0] == 'Z' {
+				select {
+				case f.stallHeld <- struct{}{}:
+				default:
+				}
+			}
 			continue
 		}
 		if !dropping && message[0] == 'C' && f.takeDrop(string(message[5:])) {
