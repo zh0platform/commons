@@ -127,6 +127,7 @@ guarantee counts as built.
 | TestPlaintextRuleNamesItsLogins | withdb/withdb_test.go | unit | — | G-5 |
 | TestInheritedDropsRunnerSettingsComposeAndRefusedVariables | withdb/withdb_test.go | unit | — | G-3 |
 | TestPublishedAddressFollowsTheNamedHost | withdb/withdb_test.go | unit | — | — |
+| TestACallEndsAlthoughAChildHoldsItsOutput | withdb/withdb_test.go | unit | — | — |
 
 ## Rules
 

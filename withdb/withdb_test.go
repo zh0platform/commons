@@ -3,9 +3,13 @@ package withdb_test
 import (
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/zh0platform/commons/internal/selftest"
 	"github.com/zh0platform/commons/testdb"
@@ -111,5 +115,37 @@ func TestPublishedAddressFollowsTheNamedHost(t *testing.T) {
 		if got := withdb.Published(c.address); got != c.want {
 			t.Errorf("with %s=%q, Published(%q) = %q, want %q", withdb.PublishedHostVariable, c.host, c.address, got, c.want)
 		}
+	}
+}
+
+// A Docker call returns, with the output read so far, although a child of docker still holds its output after docker
+// ended, as the Compose plugin can: the call gives the pipe up PipeWait after its end.
+func TestACallEndsAlthoughAChildHoldsItsOutput(t *testing.T) {
+	bin := t.TempDir()
+	held := filepath.Join(bin, "held")
+	docker := "#!/bin/sh\ntail -f /dev/null &\necho $! > " + held + "\necho said\n"
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(docker), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Cleanup(func() {
+		if pid, err := os.ReadFile(held); err == nil {
+			if child, err := strconv.Atoi(strings.TrimSpace(string(pid))); err == nil {
+				_ = syscall.Kill(child, syscall.SIGKILL)
+			}
+		}
+	})
+	answered := make(chan []byte, 1)
+	go func() {
+		output, _ := withdb.Compose(t.Context(), bin, "ps")
+		answered <- output
+	}()
+	select {
+	case output := <-answered:
+		if string(output) != "said\n" {
+			t.Errorf("the call answered %q, want the output read before its end, %q", output, "said\n")
+		}
+	case <-time.After(withdb.PipeWait + 5*time.Second):
+		t.Fatalf("the call has not returned %v after docker ended; a child holds its output", withdb.PipeWait+5*time.Second)
 	}
 }

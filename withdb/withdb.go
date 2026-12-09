@@ -86,6 +86,9 @@ const (
 	removeBound = 2 * time.Minute
 	// callBound covers a Compose call that only reads (port, ls, logs): measured well under a second.
 	callBound = 30 * time.Second
+	// pipeWait is how long a Docker call's output pipes stay open after the call ended: the Compose plugin, a child
+	// of docker, can hold them, and no other bound ends it. The output read before it is kept.
+	pipeWait = 2 * time.Second
 )
 
 // PublishedHostVariable names the host at which a process in a container beside the stack reaches the stack's
@@ -545,9 +548,17 @@ func quoted(path string) string {
 	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
 }
 
+// command is a call bound to ctx that gives up its output pipes pipeWait after it ended: docker runs Compose as a
+// plugin, a child that can keep them after docker ended or was killed, and Wait would wait for it.
+func command(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = pipeWait
+	return cmd
+}
+
 // compose runs one Compose command on the project, from the product's root, in the run's Compose environment.
 func (s *stack) compose(ctx context.Context, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "docker", append([]string{"compose", "--project-name", s.name}, args...)...)
+	cmd := command(ctx, "docker", append([]string{"compose", "--project-name", s.name}, args...)...)
 	cmd.Dir, cmd.Env, cmd.Stderr = s.product.Root, slices.Concat(s.base, s.composeEnv), os.Stderr
 	output, err := cmd.Output()
 	if err != nil && ctx.Err() != nil {
