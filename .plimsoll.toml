@@ -27,13 +27,46 @@ never = [
 unit = ["**/*_test.go"]
 
 # Text commons' rules ban, so a change adding it is told at once (the gates stay forbidigo in .golangci.yml and
-# `make sleeps` for scripts).
-# A lone wait on time.After, time.Tick or a new Timer, at a line start, after =, (, ,, { or ; or return; a select
-# case is a timeout and not matched. Forms across lines (a one-case select, t := time.After then <-t) are review's.
+# `make sleeps` for scripts). The entries are the shared sleep catalog's for commons' file kinds: Go, SQL in scripts,
+# and scripts, workflows, Compose files, the Makefile, Dockerfiles and hooks; commons has no Python, Ansible, OpenTofu,
+# JavaScript, Dart, Swift or Kotlin.
+# A lone wait on time.After, time.Tick or a new Timer or Ticker, at a line start, after =, (, ,, { or ; or return; a
+# select case is a timeout and not matched. Forms across lines (a one-case select, t := time.After then <-t) are
+# review's.
 [[banned]]
 name = "sleep"
-pattern = '\btime\.Sleep\(|(^|[=(,{;]|return)\s*<-\s*time\.(After|Tick|NewTimer)\('
+pattern = '\btime\.Sleep\(|(^|[=(,{;]|return)\s*<-\s*time\.(After|Tick|NewTimer|NewTicker)\('
+files = ["**/*.go"]
 allowed = [
   "testdb/testdb.go",  # WaitForLockWait's poll, listed in .golangci.yml
 ]
 reason = "a sleep stands only in a place .golangci.yml lists with its reason; a test waits for a condition or uses a fake clock"
+
+# A lone receive on a timer's or ticker's channel, outside a select.
+[[banned]]
+name = "go-timer-receive"
+pattern = '(^|[=(,{;]|return)\s*<-\s*\w+(\.\w+)*\.C\s*($|[;)]|//)'
+files = ["**/*.go"]
+reason = "a sleep stands only in a place .golangci.yml lists with its reason; a test waits for a condition or uses a fake clock"
+
+[[banned]]
+name = "go-nanosleep"
+pattern = '\b(syscall|unix)\.Nanosleep\('
+files = ["**/*.go"]
+reason = "a sleep stands only in a place .golangci.yml lists with its reason; a test waits for a condition or uses a fake clock"
+
+[[banned]]
+name = "sql-pg-sleep"
+pattern = '\bpg_sleep(_for|_until)?\s*\('
+files = ["**/*.sql", "**/*.sh"]
+reason = "a statement waits for a condition, not for time"
+
+# The same text as `make sleeps` (the gate), told at once.
+[[banned]]
+name = "script-sleep"
+pattern = '(^|[^[:alnum:]_.$-])sleep([[:space:]]+([0-9.$"{]|inf)|"[[:space:]]*,[[:space:]]*"?([0-9.$]|inf))|\b(time|asyncio)\.sleep\('
+files = ["**/*.sh", "**/*.yml", "**/*.yaml", "**/Makefile", "**/*Dockerfile*", ".githooks/*"]
+allowed = [
+  ".github/workflows/dependabot-group-merge.yml",  # the mergeability poll's pause, listed in the Makefile's sleeps
+]
+reason = "a sleep stands only where the Makefile's sleeps check lists it with its reason; wait for a condition, bounded by a timeout"
