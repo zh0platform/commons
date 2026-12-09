@@ -39,7 +39,7 @@ func reportLeftovers(stop context.Context, p Product, environ []string) {
 	defer cancel()
 	list := command(ctx, "docker", "compose", "ls", "--all", "--format", "json")
 	list.Env = environ
-	if listed, err := list.Output(); err == nil {
+	if listed, err := output(list); err == nil {
 		var found []struct{ Name string }
 		_ = json.Unmarshal(listed, &found)
 		for _, project := range found {

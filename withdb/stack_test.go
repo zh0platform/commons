@@ -114,7 +114,9 @@ func cases(t *testing.T, runner, temp string) {
 		{name: "one-off container left running", status: 0, args: []string{"--compose", statementLog, "--", "sh", "-c",
 			`up="$(mktemp -d)/up" && mkfifo "$up" &&` +
 				` { docker compose run -T --rm --no-deps --entrypoint sh postgres -c 'echo up; exec sleep 600' >"$up" 2>/dev/null & }` +
-				` && read -r said <"$up" && test "$said" = up`}},
+				` && read -r said <"$up" && test "$said" = up`},
+			// A runner that leaves the one-off behind still has the test remove its project.
+			signal: func(t *testing.T, r *run) { r.waitForSetup(t); r.removeAfter(t) }},
 		{name: "failed start, statements logged", status: 1,
 			args: []string{"--compose", statementLog, "--login", "shop_migrate", "--", "true"},
 			output: []string{"setup failed: provisioning", `role "shop_migrate" already exists`,
@@ -172,17 +174,22 @@ func cases(t *testing.T, runner, temp string) {
 		assertGone(t, r)
 	})
 
-	// A removal that fails raises a passed command's status to 1 and keeps the folder, which names the project for the
-	// next start.
-	t.Run("failed removal", func(t *testing.T) {
-		t.Parallel()
-		r := start(t, runner, temp, []string{"PATH=" + failingDown(t) + string(os.PathListSeparator) + os.Getenv("PATH")}, "--", "true")
-		status := r.wait(t)
-		r.removeAfter(t)
-		if status != 1 || r.folder() == "" || !strings.Contains(r.output(), "remove it with: docker compose -p "+r.project(t)) {
-			t.Errorf("a failed removal: exit %d, folder %q, want 1, the folder kept and its removal named:\n%s", status, r.folder(), r.output())
-		}
-	})
+	// A removal step that fails raises a passed command's status to 1 and keeps the folder, which names the project for
+	// the next start; the steps after it still run: a failed kill does not keep down from removing the project.
+	for _, step := range []string{"kill", "down"} {
+		t.Run("failed removal: "+step, func(t *testing.T) {
+			t.Parallel()
+			r := start(t, runner, temp, []string{"PATH=" + failing(t, step) + string(os.PathListSeparator) + os.Getenv("PATH")}, "--", "true")
+			status := r.wait(t)
+			r.removeAfter(t)
+			if status != 1 || r.folder() == "" || !strings.Contains(r.output(), "remove it with: docker compose -p "+r.project(t)) {
+				t.Errorf("a failed %s: exit %d, folder %q, want 1, the folder kept and its removal named:\n%s", step, status, r.folder(), r.output())
+			}
+			if step == "kill" && listed(t, r.project(t)) {
+				t.Errorf("a failed kill kept down from removing %s:\n%s", r.project(t), r.output())
+			}
+		})
+	}
 
 	t.Run("hard kill", func(t *testing.T) {
 		t.Parallel()
@@ -393,17 +400,19 @@ func (r *run) wait(t *testing.T) int {
 	}
 }
 
-// removeAfter removes the run's project and folder, left behind on purpose, when the test ends; a failed removal
-// fails the test and keeps the folder, which names the project.
+// removeAfter removes the run's project and folder, left behind on purpose or by a regression, when the test ends; a
+// failed removal fails the test and keeps the folder, which names the project.
 func (r *run) removeAfter(t *testing.T) {
 	folder := r.folder()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		down := exec.CommandContext(ctx, "docker", "compose", "-p", filepath.Base(folder), "down", "--volumes", "--remove-orphans", "--rmi", "local")
-		if output, err := down.CombinedOutput(); err != nil {
-			t.Errorf("remove the killed run's project %s: %v\n%s", filepath.Base(folder), err, output)
-			return
+		for _, step := range [][]string{{"kill", "--remove-orphans"}, {"down", "--volumes", "--remove-orphans", "--rmi", "local"}} {
+			removal := exec.CommandContext(ctx, "docker", append([]string{"compose", "-p", filepath.Base(folder)}, step...)...)
+			if output, err := removal.CombinedOutput(); err != nil {
+				t.Errorf("remove the run's project %s (%s): %v\n%s", filepath.Base(folder), step[0], err, output)
+				return
+			}
 		}
 		if err := os.RemoveAll(folder); err != nil {
 			t.Errorf("remove the killed run's folder: %v", err)
@@ -430,16 +439,17 @@ func assertGone(t *testing.T, r *run) {
 	}
 }
 
-// failingDown is a folder holding a docker that fails only Compose's down and passes everything else to the real one.
-func failingDown(t *testing.T) string {
+// failing is a folder holding a docker that fails only Compose's step (kill, down) and passes everything else to the
+// real one.
+func failing(t *testing.T, step string) string {
 	t.Helper()
 	dockerPath, err := exec.LookPath("docker")
 	if err != nil {
 		t.Fatal(err)
 	}
 	folder := t.TempDir()
-	// test-policy: the real docker cannot be made to fail one removal on demand; this stand-in fails only "down".
-	script := "#!/bin/sh\ncase \" $* \" in *\" down \"*) echo 'down refused' >&2; exit 1;; esac\nexec '" + dockerPath + "' \"$@\"\n"
+	// test-policy: the real docker cannot be made to fail one removal step on demand; this stand-in fails only that one.
+	script := "#!/bin/sh\ncase \" $* \" in *\" " + step + " \"*) echo '" + step + " refused' >&2; exit 1;; esac\nexec '" + dockerPath + "' \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(folder, "docker"), []byte(script), 0o500); err != nil {
 		t.Fatal(err)
 	}

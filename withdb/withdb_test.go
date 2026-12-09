@@ -125,7 +125,7 @@ func TestPublishedAddressFollowsTheNamedHost(t *testing.T) {
 func TestACallEndsAlthoughAChildHoldsItsOutput(t *testing.T) {
 	bin := t.TempDir()
 	held := filepath.Join(bin, "held")
-	docker := "#!/bin/sh\ntail -f /dev/null &\necho $! > " + held + "\necho said\n"
+	docker := "#!/bin/sh\ntail -f /dev/null &\necho $! > held\necho said\n" // held: in the call's folder, bin
 	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(docker), 0o500); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,10 @@ func TestACallEndsAlthoughAChildHoldsItsOutput(t *testing.T) {
 	})
 	answered := make(chan []byte, 1)
 	go func() {
-		output, _ := withdb.Compose(t.Context(), bin, "ps")
+		output, err := withdb.Compose(t.Context(), bin, "ps")
+		if err != nil {
+			t.Errorf("the call failed: %v; docker ended with status 0", err)
+		}
 		answered <- output
 	}()
 	select {

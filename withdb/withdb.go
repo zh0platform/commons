@@ -513,11 +513,16 @@ func (s *stack) remove(withLogs bool) error {
 		cancelLogs()
 		_, _ = os.Stderr.Write(logs)
 	}
-	// The folder goes only once the project is gone: it is what the next start finds a leftover by.
+	// The folder goes only once the project is gone: it is what the next start finds a leftover by. Every step runs,
+	// so a failed kill still leaves down to remove what it can.
+	var failed error
 	for _, step := range removeSteps {
 		if _, err := s.compose(ctx, step...); err != nil {
-			return fmt.Errorf("removing %s failed: %w; remove it with: %s", s.name, err, removal(s.name, s.folder))
+			failed = errors.Join(failed, err)
 		}
+	}
+	if failed != nil {
+		return fmt.Errorf("removing %s failed: %w; remove it with: %s", s.name, failed, removal(s.name, s.folder))
 	}
 	if err := os.RemoveAll(s.folder); err != nil {
 		return fmt.Errorf("removing the folder of %s failed: %w; remove it with: rm -rf %s", s.name, err, quoted(s.folder))
@@ -536,7 +541,7 @@ func projectRemoval(name string) string {
 	for i, step := range removeSteps {
 		commands[i] = "docker compose -p " + name + " " + strings.Join(step, " ")
 	}
-	return strings.Join(commands, " && ")
+	return strings.Join(commands, "; ")
 }
 
 // removeSteps remove a project: kill ends every container, a one-off one (compose run) included, which down leaves
@@ -560,16 +565,26 @@ func command(ctx context.Context, name string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+// output runs a command made by command and answers its standard output. A call that ended with status 0 while a
+// child still held its pipes succeeded: its output read before pipeWait is kept.
+func output(cmd *exec.Cmd) ([]byte, error) {
+	out, err := cmd.Output()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil
+	}
+	return out, err
+}
+
 // compose runs one Compose command on the project, from the product's root, in the run's Compose environment.
 func (s *stack) compose(ctx context.Context, args ...string) ([]byte, error) {
 	cmd := command(ctx, "docker", append([]string{"compose", "--project-name", s.name}, args...)...)
 	cmd.Dir, cmd.Env, cmd.Stderr = s.product.Root, slices.Concat(s.base, s.composeEnv), os.Stderr
-	output, err := cmd.Output()
+	answer, err := output(cmd)
 	if err != nil && ctx.Err() != nil {
 		// A process the context killed reports only "signal: killed": the context says why.
 		err = fmt.Errorf("%w (%w)", err, ctx.Err())
 	}
-	return output, err
+	return answer, err
 }
 
 // watch passes every INT and TERM to the running command; before the command, it marks the run stopped and ends the

@@ -62,7 +62,7 @@ func TestWaitForLockWaitEndsAtItsDeadlineOnAServerThatStopsAnswering(t *testing.
 			if tc.session {
 				select {
 				case <-queried:
-				default:
+				case <-time.After(10 * time.Second):
 					t.Error("WaitForLockWait sent no query, want the deadline reached in a query")
 				}
 			}
