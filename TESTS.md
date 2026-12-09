@@ -110,6 +110,7 @@ guarantee counts as built.
 | TestRelayToAServerThatStoppedReadingEndsWithItsTest | testdb/forwarder_test.go | unit | — | G-8 |
 | TestCheckNamesTheFieldThatCannotBeProvisioned | testdb/product_test.go | unit | — | — |
 | TestServerTravelsFieldByFieldUnderItsNames | testdb/product_test.go | unit | — | — |
+| TestWaitForLockWaitEndsAtItsDeadlineOnAServerThatStopsAnswering | testdb/testdb_test.go | unit | — | — |
 | TestProvisioningMatchesTheProductsDescription | testdb/testdb_database_test.go | database | — | — |
 | TestRestoreLikeInfraClosesTheCopyToTheGivenLogins | testdb/testdb_database_test.go | database | — | — |
 | TestServerProgramsAreJudgedByTheirExitStatus | testdb/testdb_database_test.go | database | — | G-9 |
