@@ -53,6 +53,18 @@ files = ["**/*.go"]
 reason = "a sleep stands only in a place .golangci.yml lists with its reason; a test waits for a condition or uses a fake clock"
 
 [[banned]]
+name = "go-test-timed-absence"
+pattern = '\(\s*[0-9_]+\s*\*\s*time\.(Nanosecond|Microsecond|Millisecond|Second|Minute)\s*\)\s*(;\s*!?ok\s*\{|\|\|)'
+files = ["**/*_test.go"]
+reason = "a sleep"
+
+[[banned]]
+name = "go-test-expects-deadline"
+pattern = '!errors\.Is\(\s*\w+\s*,\s*context\.DeadlineExceeded\s*\)'
+files = ["**/*_test.go"]
+reason = "a sleep"
+
+[[banned]]
 name = "sql-pg-sleep"
 pattern = '\bpg_sleep(_for|_until)?\s*\('
 files = ["**/*.sql", "**/*.sh"]
