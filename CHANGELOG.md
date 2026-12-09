@@ -3,6 +3,27 @@
 Versions follow semantic versioning. While the module is `v0`, a breaking change to an exported name is a new minor
 version, noted here for its users.
 
+## v0.13.0
+
+Follows v0.11.0. v0.12.0 and its candidates were published from work rolled back on 2026-12-09: v0.13.0 holds
+neither `cmd/workarounds` nor v0.12.0's changed bounds, and a product on v0.12.0 moves to v0.13.0 as from v0.11.0.
+`go.mod` retracts v0.12.0-rc.1 to v0.12.0, so `go` warns a product that requires one of them.
+
+Additive:
+
+- `standin`: `(*StandIn).AwaitFetches(ctx, n)` waits until the stand-in received n key set requests (a held one from
+  its arrival) and answers nil, or an error carrying ctx's cause once ctx ends; a test waits on it instead of polling
+  `Fetches`.
+
+Changed (no exported name changes):
+
+- `withdb`: once a run made its folder, with INT and TERM already caught, the runner prints
+  `withdb: setting up <project> in <folder>` on standard error.
+- The Dependabot group merge (`.github/workflows/dependabot-group-merge.yml`) reads a pull request's mergeability
+  until GitHub has computed it (at most 30 reads, 2 s apart) before each merge, instead of waiting 10 s before a retry.
+  It tries once more only after GitHub's "Base branch was modified" refusal, with the mergeability read again; any
+  other refusal (a conflict, a permission) is no longer retried. A caller pins the new commit to get it.
+
 ## v0.11.0
 
 Additive:
