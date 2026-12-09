@@ -54,10 +54,10 @@ linters:
           - gosec
         path: (^keycloak/keycloak\.go$|^cmd/qa-linux/|^cmd/sbom-retention/|_test\.go$)
         text: (G304|G703)
-      # The stack test's stand-in for docker is a command, so it needs its execute bit.
+      # The withdb tests' stand-ins for docker are commands, so they need their execute bit.
       - linters:
           - gosec
-        path: ^withdb/stack_test\.go$
+        path: ^withdb/(stack|withdb)_test\.go$
         text: G306
 
 formatters:

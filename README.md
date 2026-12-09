@@ -142,8 +142,8 @@ comes through proxy.golang.org and is verified by sum.golang.org with Go's defau
 
 **Leftovers of killed runs.** A run killed hard (SIGKILL, a cancelled CI job) leaves its project and folder; the next
 start of the same product on the same machine prints, for each, a line with the commands that remove it, such as
-`docker compose -p <project> down --volumes --remove-orphans --rmi local && rm -rf '<folder>'`. Nothing is removed
-automatically.
+`docker compose -p <project> kill --remove-orphans; docker compose -p <project> down --volumes --remove-orphans --rmi
+local && rm -rf '<folder>'`. Nothing is removed automatically.
 
 ## Releases
 

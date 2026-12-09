@@ -72,6 +72,7 @@ guarantee counts as built.
 | TestFilePlacementFindings | cmd/test-map/files_test.go | unit | — | — |
 | TestGitListsTrackedFilesFromTheTop | cmd/test-map/git_test.go | unit | — | G-14 |
 | TestGitListsAConflictedPathOnce | cmd/test-map/git_test.go | unit | — | — |
+| TestGitErrorIsOneLine | cmd/test-map/git_test.go | unit | — | — |
 | TestGoTestFunctions | cmd/test-map/goreader_test.go | unit | — | — |
 | TestGoTestMainWithM | cmd/test-map/goreader_test.go | unit | — | — |
 | TestGoFileThatDoesNotParse | cmd/test-map/goreader_test.go | unit | — | — |
@@ -110,6 +111,7 @@ guarantee counts as built.
 | TestRelayToAServerThatStoppedReadingEndsWithItsTest | testdb/forwarder_test.go | unit | — | G-8 |
 | TestCheckNamesTheFieldThatCannotBeProvisioned | testdb/product_test.go | unit | — | — |
 | TestServerTravelsFieldByFieldUnderItsNames | testdb/product_test.go | unit | — | — |
+| TestWaitForLockWaitEndsAtItsDeadlineOnAServerThatStopsAnswering | testdb/testdb_test.go | unit | — | — |
 | TestProvisioningMatchesTheProductsDescription | testdb/testdb_database_test.go | database | — | — |
 | TestRestoreLikeInfraClosesTheCopyToTheGivenLogins | testdb/testdb_database_test.go | database | — | — |
 | TestServerProgramsAreJudgedByTheirExitStatus | testdb/testdb_database_test.go | database | — | G-9 |
@@ -127,6 +129,8 @@ guarantee counts as built.
 | TestPlaintextRuleNamesItsLogins | withdb/withdb_test.go | unit | — | G-5 |
 | TestInheritedDropsRunnerSettingsComposeAndRefusedVariables | withdb/withdb_test.go | unit | — | G-3 |
 | TestPublishedAddressFollowsTheNamedHost | withdb/withdb_test.go | unit | — | — |
+| TestACallEndsAlthoughAChildHoldsItsOutput | withdb/withdb_test.go | unit | — | — |
+| TestAFormThatBreaksOffIsNotOpened | withdb/withdb_test.go | unit | — | G-7 |
 
 ## Rules
 

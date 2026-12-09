@@ -2,10 +2,16 @@ package withdb_test
 
 import (
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/zh0platform/commons/internal/selftest"
 	"github.com/zh0platform/commons/testdb"
@@ -111,5 +117,55 @@ func TestPublishedAddressFollowsTheNamedHost(t *testing.T) {
 		if got := withdb.Published(c.address); got != c.want {
 			t.Errorf("with %s=%q, Published(%q) = %q, want %q", withdb.PublishedHostVariable, c.host, c.address, got, c.want)
 		}
+	}
+}
+
+// A Docker call returns, with the output read so far, although a child of docker still holds its output after docker
+// ended, as the Compose plugin can: the call gives the pipe up PipeWait after its end.
+func TestACallEndsAlthoughAChildHoldsItsOutput(t *testing.T) {
+	bin := t.TempDir()
+	held := filepath.Join(bin, "held")
+	docker := "#!/bin/sh\ntail -f /dev/null &\necho $! > held\necho said\n" // held: in the call's folder, bin
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(docker), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Cleanup(func() {
+		if pid, err := os.ReadFile(held); err == nil {
+			if child, err := strconv.Atoi(strings.TrimSpace(string(pid))); err == nil {
+				_ = syscall.Kill(child, syscall.SIGKILL)
+			}
+		}
+	})
+	answered := make(chan []byte, 1)
+	go func() {
+		output, err := withdb.Compose(t.Context(), bin, "ps")
+		if err != nil {
+			t.Errorf("the call failed: %v; docker ended with status 0", err)
+		}
+		answered <- output
+	}()
+	select {
+	case output := <-answered:
+		if string(output) != "said\n" {
+			t.Errorf("the call answered %q, want the output read before its end, %q", output, "said\n")
+		}
+	case <-time.After(withdb.PipeWait + 5*time.Second):
+		t.Fatalf("the call has not returned %v after docker ended; a child holds its output", withdb.PipeWait+5*time.Second)
+	}
+}
+
+// A login form whose answer breaks off is not opened: the realm's first form is not ready (G-7).
+func TestAFormThatBreaksOffIsNotOpened(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		_, _ = io.WriteString(w, "<html>")
+		if connection, _, err := http.NewResponseController(w).Hijack(); err == nil {
+			_ = connection.Close()
+		}
+	}))
+	t.Cleanup(server.Close)
+	if err := withdb.OpenForm(t.Context(), server.Client(), server.URL); err == nil {
+		t.Error("openForm(an answer that breaks off) = nil, want its read error")
 	}
 }

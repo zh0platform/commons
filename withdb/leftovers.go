@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -38,9 +37,9 @@ func reportLeftovers(stop context.Context, p Product, environ []string) {
 	projects, folders := map[string]bool{}, map[string]bool{}
 	ctx, cancel := context.WithTimeout(stop, callBound)
 	defer cancel()
-	list := exec.CommandContext(ctx, "docker", "compose", "ls", "--all", "--format", "json")
+	list := command(ctx, "docker", "compose", "ls", "--all", "--format", "json")
 	list.Env = environ
-	if listed, err := list.Output(); err == nil {
+	if listed, err := output(list); err == nil {
 		var found []struct{ Name string }
 		_ = json.Unmarshal(listed, &found)
 		for _, project := range found {

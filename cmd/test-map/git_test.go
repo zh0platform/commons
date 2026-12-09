@@ -86,3 +86,11 @@ func TestGitListsAConflictedPathOnce(t *testing.T) {
 		t.Errorf("trackedFiles = %q, %v, want a.sh and c.sh once", files, err)
 	}
 }
+
+// A failed command's error is one line, however many lines it wrote on standard error: a finding is one line.
+func TestGitErrorIsOneLine(t *testing.T) {
+	_, err := runGit(exec.Command("sh", "-c", "printf 'fatal: one\\r\\nhint: two\\n' >&2; exit 1"))
+	if err == nil || err.Error() != "git -c: fatal: one hint: two" {
+		t.Errorf("runGit(two lines on stderr) = %q, want them on one line", err)
+	}
+}
