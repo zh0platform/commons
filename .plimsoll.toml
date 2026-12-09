@@ -28,11 +28,11 @@ unit = ["**/*_test.go"]
 
 # Text commons' rules ban, so a change adding it is told at once (the gates stay forbidigo in .golangci.yml and
 # `make sleeps` for scripts).
-# A lone wait on time.After, time.Tick or a new Timer, at a line start, after =, ( or , or return; a select
+# A lone wait on time.After, time.Tick or a new Timer, at a line start, after =, (, ,, { or ; or return; a select
 # case is a timeout and not matched. Forms across lines (a one-case select, t := time.After then <-t) are review's.
 [[banned]]
 name = "sleep"
-pattern = '\btime\.Sleep\(|(^|[=(,]|return)\s*<-\s*time\.(After|Tick|NewTimer)\('
+pattern = '\btime\.Sleep\(|(^|[=(,{;]|return)\s*<-\s*time\.(After|Tick|NewTimer)\('
 allowed = [
   "testdb/testdb.go",      # WaitForLockWait's poll, listed in .golangci.yml
   "withdb/stack_test.go",  # waitForFolder's poll, listed in .golangci.yml
