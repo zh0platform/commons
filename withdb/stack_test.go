@@ -407,12 +407,16 @@ func (r *run) removeAfter(t *testing.T) {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
+		failed := false
 		for _, step := range [][]string{{"kill", "--remove-orphans"}, {"down", "--volumes", "--remove-orphans", "--rmi", "local"}} {
 			removal := exec.CommandContext(ctx, "docker", append([]string{"compose", "-p", filepath.Base(folder)}, step...)...)
 			if output, err := removal.CombinedOutput(); err != nil {
 				t.Errorf("remove the run's project %s (%s): %v\n%s", filepath.Base(folder), step[0], err, output)
-				return
+				failed = true
 			}
+		}
+		if failed {
+			return
 		}
 		if err := os.RemoveAll(folder); err != nil {
 			t.Errorf("remove the killed run's folder: %v", err)
