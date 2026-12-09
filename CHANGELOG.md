@@ -7,6 +7,7 @@ version, noted here for its users.
 
 Follows v0.11.0. v0.12.0 and its candidates were published from work rolled back on 2026-12-09: v0.13.0 holds
 neither `cmd/workarounds` nor v0.12.0's changed bounds, and a product on v0.12.0 moves to v0.13.0 as from v0.11.0.
+`go.mod` retracts v0.12.0-rc.1 to v0.12.0, so `go` warns a product that requires one of them.
 
 Additive:
 
