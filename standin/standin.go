@@ -6,6 +6,7 @@ package standin
 
 import (
 	"bytes"
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -45,6 +46,7 @@ type StandIn struct {
 	signers   map[string]*ecdsa.PrivateKey // keys by ID
 	current   string                       // the ID of the key tokens are signed with
 	fetches   int
+	fetched   chan struct{} // closed and replaced at each fetch
 	failing   bool
 	held      chan struct{} // while set, key fetches wait until it is closed
 	published []byte        // when set, the key set's answer instead of the keys
@@ -69,7 +71,7 @@ func New(profile, issuer string, mux *http.ServeMux) (*StandIn, error) {
 	case strings.HasSuffix(issuer, "/") != form.slash:
 		return nil, fmt.Errorf("stand-in issuer %q: a %s issuer %s", issuer, profile, form.slashRule)
 	}
-	s := &StandIn{Profile: profile, Issuer: issuer, signers: map[string]*ecdsa.PrivateKey{}}
+	s := &StandIn{Profile: profile, Issuer: issuer, signers: map[string]*ecdsa.PrivateKey{}, fetched: make(chan struct{})}
 	s.Rotate()
 	mux.HandleFunc(u.Path+form.keySet, s.keys)
 	return s, nil
@@ -159,6 +161,24 @@ func (s *StandIn) Fetches() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.fetches
+}
+
+// AwaitFetches waits until the stand-in received at least n key set requests, a held one from its arrival, and
+// returns nil; if ctx ends first, it returns an error naming the count and ctx's cause.
+func (s *StandIn) AwaitFetches(ctx context.Context, n int) error {
+	for {
+		s.mu.Lock()
+		fetches, fetched := s.fetches, s.fetched
+		s.mu.Unlock()
+		if fetches >= n {
+			return nil
+		}
+		select {
+		case <-fetched:
+		case <-ctx.Done():
+			return fmt.Errorf("stand-in: %d of %d key set requests: %w", fetches, n, context.Cause(ctx))
+		}
+	}
 }
 
 // Claims is the stand-in's default claims (issuer, Audience, Subject, iat now and exp in five minutes) with
@@ -260,6 +280,8 @@ func SignPayload(key crypto.Signer, algorithm string, header map[string]any, pay
 func (s *StandIn) keys(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Lock()
 	s.fetches++
+	close(s.fetched)
+	s.fetched = make(chan struct{})
 	held := s.held
 	s.mu.Unlock()
 	if held != nil {

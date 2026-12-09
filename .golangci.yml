@@ -26,9 +26,9 @@ linters:
       forbid:
         - pattern: ^testing\.(T|B|F)\.Skip(f|Now)?$
           msg: a test never skips; missing infrastructure is a setup failure to report
-        # The waits no pattern tells from a timeout, each listed with its reason. Polls, for what nothing reports: a
-        # test looks again at the database server's lock waits (testdb/testdb.go WaitForLockWait) and at the folder
-        # another process makes (withdb/stack_test.go waitForFolder). Scripts: `make sleeps`.
+        # The waits no pattern tells from a timeout, each listed with its reason. A poll, for what nothing reports: a
+        # test looks again at the database server's lock waits (testdb/testdb.go WaitForLockWait; PostgreSQL's own
+        # isolation tester polls too). Scripts: `make sleeps`.
         - pattern: ^time\.Sleep$
           msg: a sleep stands only in a place .golangci.yml lists with its reason; a test waits for a condition or uses a fake clock (timers, tickers and select timeouts are fine)
         - pattern: ^fmt\.Print(f|ln)?$

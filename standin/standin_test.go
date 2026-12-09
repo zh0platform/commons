@@ -1,6 +1,7 @@
 package standin_test
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -8,12 +9,12 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -139,6 +140,15 @@ func TestStandInServesAnAccessTokenUser(t *testing.T) {
 			if status, _ := fetch(t, client, keys); status != http.StatusServiceUnavailable || s.Fetches() != 3 {
 				t.Fatalf("failing key set = %d after %d fetches, want 503 after 3", status, s.Fetches())
 			}
+			// The count is read before the context: an ended one still sees 3 fetches, and is the answer for a fourth.
+			ended, cancel := context.WithCancel(context.Background())
+			cancel()
+			if err := s.AwaitFetches(ended, 3); err != nil {
+				t.Fatalf("AwaitFetches(ended, 3) after 3 fetches = %v, want nil", err)
+			}
+			if err := s.AwaitFetches(ended, 4); !errors.Is(err, context.Canceled) {
+				t.Fatalf("AwaitFetches(ended, 4) after 3 fetches = %v, want the context's cause", err)
+			}
 		})
 	}
 }
@@ -254,10 +264,10 @@ func TestHeldFetchAnswersTheStateAtItsRelease(t *testing.T) {
 				status, body, err := get(client, s.Issuer+keySetPath["auth0"])
 				answered <- answer{status, body, err}
 			}()
-			for deadline := time.Now().Add(5 * time.Second); s.Fetches() == 0; runtime.Gosched() {
-				if time.Now().After(deadline) {
-					t.Fatal("the fetch never arrived")
-				}
+			arrival, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := s.AwaitFetches(arrival, 1); err != nil {
+				t.Fatalf("the fetch never arrived: %v", err)
 			}
 			select {
 			case <-answered:

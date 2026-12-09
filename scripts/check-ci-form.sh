@@ -20,13 +20,18 @@ for script in scope merge; do
 done
 
 # The stub answers each API call as the script's --jq filter would (check runs as name, status and conclusion; scope
-# asks without the status), records merges and dispatches in calls, and ends the n-th merge with STUB_MERGES' n-th
-# word.
+# asks without the status), records mergeability reads, merges and dispatches in calls, answers the n-th read with
+# STUB_MERGEABLE's n-th word (MERGEABLE past its end) and ends the n-th merge with STUB_MERGES' n-th word. sleep is a
+# stub that records the poll's pauses.
 cat >"$work/bin/gh" <<'EOF'
 #!/bin/sh
 case "$*" in
   "api repos/owner/repo --jq"*) echo main ;;
   "pr list"*) printf '%s\n' "$STUB_NUMBERS" ;;
+  "pr view"*)
+    echo "view $3" >>"$STUB_DIR/calls"
+    n=$(grep -c '^view' "$STUB_DIR/calls")
+    echo "$STUB_MERGEABLE" | awk -v n="$n" '{ print ($n == "" ? "MERGEABLE" : $n) }' ;;
   "pr merge"*)
     echo "merge $3" >>"$STUB_DIR/calls"
     n=$(grep -c '^merge' "$STUB_DIR/calls")
@@ -45,7 +50,7 @@ case "$*" in
   *) echo "stub gh: unexpected call: $*" >&2; exit 1 ;;
 esac
 EOF
-printf '#!/bin/sh\n' >"$work/bin/sleep"
+printf '#!/bin/sh\necho "pause $1" >>"$STUB_DIR/calls"\n' >"$work/bin/sleep"
 chmod +x "$work/bin/gh" "$work/bin/sleep"
 
 failed=0
@@ -59,7 +64,7 @@ run() {
     GROUP_BRANCH='^dependabot/go_modules/minor-and-patch-[0-9a-f]+$' WORKFLOW=ci.yml STUB_DIR="$work" STUB_HEAD=head \
     STUB_TESTED=tree STUB_RUNS=$'qa (x64)\tcompleted\tsuccess' STUB_COUNT=2 STUB_FILES= STUB_NUMBERS=7 \
     STUB_AUTHOR='dependabot[bot]' STUB_BRANCH=dependabot/go_modules/minor-and-patch-0a1b STUB_FOREIGN= STUB_MERGES=0 \
-    STUB_DISPATCH=0 "$@" PATH="$work/bin:$PATH" GITHUB_OUTPUT="$work/output" \
+    STUB_DISPATCH=0 STUB_MERGEABLE= "$@" PATH="$work/bin:$PATH" GITHUB_OUTPUT="$work/output" \
     bash --noprofile --norc -eo pipefail "$work/$script.sh" >"$work/log" 2>&1
 }
 fail() {
@@ -113,8 +118,8 @@ merge() {
   [ "$got" = "$calls" ] || fail "merge, $name: called '$got', want '$calls'"
 }
 
-merge "a green group pull request merges, then CI runs" 0 $'merge 7\ndispatch ci.yml'
-merge "each named workflow runs once" 0 $'merge 7\ndispatch ci.yml\ndispatch deploy.yml' WORKFLOW=$'ci.yml\ndeploy.yml'
+merge "a green group pull request merges, then CI runs" 0 $'view 7\nmerge 7\ndispatch ci.yml'
+merge "each named workflow runs once" 0 $'view 7\nmerge 7\ndispatch ci.yml\ndispatch deploy.yml' WORKFLOW=$'ci.yml\ndeploy.yml'
 merge "no open pull request" 0 "" STUB_NUMBERS=
 merge "another author" 0 "" STUB_AUTHOR=someone
 merge "not a group branch" 0 "" STUB_BRANCH=dependabot/go_modules/golang.org/x/net-0.40.0
@@ -122,9 +127,15 @@ merge "a commit by someone else" 0 "" STUB_FOREIGN=def
 merge "a check still running" 0 "" STUB_RUNS=$'qa (x64)\tin_progress\t'
 merge "a failure beside a success" 0 "" STUB_RUNS=$'qa (x64)\tcompleted\tsuccess\nlint\tcompleted\tfailure'
 merge "a named check missing" 0 "" STUB_RUNS=$'lint\tcompleted\tsuccess'
-merge "a refused merge succeeds on its retry" 0 $'merge 7\nmerge 7\ndispatch ci.yml' STUB_MERGES="1 0"
-merge "a merge refused twice fails the run" 1 $'merge 7\nmerge 7' STUB_MERGES="1 1"
-merge "a failed dispatch fails the run" 1 $'merge 7\ndispatch ci.yml' STUB_DISPATCH=1
+merge "the merge waits while mergeability is unknown" 0 $'view 7\npause 2\nview 7\npause 2\nview 7\nmerge 7\ndispatch ci.yml' \
+  STUB_MERGEABLE="UNKNOWN UNKNOWN CONFLICTING"
+unknown=$(for _ in $(seq 29); do printf 'view 7\npause 2\n'; done; printf 'view 7')
+merge "mergeability unknown after 30 reads: the merge decides" 0 "$unknown"$'\nmerge 7\ndispatch ci.yml' \
+  STUB_MERGEABLE="$(printf 'UNKNOWN %.0s' $(seq 30))"
+merge "a refused merge waits for mergeability, then succeeds on its retry" 0 \
+  $'view 7\nmerge 7\nview 7\npause 2\nview 7\nmerge 7\ndispatch ci.yml' STUB_MERGES="1 0" STUB_MERGEABLE="MERGEABLE UNKNOWN"
+merge "a merge refused twice fails the run" 1 $'view 7\nmerge 7\nview 7\nmerge 7' STUB_MERGES="1 1"
+merge "a failed dispatch fails the run" 1 $'view 7\nmerge 7\ndispatch ci.yml' STUB_DISPATCH=1
 merge "no named check merges nothing" 1 "" CHECKS=$'\n  '
 
 exit "$failed"

@@ -34,7 +34,6 @@ unit = ["**/*_test.go"]
 name = "sleep"
 pattern = '\btime\.Sleep\(|(^|[=(,{;]|return)\s*<-\s*time\.(After|Tick|NewTimer)\('
 allowed = [
-  "testdb/testdb.go",      # WaitForLockWait's poll, listed in .golangci.yml
-  "withdb/stack_test.go",  # waitForFolder's poll, listed in .golangci.yml
+  "testdb/testdb.go",  # WaitForLockWait's poll, listed in .golangci.yml
 ]
 reason = "a sleep stands only in a place .golangci.yml lists with its reason; a test waits for a condition or uses a fake clock"
