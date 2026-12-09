@@ -89,12 +89,15 @@ names:
 vuln:
 	go run $(GOVULNCHECK) -tags $(TAGS) ./...
 
-# No script, workflow or hook sleeps (Go's sleeps: forbidigo in .golangci.yml). The one pause it lists, with its reason:
-# the Dependabot group merge tries a refused merge once more after 10 s, as GitHub reports no end to recomputing a pull
-# request's mergeability after the merge before it (cli/cli#8092).
-SCRIPTS := '*.sh' '*.yml' '*.yaml' Makefile '.githooks/*' ':!.github/workflows/dependabot-group-merge.yml'
+# No script, workflow or hook sleeps (Go's sleeps: forbidigo in .golangci.yml). Each pause it lists, by file and line,
+# with its reason:
+# - the Dependabot group merge's poll of a pull request's mergeability, which GitHub computes in a background job and
+#   shows only to a caller that asks again (REST "Get a pull request"; cli/cli#8092).
+SCRIPTS := '*.sh' '*.yml' '*.yaml' Makefile '.githooks/*'
+LISTED_SLEEPS := ^\.github/workflows/dependabot-group-merge\.yml:[0-9]+:[[:space:]]+sleep[[:space:]]2$$
 sleeps:
-	@! git grep --untracked -nE '(^|[^[:alnum:]_./$$"-])sleep[[:space:]]+([0-9.$$"{]|inf)' -- $(SCRIPTS) || { echo "sleeps: wait for a condition, bounded by a timeout; a poll or backoff pause stands only where the Makefile lists it with its reason"; exit 1; }
+	@found=$$(git grep --untracked -nE '(^|[^[:alnum:]_./$$"-])sleep[[:space:]]+([0-9.$$"{]|inf)' -- $(SCRIPTS) | grep -vE '$(LISTED_SLEEPS)'); \
+		[ -z "$$found" ] || { printf '%s\n' "$$found"; echo "sleeps: wait for a condition, bounded by a timeout; a poll or backoff pause stands only where the Makefile lists it with its reason"; exit 1; }
 
 hooks:
 	git config core.hooksPath .githooks

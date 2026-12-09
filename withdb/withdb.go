@@ -222,6 +222,8 @@ func startStack(p Product) (*stack, error) {
 		s.stopSignals()
 		return nil, fmt.Errorf("setup failed: %w", err)
 	}
+	// It already catches INT and TERM and now owns its folder: a test that stops a run during setup waits for this line.
+	_, _ = fmt.Fprintf(os.Stderr, "withdb: setting up %s in %s\n", s.name, s.folder)
 	if err := s.start(); err != nil {
 		if removeErr := s.remove(!p.Quiet); removeErr != nil {
 			err = errors.Join(err, removeErr)

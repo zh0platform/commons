@@ -75,10 +75,10 @@ func cases(t *testing.T, runner, temp string) {
 		{name: "command cannot start", args: []string{"--", "/nonexistent/command"}, status: 1,
 			output: []string{"no such file"}},
 		{name: "interrupt during start", args: []string{"--", "true"}, status: 1,
-			signal: func(t *testing.T, r *run) { r.waitForFolder(t); r.signal(t, syscall.SIGINT) },
+			signal: func(t *testing.T, r *run) { r.waitForSetup(t); r.signal(t, syscall.SIGINT) },
 			output: []string{"stopped during setup"}},
 		{name: "terminate during start", args: []string{"--", "true"}, status: 1,
-			signal: func(t *testing.T, r *run) { r.waitForFolder(t); r.signal(t, syscall.SIGTERM) },
+			signal: func(t *testing.T, r *run) { r.waitForSetup(t); r.signal(t, syscall.SIGTERM) },
 			output: []string{"stopped during setup"}},
 		{name: "terminate during the command", args: []string{"--", "sh", "-c", "echo ready; exec sleep 600"}, status: 1,
 			signal: func(t *testing.T, r *run) { r.waitFor(t, "ready"); r.signal(t, syscall.SIGTERM) }},
@@ -205,7 +205,8 @@ type run struct {
 	temp   string
 	mu     sync.Mutex
 	stderr bytes.Buffer
-	out    []string // standard output's lines
+	wrote  chan struct{} // closed and replaced at each write to standard error
+	out    []string      // standard output's lines
 	lines  chan string
 	read   chan struct{} // standard output reached its end
 	done   chan struct{}
@@ -230,7 +231,8 @@ func start(t *testing.T, runner, temp string, inherited []string, args ...string
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &run{temp: temp, lines: make(chan string, 100), read: make(chan struct{}), done: make(chan struct{})}
+	r := &run{temp: temp, lines: make(chan string, 100), wrote: make(chan struct{}), read: make(chan struct{}),
+		done: make(chan struct{})}
 	r.cmd = exec.Command(runner, args...)
 	r.cmd.Dir = root
 	r.cmd.Env = append(append(os.Environ(), inherited...), "TMPDIR="+temp)
@@ -277,6 +279,8 @@ type lockedWriter struct{ r *run }
 func (w *lockedWriter) Write(p []byte) (int, error) {
 	w.r.mu.Lock()
 	defer w.r.mu.Unlock()
+	close(w.r.wrote)
+	w.r.wrote = make(chan struct{})
 	return w.r.stderr.Write(p)
 }
 
@@ -316,17 +320,29 @@ func (r *run) waitFor(t *testing.T, line string) {
 	}
 }
 
-// waitForFolder waits until the run made its folder, which Start does before bringing the services up.
-func (r *run) waitForFolder(t *testing.T) {
+// waitForSetup waits until the run said it made its folder, which Start does once it catches INT and TERM and before
+// it brings the services up.
+func (r *run) waitForSetup(t *testing.T) {
 	t.Helper()
-	deadline := time.Now().Add(time.Minute)
-	for time.Now().Before(deadline) {
-		if r.folder() != "" {
+	const said = "withdb: setting up "
+	deadline := time.After(runBound)
+	for {
+		r.mu.Lock()
+		printed, wrote := strings.Contains(r.stderr.String(), said), r.wrote
+		r.mu.Unlock()
+		if printed {
 			return
 		}
-		<-time.After(10 * time.Millisecond)
+		select {
+		case <-wrote:
+		case <-r.done: // standard error is complete once the run ended
+			if !strings.Contains(r.output(), said) {
+				t.Fatalf("the run ended before %q:\n%s", said, r.output())
+			}
+		case <-deadline:
+			t.Fatalf("no %q within %v:\n%s", said, runBound, r.output())
+		}
 	}
-	t.Fatalf("the run made no folder within a minute:\n%s", r.output())
 }
 
 // marker is the part of the run's names that holds its process ID.

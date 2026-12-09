@@ -79,6 +79,17 @@ jobs:
             exit "$status"
           }
           trap dispatch EXIT
+          # settled waits until GitHub has computed the pull request's mergeability against the base as it is now: while
+          # a background job computes it, GitHub answers UNKNOWN (null in REST) and says to ask again. It asks at most
+          # 30 times, 2 s apart (the pause the Makefile's sleeps check lists); the merge after it decides either way.
+          settled() {
+            local tries=30
+            while [ "$(gh pr view "$number" --json mergeable --jq '.mergeable // "UNKNOWN"')" = UNKNOWN ]; do
+              tries=$((tries - 1))
+              [ "$tries" -gt 0 ] || { echo "#$number ($branch): mergeability still unknown; merging decides"; return 0; }
+              sleep 2
+            done
+          }
           for number in $numbers; do
             pr=$(gh api "repos/$GH_REPO/pulls/$number" --jq '[.user.login, .head.repo.full_name, .head.ref, .head.sha] | @tsv')
             IFS=$'\t' read -r author repo branch sha <<<"$pr"
@@ -109,12 +120,14 @@ jobs:
               skip "not green at $sha: ${missing#, }"; continue
             fi
             # Right after a merge GitHub may refuse the next one with "Base branch was modified" until it has
-            # recomputed that pull request's mergeability (cli/cli#8092), so a refusal is tried once more after 10 s.
+            # recomputed that pull request's mergeability (cli/cli#8092, open), so each merge waits until it is settled,
+            # and a refusal is tried once more once it is settled again (a settled state is no promise of a merge).
             # GITHUB_TOKEN never holds the workflows permission: GitHub refuses a merge that would write workflow
             # contents no branch has yet (an actions update behind the default branch on those files). Such a refusal
             # fails the run after the other pull requests had their turn.
+            settled
             if ! gh pr merge "$number" --merge --match-head-commit "$sha" &&
-              ! { sleep 10 && gh pr merge "$number" --merge --match-head-commit "$sha"; }; then
+              ! { settled && gh pr merge "$number" --merge --match-head-commit "$sha"; }; then
               skip "the merge was refused (above)"; refused="$refused #$number"; continue
             fi
             echo "#$number ($branch): merged at $sha"
