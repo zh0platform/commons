@@ -108,6 +108,13 @@ func cases(t *testing.T, runner, temp string) {
 		// A product file's Chromium flag reaches the running browser as one argument, spaces included.
 		{name: "browser with a product file", status: 0, args: []string{"--browser", "--compose", browserFile, "--", "sh", "-c",
 			`docker compose exec -T chrome cat /proc/1/cmdline | tr '\0' '\n' | grep -qxF -- '--user-data-dir=/tmp/withdb flag probe'`}},
+		// A one-off container the command leaves running, its Compose client still attached, is removed with the
+		// project (a product file, any, gives the command Compose's settings). The command ends once the container
+		// said it runs, through a FIFO; a client that failed closes the FIFO unsaid and the command fails.
+		{name: "one-off container left running", status: 0, args: []string{"--compose", statementLog, "--", "sh", "-c",
+			`up="$(mktemp -d)/up" && mkfifo "$up" &&` +
+				` { docker compose run -T --rm --no-deps --entrypoint sh postgres -c 'echo up; exec sleep 600' >"$up" 2>/dev/null & }` +
+				` && read -r said <"$up" && test "$said" = up`}},
 		{name: "failed start, statements logged", status: 1,
 			args: []string{"--compose", statementLog, "--login", "shop_migrate", "--", "true"},
 			output: []string{"setup failed: provisioning", `role "shop_migrate" already exists`,

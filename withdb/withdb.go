@@ -510,9 +510,12 @@ func (s *stack) remove(withLogs bool) error {
 		cancelLogs()
 		_, _ = os.Stderr.Write(logs)
 	}
-	// The folder goes only once the project is gone: it is what the next start finds a leftover by.
-	if _, err := s.compose(ctx, downArgs...); err != nil {
-		return fmt.Errorf("removing %s failed: %w; remove it with: %s", s.name, err, removal(s.name, s.folder))
+	// The folder goes only once the project is gone: it is what the next start finds a leftover by. Down leaves a
+	// one-off container (compose run) running, and with it the network and volumes it holds; kill ends it first.
+	for _, args := range [][]string{killArgs, downArgs} {
+		if _, err := s.compose(ctx, args...); err != nil {
+			return fmt.Errorf("removing %s failed: %w; remove it with: %s", s.name, err, removal(s.name, s.folder))
+		}
 	}
 	if err := os.RemoveAll(s.folder); err != nil {
 		return fmt.Errorf("removing the folder of %s failed: %w; remove it with: rm -rf %s", s.name, err, quoted(s.folder))
@@ -527,8 +530,12 @@ func removal(name, folder string) string {
 
 // projectRemoval is the command that removes a run's project by its name.
 func projectRemoval(name string) string {
-	return "docker compose -p " + name + " " + strings.Join(downArgs, " ")
+	return "docker compose -p " + name + " " + strings.Join(killArgs, " ") + " && docker compose -p " + name + " " +
+		strings.Join(downArgs, " ")
 }
+
+// killArgs end every container of a project, one-off containers included.
+var killArgs = []string{"kill", "--remove-orphans"}
 
 // downArgs remove a project with its volumes, orphans and the images Compose built for it.
 var downArgs = []string{"down", "--volumes", "--remove-orphans", "--rmi", "local"}
