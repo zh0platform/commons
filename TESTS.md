@@ -72,6 +72,7 @@ guarantee counts as built.
 | TestFilePlacementFindings | cmd/test-map/files_test.go | unit | — | — |
 | TestGitListsTrackedFilesFromTheTop | cmd/test-map/git_test.go | unit | — | G-14 |
 | TestGitListsAConflictedPathOnce | cmd/test-map/git_test.go | unit | — | — |
+| TestGitErrorIsOneLine | cmd/test-map/git_test.go | unit | — | — |
 | TestGoTestFunctions | cmd/test-map/goreader_test.go | unit | — | — |
 | TestGoTestMainWithM | cmd/test-map/goreader_test.go | unit | — | — |
 | TestGoFileThatDoesNotParse | cmd/test-map/goreader_test.go | unit | — | — |
