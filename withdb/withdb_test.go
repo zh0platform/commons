@@ -126,7 +126,7 @@ func TestACallEndsAlthoughAChildHoldsItsOutput(t *testing.T) {
 	bin := t.TempDir()
 	held := filepath.Join(bin, "held")
 	docker := "#!/bin/sh\ntail -f /dev/null &\necho $! > " + held + "\necho said\n"
-	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(docker), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(docker), 0o500); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
