@@ -25,3 +25,14 @@ never = [
 
 [tests]
 unit = ["**/*_test.go"]
+
+# Text commons' rules ban, so a change adding it is told at once (the gates stay forbidigo in .golangci.yml and
+# `make sleeps` for scripts).
+[[banned]]
+name = "sleep"
+pattern = '\btime\.Sleep\(|^\s*<-\s*time\.After\('
+allowed = [
+  "testdb/testdb.go",      # WaitForLockWait's poll, listed in .golangci.yml
+  "withdb/stack_test.go",  # waitForFolder's poll, listed in .golangci.yml
+]
+reason = "a sleep stands only in a place .golangci.yml lists with its reason; a test waits for a condition or uses a fake clock"
