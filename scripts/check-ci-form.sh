@@ -21,8 +21,9 @@ done
 
 # The stub answers each API call as the script's --jq filter would (check runs as name, status and conclusion; scope
 # asks without the status), records mergeability reads, merges and dispatches in calls, answers the n-th read with
-# STUB_MERGEABLE's n-th word (MERGEABLE past its end) and ends the n-th merge with STUB_MERGES' n-th word. sleep is a
-# stub that records the poll's pauses.
+# STUB_MERGEABLE's n-th word (MERGEABLE past its end) and ends the n-th merge as STUB_MERGES' n-th word says: 0 (or
+# past its end) merges, modified is GitHub's "Base branch was modified" refusal, any other word another refusal. sleep
+# is a stub that records the poll's pauses.
 cat >"$work/bin/gh" <<'EOF'
 #!/bin/sh
 case "$*" in
@@ -35,7 +36,11 @@ case "$*" in
   "pr merge"*)
     echo "merge $3" >>"$STUB_DIR/calls"
     n=$(grep -c '^merge' "$STUB_DIR/calls")
-    status=$(echo "$STUB_MERGES" | awk -v n="$n" '{ print $n }'); exit "${status:-0}" ;;
+    case $(echo "$STUB_MERGES" | awk -v n="$n" '{ print $n }') in
+      ""|0) ;;
+      modified) echo "GraphQL: Base branch was modified. Review and try the merge again. (mergePullRequest)" >&2; exit 1 ;;
+      *) echo "GraphQL: Pull Request is not mergeable (mergePullRequest)" >&2; exit 1 ;;
+    esac ;;
   "workflow run"*) echo "dispatch $3" >>"$STUB_DIR/calls"; exit "$STUB_DISPATCH" ;;
   *"--paginate repos/owner/repo/pulls/"*/commits*) printf '%s\n' "$STUB_FOREIGN" ;;
   *"/commits/"*"/pulls"*) [ "$STUB_HEAD" != fail ] || exit 1; echo "$STUB_HEAD" ;;
@@ -132,9 +137,10 @@ merge "the merge waits while mergeability is unknown" 0 $'view 7\npause 2\nview 
 unknown=$(for _ in $(seq 29); do printf 'view 7\npause 2\n'; done; printf 'view 7')
 merge "mergeability unknown after 30 reads: the merge decides" 0 "$unknown"$'\nmerge 7\ndispatch ci.yml' \
   STUB_MERGEABLE="$(printf 'UNKNOWN %.0s' $(seq 30))"
-merge "a refused merge waits for mergeability, then succeeds on its retry" 0 \
-  $'view 7\nmerge 7\nview 7\npause 2\nview 7\nmerge 7\ndispatch ci.yml' STUB_MERGES="1 0" STUB_MERGEABLE="MERGEABLE UNKNOWN"
-merge "a merge refused twice fails the run" 1 $'view 7\nmerge 7\nview 7\nmerge 7' STUB_MERGES="1 1"
+merge "a base-modified refusal waits for mergeability, then succeeds on its retry" 0 \
+  $'view 7\nmerge 7\nview 7\npause 2\nview 7\nmerge 7\ndispatch ci.yml' STUB_MERGES="modified 0" STUB_MERGEABLE="MERGEABLE UNKNOWN"
+merge "a base-modified refusal twice fails the run" 1 $'view 7\nmerge 7\nview 7\nmerge 7' STUB_MERGES="modified modified"
+merge "another refusal is not retried and fails the run" 1 $'view 7\nmerge 7' STUB_MERGES="refused"
 merge "a failed dispatch fails the run" 1 $'view 7\nmerge 7\ndispatch ci.yml' STUB_DISPATCH=1
 merge "no named check merges nothing" 1 "" CHECKS=$'\n  '
 

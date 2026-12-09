@@ -20,8 +20,9 @@ Changed (no exported name changes):
 - `withdb`: once a run made its folder, with INT and TERM already caught, the runner prints
   `withdb: setting up <project> in <folder>` on standard error.
 - The Dependabot group merge (`.github/workflows/dependabot-group-merge.yml`) reads a pull request's mergeability
-  until GitHub has computed it (at most 30 reads, 2 s apart) before each merge and before its one retry, instead of
-  waiting 10 s before the retry. A caller pins the new commit to get it.
+  until GitHub has computed it (at most 30 reads, 2 s apart) before each merge, instead of waiting 10 s before a retry.
+  It tries once more only after GitHub's "Base branch was modified" refusal, with the mergeability read again; any
+  other refusal (a conflict, a permission) is no longer retried. A caller pins the new commit to get it.
 
 ## v0.11.0
 
