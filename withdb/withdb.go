@@ -513,10 +513,9 @@ func (s *stack) remove(withLogs bool) error {
 		cancelLogs()
 		_, _ = os.Stderr.Write(logs)
 	}
-	// The folder goes only once the project is gone: it is what the next start finds a leftover by. Down leaves a
-	// one-off container (compose run) running, and with it the network and volumes it holds; kill ends it first.
-	for _, args := range [][]string{killArgs, downArgs} {
-		if _, err := s.compose(ctx, args...); err != nil {
+	// The folder goes only once the project is gone: it is what the next start finds a leftover by.
+	for _, step := range removeSteps {
+		if _, err := s.compose(ctx, step...); err != nil {
 			return fmt.Errorf("removing %s failed: %w; remove it with: %s", s.name, err, removal(s.name, s.folder))
 		}
 	}
@@ -533,15 +532,20 @@ func removal(name, folder string) string {
 
 // projectRemoval is the command that removes a run's project by its name.
 func projectRemoval(name string) string {
-	return "docker compose -p " + name + " " + strings.Join(killArgs, " ") + " && docker compose -p " + name + " " +
-		strings.Join(downArgs, " ")
+	commands := make([]string, len(removeSteps))
+	for i, step := range removeSteps {
+		commands[i] = "docker compose -p " + name + " " + strings.Join(step, " ")
+	}
+	return strings.Join(commands, " && ")
 }
 
-// killArgs end every container of a project, one-off containers included.
-var killArgs = []string{"kill", "--remove-orphans"}
-
-// downArgs remove a project with its volumes, orphans and the images Compose built for it.
-var downArgs = []string{"down", "--volumes", "--remove-orphans", "--rmi", "local"}
+// removeSteps remove a project: kill ends every container, a one-off one (compose run) included, which down leaves
+// running with the network and volumes it holds; down then removes the project with its volumes, orphans and the
+// images Compose built for it.
+var removeSteps = [][]string{
+	{"kill", "--remove-orphans"},
+	{"down", "--volumes", "--remove-orphans", "--rmi", "local"},
+}
 
 // quoted is a path as one shell word.
 func quoted(path string) string {

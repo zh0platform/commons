@@ -3,8 +3,8 @@ package testdb
 import (
 	"crypto/tls"
 	"fmt"
-	"io"
 	"net"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -37,6 +37,7 @@ func TestWaitForLockWaitEndsAtItsDeadlineOnAServerThatStopsAnswering(t *testing.
 		{"no query answer", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			queried := make(chan struct{})
 			port := stalledServer(t, func(conn net.Conn) {
 				if tc.session {
@@ -46,7 +47,9 @@ func TestWaitForLockWaitEndsAtItsDeadlineOnAServerThatStopsAnswering(t *testing.
 			database := &Database{Name: "x", server: Server{Host: "127.0.0.1", Port: port, CA: authority.PEM()}}
 			failed := make(chan string, 1)
 			go func() {
-				failed <- failureOf(t, func(t testing.TB) { database.WaitForLockWait(t, "waiter", 1, within) })
+				test := &fatal{TB: t}
+				defer func() { failed <- test.message }()
+				database.WaitForLockWait(test, "waiter", 1, within)
 			}()
 			select {
 			case got := <-failed:
@@ -56,13 +59,10 @@ func TestWaitForLockWaitEndsAtItsDeadlineOnAServerThatStopsAnswering(t *testing.
 			case <-time.After(within + 10*time.Second):
 				t.Fatalf("WaitForLockWait(stalled server) has not returned %v after its deadline", 10*time.Second)
 			}
-			select {
-			case <-queried:
-				if !tc.session {
-					t.Error("a server that never answered got a query")
-				}
-			default:
-				if tc.session {
+			if tc.session {
+				select {
+				case <-queried:
+				default:
 					t.Error("WaitForLockWait sent no query, want the deadline reached in a query")
 				}
 			}
@@ -70,31 +70,23 @@ func TestWaitForLockWaitEndsAtItsDeadlineOnAServerThatStopsAnswering(t *testing.
 	}
 }
 
-// fatal stands in for a test the helper fails: it stops the helper with the failure's message, which failureOf
-// returns.
-type fatal struct{ testing.TB }
+// fatal stands in for a test the helper fails: it keeps the failure's message and ends the helper's goroutine, as
+// testing does.
+type fatal struct {
+	testing.TB
+	message string
+}
 
-type failure string
+func (*fatal) Helper() {}
 
-func (fatal) Helper() {}
+func (f *fatal) Fatalf(format string, args ...any) {
+	f.message = fmt.Sprintf(format, args...)
+	runtime.Goexit()
+}
 
-func (fatal) Fatalf(format string, args ...any) { panic(failure(fmt.Sprintf(format, args...))) }
-
-func (fatal) Fatal(args ...any) { panic(failure(fmt.Sprint(args...))) }
-
-// failureOf runs a helper and returns the message it failed the test with, or "" when it returned.
-func failureOf(t testing.TB, helper func(testing.TB)) (message string) {
-	defer func() {
-		switch stopped := recover().(type) {
-		case nil:
-		case failure:
-			message = string(stopped)
-		default:
-			panic(stopped)
-		}
-	}()
-	helper(fatal{t})
-	return ""
+func (f *fatal) Fatal(args ...any) {
+	f.message = fmt.Sprint(args...)
+	runtime.Goexit()
 }
 
 // stalledServer accepts connections on a loopback port, lets serve answer what it will, then holds each connection
@@ -105,10 +97,8 @@ func stalledServer(t *testing.T, serve func(net.Conn)) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan struct{})
 	ended := make(chan struct{})
 	t.Cleanup(func() {
-		close(done)
 		_ = listener.Close()
 		<-ended
 	})
@@ -120,7 +110,7 @@ func stalledServer(t *testing.T, serve func(net.Conn)) string {
 				return
 			}
 			serve(conn)
-			<-done
+			<-t.Context().Done()
 			_ = conn.Close()
 		}
 	}()
@@ -131,7 +121,7 @@ func stalledServer(t *testing.T, serve func(net.Conn)) string {
 // startSession answers a client's TLS request and startup as a PostgreSQL server that trusts it, up to ready for
 // query, then closes queried when the first query arrives and answers nothing.
 func startSession(conn net.Conn, config *tls.Config, queried chan<- struct{}) {
-	if _, err := io.ReadFull(conn, make([]byte, 8)); err != nil { // the TLS request
+	if _, err := readMessage(conn, false); err != nil { // the TLS request
 		return
 	}
 	if _, err := conn.Write([]byte("S")); err != nil {
