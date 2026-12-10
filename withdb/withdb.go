@@ -89,7 +89,46 @@ const (
 	// pipeWait is how long a Docker call's output pipes stay open after the call ended: the Compose plugin, a child
 	// of docker, can hold them, and no other bound ends it. The output read before it is kept.
 	pipeWait = 2 * time.Second
+	// maxProject keeps a run's name one 63-character DNS label: the owner tag and '-' (9), the process ID (Linux's
+	// limit has 7 digits) and '-' (8), and the suffix (8) follow the Project.
+	maxProject = 38
 )
+
+// The runner's own variables, which no product prefixes: the run's network, on the command of a runner in a container,
+// and a cleanup stage with its run's name (reaper.go), on the cleanup process only.
+const (
+	networkVariable = "WITHDB_NETWORK"
+	reaperVariable  = "WITHDB_REAPER"
+)
+
+// Address is where this process reaches a service of the run's stack at its container port: by name on the run's
+// network when its runner is in a container (it hands the command WITHDB_NETWORK), otherwise published, the answer of
+// `docker compose port`. It checks nothing: a wrong service shows in the dial that follows.
+func Address(service, port, published string) string {
+	if network := os.Getenv(networkVariable); network != "" {
+		return net.JoinHostPort(service+"."+network, port)
+	}
+	return published
+}
+
+// hostnameRoot is the root Docker mounts at a container's /etc/hostname: a file in the container's own folder, named
+// by its id.
+var hostnameRoot = regexp.MustCompile(`/([0-9a-f]{64})/hostname$`)
+
+// containerID is the id of the container whose mount table mountinfo is (/proc/self/mountinfo): the root of the mount
+// at /etc/hostname, never another mount that names an id.
+func containerID(mountinfo string) (string, error) {
+	for line := range strings.Lines(mountinfo) {
+		// The fields are the mount's id, its parent's, the device, the root and the mount point.
+		fields := strings.Fields(line)
+		if len(fields) > 4 && fields[4] == "/etc/hostname" {
+			if found := hostnameRoot.FindStringSubmatch(fields[3]); found != nil {
+				return found[1], nil
+			}
+		}
+	}
+	return "", errors.New("no container id: /etc/hostname is not mounted from a Docker container's folder")
+}
 
 // PublishedHostVariable names the host at which a process in a container beside the stack reaches the stack's
 // published ports, such as host.docker.internal on Docker Desktop. Unset, a process reaches them at the loopback address
@@ -117,6 +156,7 @@ type stack struct {
 	product    Product
 	name       string
 	folder     string
+	container  string   // the runner's container's id; empty on the host
 	files      []string // absolute, in order
 	base       []string // the inherited environment every process the runner starts gets
 	composeEnv []string // the run's values for Compose and the product's files
@@ -155,6 +195,8 @@ func (p Product) Check() error {
 	switch {
 	case !projectForm.MatchString(p.Project):
 		return fmt.Errorf("field Project %q: a lowercase letter, then lowercase letters, digits and '-', ending in '-'", p.Project)
+	case len(p.Project) > maxProject:
+		return fmt.Errorf("field Project %q: at most %d characters, so a run's name stays one DNS label", p.Project, maxProject)
 	case slices.ContainsFunc(p.Names, isLocalhost):
 		return errors.New(`field Names: "localhost" stays off the certificate, so dialling it is the wrong-name case`)
 	case !filepath.IsAbs(p.Root):
@@ -219,7 +261,7 @@ func startStack(p Product) (*stack, error) {
 	s.signals = make(chan os.Signal, 1)
 	signal.Notify(s.signals, os.Interrupt, syscall.SIGTERM)
 	go s.watch()
-	reportLeftovers(s.stop, p, s.base)
+	reportLeftovers(s.stop, p, s.base, s.container)
 	// The folder is this run's only once it made it: a failure here leaves nothing to remove, and nothing is removed.
 	if err := os.Mkdir(s.folder, 0o700); err != nil {
 		s.stopSignals()
@@ -376,7 +418,9 @@ const (
 	devTools // the command's: the address of Chromium's DevTools
 	keycloakURL
 	keycloakCA
-	realms // Compose's: the realm folder
+	realms  // Compose's: the realm folder
+	network // the command's: the run's network, for Address
+	reaper  // the cleanup process's: its stage and run
 	runnerVariableCount
 )
 
@@ -395,6 +439,8 @@ var runnerVariables = [runnerVariableCount]struct {
 	keycloakURL:   {keycloak.URLVariable, false},
 	keycloakCA:    {keycloak.CAVariable, false},
 	realms:        {"KEYCLOAK_REALMS", false},
+	network:       {networkVariable, false},
+	reaper:        {reaperVariable, false},
 }
 
 // in is the variable's name for a product.
@@ -522,7 +568,7 @@ func (s *stack) remove(withLogs bool) error {
 		}
 	}
 	if failed != nil {
-		return fmt.Errorf("removing %s failed: %w; remove it with: %s", s.name, failed, removal(s.name, s.folder))
+		return fmt.Errorf("removing %s failed: %w; remove it with: %s", s.name, failed, removal(s.name, s.folder, s.container))
 	}
 	if err := os.RemoveAll(s.folder); err != nil {
 		return fmt.Errorf("removing the folder of %s failed: %w; remove it with: rm -rf %s", s.name, err, quoted(s.folder))
@@ -531,15 +577,19 @@ func (s *stack) remove(withLogs bool) error {
 }
 
 // removal is the commands that remove a run's project, which need no Compose file, and its folder by hand.
-func removal(name, folder string) string {
-	return projectRemoval(name) + " && rm -rf " + quoted(folder)
+func removal(name, folder, container string) string {
+	return projectRemoval(name, container) + " && rm -rf " + quoted(folder)
 }
 
-// projectRemoval is the command that removes a run's project by its name.
-func projectRemoval(name string) string {
-	commands := make([]string, len(removeSteps))
-	for i, step := range removeSteps {
-		commands[i] = "docker compose -p " + name + " " + strings.Join(step, " ")
+// projectRemoval is the commands that remove a run's project by its name; for a runner in a container, the disconnect
+// of that container first, joined so that a network already gone stops nothing.
+func projectRemoval(name, container string) string {
+	var commands []string
+	if container != "" {
+		commands = append(commands, "docker network disconnect --force "+name+" "+container)
+	}
+	for _, step := range removeSteps {
+		commands = append(commands, "docker compose -p "+name+" "+strings.Join(step, " "))
 	}
 	return strings.Join(commands, "; ")
 }

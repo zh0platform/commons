@@ -81,7 +81,7 @@ func TestInheritedDropsRunnerSettingsComposeAndRefusedVariables(t *testing.T) {
 	product := selftest.Product(t.TempDir())
 	names := slices.Concat(withdb.RunnerNames(product), []string{"COMPOSE_PROFILES", "COMPOSE_FILE", "PGHOST", "SHOP_TYPO"})
 	for _, name := range []string{"SHOPTEST_DB_CA", "SHOPTEST_ADMIN_PASSWORD", "SHOPTEST_SERVER_CERT", "SHOPTEST_SERVER_SPKI",
-		"SHOPTEST_PG_HBA", "SHOPTEST_DEVTOOLS", "KEYCLOAK_TEST_URL", "KEYCLOAK_REALMS"} {
+		"SHOPTEST_PG_HBA", "SHOPTEST_DEVTOOLS", "KEYCLOAK_TEST_URL", "KEYCLOAK_REALMS", "WITHDB_NETWORK", "WITHDB_REAPER"} {
 		if !slices.Contains(names, name) {
 			t.Fatalf("the runner's names %v lack %s", names, name)
 		}
@@ -105,17 +105,98 @@ func TestInheritedDropsRunnerSettingsComposeAndRefusedVariables(t *testing.T) {
 	}
 }
 
-// A process in a container beside the stack reaches a published port at the host the variable names, on the same
-// port; without the variable, at the loopback address Docker published it on.
-func TestPublishedAddressFollowsTheNamedHost(t *testing.T) {
-	for _, c := range []struct{ host, address, want string }{
-		{"", "127.0.0.1:5432", "127.0.0.1:5432"},
-		{"host.docker.internal", "127.0.0.1:5432", "host.docker.internal:5432"},
-		{"host.docker.internal", "[::1]:8443", "host.docker.internal:8443"},
+// A product dials its own Compose service where the command's addresses point: by name on the run's network when the
+// runner is in a container (WITHDB_NETWORK), at the published address otherwise.
+func TestAddressFollowsTheRunsNetwork(t *testing.T) {
+	for _, c := range []struct{ network, want string }{
+		{"", "127.0.0.1:49153"},
+		{"shop-test-1a2b3c4d-42-abcdefgh", "app.shop-test-1a2b3c4d-42-abcdefgh:8080"},
 	} {
-		t.Setenv(withdb.PublishedHostVariable, c.host)
-		if got := withdb.Published(c.address); got != c.want {
-			t.Errorf("with %s=%q, Published(%q) = %q, want %q", withdb.PublishedHostVariable, c.host, c.address, got, c.want)
+		t.Setenv("WITHDB_NETWORK", c.network)
+		if got := withdb.Address("app", "8080", "127.0.0.1:49153"); got != c.want {
+			t.Errorf("with WITHDB_NETWORK=%q, Address(app, 8080, 127.0.0.1:49153) = %q, want %q", c.network, got, c.want)
+		}
+	}
+}
+
+// A runner in a container knows its container by the 64-hex id in the root of the mount at /etc/hostname, never by
+// another mount that names an id, and refuses an /etc/hostname that is not Docker's.
+func TestContainerIDIsReadFromTheHostnameMount(t *testing.T) {
+	id, other := strings.Repeat("c0", 32), strings.Repeat("b1", 32)
+	line := func(root, at string) string {
+		return "258 248 254:1 " + root + " " + at + " rw,relatime - ext4 /dev/vda1 rw\n"
+	}
+	docker := line("/home/me/"+other+"/hostname", "/data/hostname") + line("/docker/containers/"+id+"/hosts", "/etc/hosts") +
+		line("/docker/containers/"+id+"/hostname", "/etc/hostname")
+	if got, err := withdb.ContainerID(docker); got != id || err != nil {
+		t.Errorf("ContainerID(Docker's mounts) = %q, %v; want %q", got, err, id)
+	}
+	for name, mounts := range map[string]string{
+		"a bind mount at /etc/hostname": line("/home/me/hostname", "/etc/hostname"),
+		"no /etc/hostname":              line("/docker/containers/"+id+"/hosts", "/etc/hosts"),
+	} {
+		if got, err := withdb.ContainerID(mounts); err == nil {
+			t.Errorf("ContainerID(%s) = %q, want an error", name, got)
+		}
+	}
+}
+
+// A cleanup process acts only for a run of this machine's form, under an absolute clean temporary folder, and only once
+// its runner armed it with that run's line: a stray stage variable never removes anything.
+func TestReapActsOnlyForItsOwnArmedRun(t *testing.T) {
+	product := selftest.Product(t.TempDir())
+	prefix := withdb.Owner(product)
+	name := prefix + "4194304-abcdefgh"
+	if err := withdb.CheckRun(name, "/tmp"); err != nil {
+		t.Errorf("checkRun(%s, /tmp) = %v, want nil", name, err)
+	}
+	tag := prefix[len(product.Project) : len(prefix)-1]
+	another := "00000000"
+	if tag == another {
+		another = "11111111"
+	}
+	otherOwner := product.Project + another + "-"
+	for _, c := range []struct{ name, temp string }{
+		{prefix + "41943040-abcdefgh", "/tmp"},              // a process ID no system gives
+		{otherOwner + "42-abcdefgh", "/tmp"},                // another machine's
+		{"../" + name, "/tmp"},                              // not a run name
+		{strings.Repeat("s", 38) + name, "/tmp"},            // past one DNS label
+		{name, "tmp"}, {name, "/tmp/"}, {name, "/a/../tmp"}, // not an absolute clean folder
+	} {
+		if err := withdb.CheckRun(c.name, c.temp); err == nil {
+			t.Errorf("checkRun(%q, %q) = nil, want an error", c.name, c.temp)
+		}
+	}
+	if err := withdb.ReadArming(strings.NewReader("withdb-reap:"+name+"\nrest"), name); err != nil {
+		t.Errorf("readArming(its own line) = %v, want nil", err)
+	}
+	for _, input := range []string{"", "withdb-reap:" + name, "withdb-reap:" + name + "x\n", "withdb-reap:" + prefix + "1-abcdefgh\n"} {
+		if err := withdb.ReadArming(strings.NewReader(input), name); err == nil {
+			t.Errorf("readArming(%q) = nil, want an error", input)
+		}
+	}
+}
+
+// A leftover known only by its folder is named with its project's commands too, since its network may be all that is
+// left; in a container, the disconnect of this container comes first, joined so that a gone network stops nothing.
+func TestALeftoverIsNamedWithEveryCommandThatRemovesIt(t *testing.T) {
+	name, folder := "shop-test-1a2b3c4d-42-abcdefgh", "/tmp/shop-test-1a2b3c4d-42-abcdefgh"
+	project := "docker compose -p " + name + " kill --remove-orphans; docker compose -p " + name +
+		" down --volumes --remove-orphans --rmi local"
+	for _, c := range []struct {
+		container      string
+		project, other bool
+		want           string
+	}{
+		{"", true, true, name + " is left from a run that ended without its cleanup; remove it with: " + project +
+			" && rm -rf '" + folder + "'"},
+		{"c0ffee", false, true, "the folder " + folder + " is left from a run that ended without its cleanup; remove it with: " +
+			"docker network disconnect --force " + name + " c0ffee; " + project + " && rm -rf '" + folder + "'"},
+		{"c0ffee", true, false, name + " is left from a run that ended without its cleanup; remove it with: " +
+			"docker network disconnect --force " + name + " c0ffee; " + project},
+	} {
+		if got := withdb.Leftover(name, folder, c.container, c.project, c.other); got != "withdb: "+c.want {
+			t.Errorf("leftover(container %q, project %v, folder %v) = %q, want %q", c.container, c.project, c.other, got, "withdb: "+c.want)
 		}
 	}
 }

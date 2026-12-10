@@ -21,18 +21,24 @@ import (
 // name and, on Linux, the process namespace, so a Docker daemon shared with another machine or container never makes
 // process IDs this one cannot see look dead here.
 func owner(p Product) string {
+	return p.Project + ownerTag() + "-"
+}
+
+// ownerTag is the tag of this machine's runs: 8 hex digits of the host name and the process namespace.
+func ownerTag() string {
 	host, _ := os.Hostname()
 	namespace, _ := os.Readlink("/proc/self/ns/pid") // empty where there is none, as on macOS
 	tag := sha256.Sum256([]byte(host + "\x00" + namespace))
-	return p.Project + hex.EncodeToString(tag[:4]) + "-"
+	return hex.EncodeToString(tag[:4])
 }
 
 // reportLeftovers names the projects and folders of this product's runs on this machine whose process is gone (a run
 // killed before its cleanup), with the commands that remove them. It removes nothing: a name is no proof of ownership.
 // A failed listing is not fatal: the run's own Compose calls meet a Docker that does not answer. It sees only the
 // projects of the Docker daemon it reaches and the folders under this process's temporary folder;
-// Docker objects made before a run's first container are not listed by Compose.
-func reportLeftovers(stop context.Context, p Product, environ []string) {
+// Docker objects made before a run's first container are not listed by Compose. In a container (container, its id) it
+// finds the runs of the same container only, as their folders are its own.
+func reportLeftovers(stop context.Context, p Product, environ []string, container string) {
 	prefix := owner(p)
 	projects, folders := map[string]bool{}, map[string]bool{}
 	ctx, cancel := context.WithTimeout(stop, callBound)
@@ -55,23 +61,24 @@ func reportLeftovers(stop context.Context, p Product, environ []string) {
 	maps.Copy(names, projects)
 	maps.Copy(names, folders)
 	for _, name := range slices.Sorted(maps.Keys(names)) {
-		folder := filepath.Join(os.TempDir(), name)
-		var subject string
-		var commands []string
-		if projects[name] {
-			subject, commands = name, append(commands, projectRemoval(name))
-		}
-		if folders[name] {
-			commands = append(commands, "rm -rf "+quoted(folder))
-			if subject == "" {
-				subject = "the folder " + folder
-			}
-		}
-		if subject != "" {
-			_, _ = fmt.Fprintf(os.Stderr, "withdb: %s is left from a run that ended without its cleanup; remove it with: %s\n",
-				subject, strings.Join(commands, " && "))
+		if projects[name] || folders[name] {
+			_, _ = fmt.Fprintln(os.Stderr, leftover(name, filepath.Join(os.TempDir(), name), container, projects[name], folders[name]))
 		}
 	}
+}
+
+// leftover is the line naming one run's leftover, its project or only its folder, with every command that removes it:
+// a folder's run is given its project's commands too, as a network may be all that is left of it, and they are
+// harmless on a project that is gone.
+func leftover(name, folder, container string, project, folderLeft bool) string {
+	subject, commands := name, projectRemoval(name, container)
+	if folderLeft {
+		commands = removal(name, folder, container)
+		if !project {
+			subject = "the folder " + folder
+		}
+	}
+	return "withdb: " + subject + " is left from a run that ended without its cleanup; remove it with: " + commands
 }
 
 // runSuffix is what follows a run's owner prefix: its process ID and 8 random characters (lowercased base32).
