@@ -14,8 +14,8 @@ import (
 	"strings"
 )
 
-// Exit statuses. workaround: `go run` reports any non-zero status as 1 and prints "exit status 2", so a caller
-// through go run sees only 0 or non-zero; remove when a consumer needs the difference and builds the binary instead.
+// Exit statuses. `go run` reports any non-zero status as 1 and prints "exit status 2", so a caller through go run sees
+// only 0 or non-zero; remove when a consumer needs the difference and builds the binary instead.
 const (
 	exitMatches     = 0
 	exitFindings    = 1

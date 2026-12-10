@@ -76,24 +76,17 @@ const (
 const (
 	// placeholder starts every variable the embedded Compose files read; the product's Variables replace it.
 	placeholder = "WITHDB_"
-	// startBound covers bringing the services up on a cold machine. Measured 2026-11-23: downloading the arm64 images
-	// takes 35 s (Keycloak, 264 MB) and 28 s (PostgreSQL, 167 MB) one layer after another, a cold Keycloak start about
-	// a minute; with extraction about 3 minutes, so 8 leaves more than twice that. Warm: about 3 s, 36 s with Keycloak.
+	// startBound covers bringing the services up on a cold machine, image downloads included.
 	startBound = 8 * time.Minute
-	// healthWait is Compose's own wait for the services' health, inside startBound: a cold Keycloak takes about a
-	// minute to be healthy (36 s warm on the CI host), so 4 minutes. Both bounds already held a product's browser runs,
-	// which brought up the same Chromium image beside PostgreSQL and Keycloak through the product's own file.
+	// healthWait is Compose's own wait for the services' health, inside startBound.
 	healthWait = "240"
-	// provisionBound covers creating the logins, the template and the schema: under a second measured, a minute for a
-	// loaded host.
+	// provisionBound covers creating the logins, the template and the schema.
 	provisionBound = time.Minute
-	// formsBound covers opening every realm's login form once, Keycloak's first answers to
-	// them: 0.3 s measured for two realms on a warm machine (2026-11-29), a minute for a loaded host.
+	// formsBound covers opening every realm's login form once, Keycloak's first answers to them.
 	formsBound = time.Minute
-	// removeBound is the fresh bound of the removal, whatever ended the run: removing a project measured 2 to 3 s,
-	// with the browser stack's built images under 10 s; 2 minutes for a loaded daemon.
+	// removeBound is the fresh bound of the removal, whatever ended the run.
 	removeBound = 2 * time.Minute
-	// callBound covers a Compose call that only reads (port, ls, logs): measured well under a second.
+	// callBound covers a Compose call that only reads (port, ls, logs).
 	callBound = 30 * time.Second
 	// pipeWait is how long a Docker call's output pipes stay open after the call ended: the Compose plugin, a child
 	// of docker, can hold them, and no other bound ends it. The output read before it is kept.

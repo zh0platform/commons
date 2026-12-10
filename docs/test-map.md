@@ -30,7 +30,7 @@ rows ready to paste into the table, then a count; a missing `TESTS.md` is a find
 argument, no Git work tree, Git failing), with the reason on standard error. Under `go run` a caller sees only 0 or
 non-zero: Go reports 2 as 1 and prints `exit status 2`.
 
-What it promises (commons' README, G-13 and G-14): it changes nothing, reads only through tracked paths inside the
+What it promises (commons' README, G-14): it changes nothing, reads only through tracked paths inside the
 repository (a link among them is followed only while it stays inside; one leaving it is a finding), and starts only
 `git`: with fixed arguments, and for `report -base <ref>` only read-only commands, with the ref only after
 `--end-of-options`. Git itself reads its own metadata and configuration as usual, as every `git` command in the

@@ -286,8 +286,6 @@ them there).
 - Never move a tag by hand and attach nothing by hand; rerun only a recent failed publish (one whose image was already
   retired rebuilds it under a new digest). A stray tag retention cannot read stops every run until a person removes it.
 
-**Deriving `-keep`.** The storage limit divided by one release's distinct compressed size, with room left: for example
-500 MB of private package storage on GitHub Free and an image of 10 MB give at most 50; 15 uses 150 MB. The floor is
-3: whatever `-keep` says, the newest three releases stay (the newest, the one before it as the usual rollback target,
-and one more). A consumer's first run goes without `-delete`: its log shows the plan (`would delete` lines and
-`kept <n> releases (-keep N)`), and deleting is switched on once the plan is right.
+**`-keep`.** The floor is 3: whatever `-keep` says, the newest three releases stay (the newest, the one before it as
+the usual rollback target, and one more). A consumer's first run goes without `-delete`: its log shows the plan
+(`would delete` lines and `kept <n> releases (-keep N)`), and deleting is switched on once the plan is right.

@@ -23,13 +23,11 @@ trivy=${TRIVY:?TRIVY must name the pinned trivy binary}
 cache=${TRIVY_CACHE:?TRIVY_CACHE must name the database folder}
 case $trivy:$cache in /*:/*) ;; *) echo "image scan: TRIVY and TRIVY_CACHE must be absolute paths" >&2; exit 1 ;; esac
 cd "$(dirname "$0")/.."
-# One scan's bound. Cold on the Ampere (2026-11-24): both scans with the database download took 14 s, the download
-# itself 7 s; on the Mac the download took 25 s. Two minutes leave five times the slowest.
+# One scan's bound.
 timeout=2m
 # How long a scan waits for another to finish with the database: one holder keeps it for a scan, the database's
-# removal and one more scan, at most 2 x 2 min and about 30 s at the cold figures above; 300 s covers one other image
-# job at its worst, or several at the cold figures. A longer wait fails the run, naming the lock (the runner's
-# configured capacity is not readable from a job; three jobs ran at once on 2026-11-24).
+# removal and one more scan, so 300 s covers one other image job (2 x 2 min and the removal). A longer wait fails the
+# run, naming the lock.
 wait=300
 findings=3 locked_out=4
 base_licences=MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,MPL-2.0
