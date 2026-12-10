@@ -1,0 +1,2 @@
+# expect: ZAP-1: rule 10021 is always High in the scan; an always-High rule takes no exception
+ZAP-1	10021	^https://app\.test/api/plain/.*$	2099-01-01	reason

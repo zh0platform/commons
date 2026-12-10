@@ -3,6 +3,15 @@
 Versions follow semantic versioning. While the module is `v0`, a breaking change to an exported name is a new minor
 version, noted here for its users.
 
+## v0.14.1
+
+Changed (no exported name changes; bff and core sync the scripts with this bump):
+
+- `scripts/check-allowlists.sh` refuses a `test/zap/allowlist.tsv` entry for rule 10021 or 10038: the scan judges
+  both High whatever ZAP's risk, so an entry would silence the rule the scan holds. A list that passed before can now
+  fail. Two new fixtures under `test/allowlists/` come with `make sync-scripts`. agent keeps its own variant of the
+  script and takes the refusal by hand.
+
 ## v0.14.0
 
 Breaking (bff and core must follow):

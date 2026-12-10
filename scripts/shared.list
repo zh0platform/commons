@@ -15,6 +15,8 @@ test/allowlists/licence-under-vulnerabilities.yaml
 test/allowlists/no-expiry.yaml
 test/allowlists/wildcard.toml
 test/allowlists/zap-alternation.tsv
+test/allowlists/zap-always-high-10021.tsv
+test/allowlists/zap-always-high-10038.tsv
 test/allowlists/zap-bad-id.tsv
 test/allowlists/zap-dot-segment.tsv
 test/allowlists/zap-duplicate-id.tsv
