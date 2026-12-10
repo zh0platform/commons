@@ -63,7 +63,7 @@ keycloak:
 ghcr: install-oras
 	@printf '%s' "$${GH_TOKEN:?GH_TOKEN must hold a token that writes the test package}" | \
 		"$(BINDIR)/oras" login ghcr.io -u "$${GITHUB_ACTOR:?GITHUB_ACTOR must name the token's user}" --password-stdin
-	go test -count=1 -timeout 5m -tags ghcr -run '^TestRetentionOnGHCR' ./cmd/sbom-retention
+	go test -v -count=1 -timeout 5m -tags ghcr -run '^TestRetentionOnGHCR' ./cmd/sbom-retention
 
 # unit and keycloak on one stack, as make qa runs them.
 tests:

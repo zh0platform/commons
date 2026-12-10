@@ -208,7 +208,9 @@ func (s *seeding) cleanUp() {
 	})
 	if err != nil {
 		s.t.Errorf("cleanup: %v", err)
+		return
 	}
+	s.t.Logf("cleanup: GitHub lists none of the run's %d versions", len(s.want))
 }
 
 // TestRetentionOnGHCRDeletesOnlyWhatNoKeptReleaseReaches seeds four releases (two platforms each, every platform
