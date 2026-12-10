@@ -27,8 +27,8 @@ guarantee counts as built.
 
 | Test | File | Level | Requirements | Guarantees |
 |---|---|---|---|---|
-| TestCountsReadGoTestsOwnLines | cmd/qa-linux/record_test.go | unit | — | G-10 |
-| TestVerdictIsPassOnlyForACleanGreenRun | cmd/qa-linux/record_test.go | unit | — | G-10 |
+| TestCountsReadGoTestsOwnLines | cmd/qa-linux/record_test.go | unit | — | — |
+| TestVerdictIsPassOnlyForACleanGreenRun | cmd/qa-linux/record_test.go | unit | — | — |
 | TestWrittenVerdictIsTheRecordsOwn | cmd/qa-linux/record_test.go | unit | — | — |
 | TestArgumentsThatCannotStart | cmd/sbom-retention/main_test.go | unit | — | G-11 |
 | TestArgumentsThatStart | cmd/sbom-retention/main_test.go | unit | — | — |
@@ -82,8 +82,8 @@ guarantee counts as built.
 | TestIDFields | cmd/test-map/ids_test.go | unit | — | — |
 | TestIDFieldsRejected | cmd/test-map/ids_test.go | unit | — | — |
 | TestIDRangeBound | cmd/test-map/ids_test.go | unit | — | — |
-| TestCommandInARealRepository | cmd/test-map/main_test.go | unit | — | G-13, G-14 |
-| TestCommandCouldNotRun | cmd/test-map/main_test.go | unit | — | G-13 |
+| TestCommandInARealRepository | cmd/test-map/main_test.go | unit | — | G-14 |
+| TestCommandCouldNotRun | cmd/test-map/main_test.go | unit | — | — |
 | TestCommandReadsNoLinkOutOfTheRepository | cmd/test-map/main_test.go | unit | — | G-14 |
 | TestMapReadsTheFormat | cmd/test-map/mapfile_test.go | unit | — | — |
 | TestMapFormatFindings | cmd/test-map/mapfile_test.go | unit | — | — |
@@ -114,7 +114,7 @@ guarantee counts as built.
 | TestWaitForLockWaitEndsAtItsDeadlineOnAServerThatStopsAnswering | testdb/testdb_test.go | unit | — | — |
 | TestProvisioningMatchesTheProductsDescription | testdb/testdb_database_test.go | database | — | — |
 | TestRestoreLikeInfraClosesTheCopyToTheGivenLogins | testdb/testdb_database_test.go | database | — | — |
-| TestServerProgramsAreJudgedByTheirExitStatus | testdb/testdb_database_test.go | database | — | G-9 |
+| TestServerProgramsAreJudgedByTheirExitStatus | testdb/testdb_database_test.go | database | — | — |
 | TestDatabaseAndRelayEndWithTheirTest | testdb/testdb_database_test.go | database | — | G-8 |
 | TestRelayClosesAConnectionWhoseMessageExceedsTheCap | testdb/testdb_database_test.go | database | — | — |
 | TestPlaintextAdmitsOnlyTheListedLogins | testdb/testdb_database_test.go | database | — | G-5 |

@@ -28,6 +28,9 @@ Changed (no exported name changes):
   every removal command list starts with the disconnect of that container.
 - `testdb`: `WaitForLockWait`'s `within` now also covers the administrator's connect (bff's
   `health_database_test.go` gives it 200 ms).
+- Comments and docs only: the shared scripts' comments changed (`install-release.sh`, `scan-image.sh`), so bff and core
+  sync them with this bump; the README's guarantees keep the five kinds (G-2 is trust; G-9, G-10 and G-13 leave the
+  list, their behaviour unchanged and still described).
 
 ## v0.13.0
 

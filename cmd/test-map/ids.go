@@ -7,8 +7,7 @@ import (
 	"strings"
 )
 
-// maxRangeMembers bounds one range, so a typed G-1–G-100000 does not expand. derived: the largest range in the maps
-// this format was drawn from has nine members.
+// maxRangeMembers bounds one range, so a typed G-1–G-100000 does not expand.
 const maxRangeMembers = 1000
 
 // rangeDash is the en dash that joins the two ends of a range in a table cell.

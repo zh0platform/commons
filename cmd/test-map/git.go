@@ -12,8 +12,7 @@ import (
 	"strings"
 )
 
-// maxLinkHops bounds the links followed to one base file. derived: Linux's MAXSYMLINKS, the bound a checkout of the
-// tree meets.
+// maxLinkHops bounds the links followed to one base file.
 const maxLinkHops = 40
 
 // partialCloneKey matches the configuration names (Git lowers section and key) that make a clone partial: a promisor

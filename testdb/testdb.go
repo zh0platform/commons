@@ -265,8 +265,9 @@ func (d *Database) drop(t testing.TB) {
 
 // RestoreLikeInfra dumps this database and restores it the way a deployment's restore does: pg_dump in custom
 // format without the rows of unlogged tables, a target created closed from template0 (CONNECT for the given logins
-// only), pg_restore in one transaction with owners and grants. The programs run inside the server's container. The
-// copy is dropped when the test ends.
+// only), pg_restore in one transaction with owners and grants. The programs run inside the server's container and get
+// no rows, so only their exit status decides; one that fails fails the test, naming it. The copy is dropped when the
+// test ends.
 func (d *Database) RestoreLikeInfra(t testing.TB, logins ...string) *Database {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

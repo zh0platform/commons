@@ -13,8 +13,7 @@ import (
 )
 
 // maxMessage bounds the length a protocol message may declare, so a peer on the loopback port cannot make the relay
-// allocate up to the protocol's 1 GiB. The largest message the lost-commit tests send is a migration of under 5 KiB
-// (measured 2026-11-23 on the products' migrations); 1 MiB leaves room for any test's statements and rows.
+// allocate up to the protocol's 1 GiB.
 const maxMessage = 1 << 20
 
 // Forwarder is a PostgreSQL protocol relay on 127.0.0.1 between a client and a plaintext test database. When armed with a

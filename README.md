@@ -172,7 +172,7 @@ toolchain (Makefile and `.github/workflows/ci.yml`).
   check. What the next start of the same product finds on the same Docker daemon, from the same machine (a container:
   the same container) and the same temporary folder, it names with its removal commands; Docker objects made before the
   first container and folders under another temporary folder are not found.
-- **ownership**: G-2. A run changes only the project and folder it created; leftovers of other runs are reported, never
+- **trust**: G-2. A run changes only the project and folder it created; leftovers of other runs are reported, never
   removed. Its cleanup process acts only for that run, armed by the runner through a pipe; a stray stage variable
   changes nothing. Shown across processes, since the package allows one run per process.
 - **trust**: G-3. Settings. The command gets this run's settings only (its addresses, the DevTools address,
@@ -193,12 +193,6 @@ toolchain (Makefile and `.github/workflows/ci.yml`).
   provider.
 - **cleanup**: G-8. Tests. A test database and a relay end with the test that made them: the database is dropped and every
   connection the relay accepted is closed, also one blocked writing to a server that stopped reading.
-- **error mapping**: G-9. Restore programs. `RestoreLikeInfra`'s server-side programs get no rows, so none can fail the
-  restore because it did not read its input; a program that fails fails the test, naming it.
-- **error mapping**: G-10. Run records. A `qa-linux` record says `pass` only for exit status 0, with go test packages
-  passed and none failed, on a clean tree; a non-zero exit, a failure go test counted, no package tested, a dirty
-  tree (the repository's or a workspace module's) or a tree that changed during the run is recorded with its reason,
-  never as a pass.
 - **cleanup**: G-11. Image retention. `sbom-retention` deletes only package versions that no surviving tag reaches and that
   are older than an hour, judged from the listing and tag list the registry gives; any doubt (a read that fails while its tag is present or
   listed again at the end, a malformed manifest, a tag list missing a tag GitHub lists, a listed version without id,
@@ -207,9 +201,6 @@ toolchain (Makefile and `.github/workflows/ci.yml`).
   GHCR package.
 - **trust**: G-12. Secrets in commits. A push to main or a pull request fails at the Secrets workflow when a commit since
   `SCAN_SINCE` adds a secret the scanner recognises, in an added, a modified or a merge commit's file.
-- **error mapping**: G-13. Test map. `test-map` exits 0 when `TESTS.md` matches the repository, 1 when it finds a
-  difference (a missing map included), and 2 only when it cannot run (no Git work tree, an unknown argument);
-  `test-map report` exits 0 whatever it finds and 2 only when it cannot start (`docs/test-map.md`, "The report").
 - **trust**: G-14. Test map reads. `test-map` changes nothing, reads only through tracked paths inside the repository it
   runs in (a link among them is followed only while it stays inside), and starts only `git`, waiting for each git it
   starts: with fixed arguments, and for `report -base <ref>` only read-only commands, with the ref only after
