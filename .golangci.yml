@@ -5,6 +5,7 @@ run:
     - database
     - stack
     - keycloak
+    - ghcr
 
 linters:
   default: none
