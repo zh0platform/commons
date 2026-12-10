@@ -23,8 +23,7 @@ const (
 	testPackage = "orgs/zh0platform/packages/container/commons-retention-test"
 	// anchorTag holds one permanent version, which retention keeps as a stray tag: GitHub hides a package whose every
 	// version is deleted, so the cleanup never empties it.
-	anchorTag  = "anchor"
-	configType = "application/vnd.oci.image.config.v1+json"
+	anchorTag = "anchor"
 	// settleWithin bounds each wait for GitHub's listing to show what the registry did.
 	settleWithin = time.Minute
 )
@@ -35,9 +34,14 @@ type seeding struct {
 	t     *testing.T
 	tools tools
 	store packageStore
-	run   string
 	want  map[string][]string // digest to its tags
 	tags  map[string]bool
+}
+
+// pushed is a manifest the run pushed, with the descriptor an index lists it by.
+type pushed struct {
+	digest string
+	desc   descriptor
 }
 
 func randomHex(t *testing.T, n int) string {
@@ -52,22 +56,19 @@ func randomHex(t *testing.T, n int) string {
 func newSeeding(t *testing.T) *seeding {
 	t.Helper()
 	oras, err := filepath.Abs("../../bin/oras")
-	if err != nil {
-		t.Fatal(err)
+	if err == nil {
+		_, err = exec.LookPath(oras)
 	}
-	if _, err := exec.LookPath(oras); err != nil {
-		t.Fatalf("%s is not an executable file: run make ghcr, which installs it", oras)
+	if err != nil {
+		t.Fatalf("no ORAS at bin/oras (%v): run make ghcr, which installs it", err)
 	}
 	gh, err := exec.LookPath("gh")
 	if err != nil {
 		t.Fatal("gh is not on PATH")
 	}
-	if os.Getenv("GH_TOKEN") == "" {
-		t.Fatal("GH_TOKEN is empty: it must write and delete versions of " + testPackage)
-	}
 	tl := tools{oras: oras, gh: gh, temp: t.TempDir()}
-	return &seeding{t: t, tools: tl, store: tl.store(testImage, testPackage), run: randomHex(t, 8),
-		want: map[string][]string{}, tags: map[string]bool{}}
+	return &seeding{t: t, tools: tl, store: tl.store(testImage, testPackage), want: map[string][]string{},
+		tags: map[string]bool{}}
 }
 
 func (s *seeding) oras(dir string, args ...string) string {
@@ -88,13 +89,7 @@ func (s *seeding) file(name string, raw []byte) string {
 	return path
 }
 
-// pushed is a manifest the run pushed, with the descriptor an index lists it by.
-type pushed struct {
-	digest string
-	desc   descriptor
-}
-
-// push pushes a manifest under its tags (by digest when it has none).
+// push pushes a manifest under its tags (by digest when it has none); the anchor is not the run's.
 func (s *seeding) push(doc map[string]any, tags ...string) pushed {
 	s.t.Helper()
 	raw, err := json.Marshal(doc)
@@ -116,17 +111,16 @@ func (s *seeding) push(doc map[string]any, tags ...string) pushed {
 	return pushed{digest, descriptor{"mediaType": doc["mediaType"], "digest": digest, "size": len(raw)}}
 }
 
-// platform pushes an untagged platform manifest unique to the run.
-func (s *seeding) platform(arch, name string) pushed {
+// platform pushes a linux image manifest without layers, described by its annotation, under its tags.
+func (s *seeding) platform(arch, description string, tags ...string) pushed {
 	s.t.Helper()
 	config := []byte(`{"architecture":"` + arch + `","os":"linux","rootfs":{"type":"layers","diff_ids":[]}}`)
 	s.oras("", "blob", "push", testImage+"@"+digestFor(config), s.file("config-"+arch+".json", config))
 	p := s.push(map[string]any{
-		"schemaVersion": 2, "mediaType": manifestType,
-		"config":      descriptor{"mediaType": configType, "digest": digestFor(config), "size": len(config)},
-		"layers":      []descriptor{},
-		"annotations": map[string]string{"org.opencontainers.image.description": "retention test " + s.run + " " + name},
-	})
+		"schemaVersion": 2, "mediaType": manifestType, "layers": []descriptor{},
+		"config":      descriptor{"mediaType": "application/vnd.oci.image.config.v1+json", "digest": digestFor(config), "size": len(config)},
+		"annotations": map[string]string{"org.opencontainers.image.description": description},
+	}, tags...)
 	p.desc["platform"] = map[string]string{"os": "linux", "architecture": arch}
 	return p
 }
@@ -146,14 +140,13 @@ func (s *seeding) release(platforms ...pushed) string {
 // index.
 func (s *seeding) sbom(platform pushed) []string {
 	s.t.Helper()
-	subject := platform.digest
-	tag := fallback(subject)
+	tag := fallback(platform.digest)
 	s.tags[tag] = true
-	file := "sbom-" + strings.TrimPrefix(subject, "sha256:") + ".cdx.json"
-	s.file(file, []byte(`{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"bom-ref":"`+subject+`"}}}`))
+	file := "sbom-" + strings.TrimPrefix(platform.digest, "sha256:") + ".cdx.json"
+	s.file(file, []byte(`{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"bom-ref":"`+platform.digest+`"}}}`))
 	sbom := s.oras(s.tools.temp, "attach", "--distribution-spec", "v1.1-referrers-tag", "--artifact-type", cycloneDXType,
-		"--format", "go-template", "--template", "{{.digest}}", testImage+"@"+subject, file+":"+cycloneDXType)
-	s.want[sbom] = []string{}
+		"--format", "go-template", "--template", "{{.digest}}", testImage+"@"+platform.digest, file+":"+cycloneDXType)
+	s.want[sbom] = nil
 	raw, err := s.store.read(tag)
 	if err != nil {
 		s.t.Fatal(err)
@@ -162,21 +155,20 @@ func (s *seeding) sbom(platform pushed) []string {
 	return []string{sbom, digestFor(raw)}
 }
 
-func (s *seeding) ours(v version) bool {
-	_, ok := s.want[v.Name]
-	return ok || slices.ContainsFunc(v.Tags, func(t string) bool { return s.tags[t] })
-}
-
-// settle runs check on a ticker until it reports nothing outstanding, at most settleWithin.
-func settle(check func() (outstanding []string, err error)) error {
+// settle reads GitHub's listing on a ticker until check finds nothing outstanding in it, at most settleWithin.
+func (s *seeding) settle(check func(listing []version) (outstanding []string)) error {
 	deadline := time.NewTimer(settleWithin)
 	defer deadline.Stop()
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 	for {
-		outstanding, err := check()
-		if err != nil || len(outstanding) == 0 {
+		listing, err := s.store.listVersions()
+		if err != nil {
 			return err
+		}
+		outstanding := check(listing)
+		if len(outstanding) == 0 {
+			return nil
 		}
 		select {
 		case <-deadline.C:
@@ -189,24 +181,17 @@ func settle(check func() (outstanding []string, err error)) error {
 // cleanUp deletes every version of the run until GitHub lists none. A version the listing shows only later is old and
 // unreached when the next run's retention reads it, so that run deletes it.
 func (s *seeding) cleanUp() {
-	err := settle(func() ([]string, error) {
-		listing, err := s.store.listVersions()
-		if err != nil {
-			return nil, err
-		}
-		var left []string
+	if err := s.settle(func(listing []version) (left []string) {
 		for _, v := range listing {
-			if !s.ours(v) {
-				continue
-			}
-			left = append(left, v.Name+" still listed")
-			if err := s.store.remove(v); err != nil && !errors.Is(err, errGone) {
-				return nil, err
+			if _, ok := s.want[v.Name]; ok || slices.ContainsFunc(v.Tags, func(t string) bool { return s.tags[t] }) {
+				if err := s.store.remove(v); err != nil && !errors.Is(err, errGone) {
+					left = append(left, err.Error())
+				}
+				left = append(left, v.Name+" still listed")
 			}
 		}
-		return left, nil
-	})
-	if err != nil {
+		return left
+	}); err != nil {
 		s.t.Errorf("cleanup: %v", err)
 		return
 	}
@@ -219,53 +204,36 @@ func (s *seeding) cleanUp() {
 func TestRetentionOnGHCRDeletesOnlyWhatNoKeptReleaseReaches(t *testing.T) {
 	s := newSeeding(t)
 	t.Cleanup(s.cleanUp)
-	empty := []byte("{}")
-	s.oras("", "blob", "push", testImage+"@"+digestFor(empty), s.file("empty.json", empty))
-	s.push(map[string]any{"schemaVersion": 2, "mediaType": manifestType,
-		"config":      descriptor{"mediaType": "application/vnd.oci.empty.v1+json", "digest": digestFor(empty), "size": 2},
-		"layers":      []descriptor{},
-		"annotations": map[string]string{"org.opencontainers.image.source": "https://github.com/zh0platform/commons"},
-	}, anchorTag)
+	s.platform("amd64", "retention test anchor", anchorTag)
+	run := "retention test " + randomHex(t, 8) + " "
 
-	gone := []string{s.platform("amd64", "orphan").digest}
-	shared, retiredOwn := s.platform("amd64", "shared"), s.platform("arm64", "retired")
-	gone = append(gone, s.release(shared, retiredOwn), retiredOwn.digest)
+	shared, retiredOwn := s.platform("amd64", run+"shared"), s.platform("arm64", run+"retired")
+	gone := []string{s.platform("amd64", run+"orphan").digest, s.release(shared, retiredOwn), retiredOwn.digest}
 	gone = append(gone, s.sbom(retiredOwn)...)
-	kept := append([]string{shared.digest}, s.sbom(shared)...)
-	var newest string
-	for _, name := range []string{"third", "second", "newest"} {
-		platforms := []pushed{shared, s.platform("arm64", name)}
-		if name != "third" {
-			platforms[0] = s.platform("amd64", name)
-		}
-		newest = s.release(platforms...)
-		kept = append(kept, newest)
-		for i, p := range platforms {
-			if name == "third" && i == 0 {
-				continue // the shared manifest has its SBOM already
-			}
-			kept = append(kept, p.digest)
-			kept = append(kept, s.sbom(p)...)
-		}
+	platforms := []pushed{shared, s.platform("arm64", run+"third")}
+	kept := []string{s.release(platforms...)}
+	for _, name := range []string{"second", "newest"} {
+		pair := []pushed{s.platform("amd64", run+name), s.platform("arm64", run+name)}
+		kept = append(kept, s.release(pair...))
+		platforms = append(platforms, pair...)
+	}
+	newest := kept[len(kept)-1]
+	for _, p := range platforms {
+		kept = append(append(kept, p.digest), s.sbom(p)...)
 	}
 
 	// A version GitHub does not list yet, or lists without its tags, would be kept or misranked.
-	if err := settle(func() ([]string, error) {
-		listing, err := s.store.listVersions()
-		if err != nil {
-			return nil, err
-		}
+	if err := s.settle(func(listing []version) (outstanding []string) {
 		listed := map[string][]string{}
 		for _, v := range listing {
 			listed[v.Name] = v.Tags
 		}
-		var outstanding []string
 		for digest, tags := range s.want {
 			if got, ok := listed[digest]; !ok || !slices.Equal(slices.Sorted(slices.Values(got)), tags) {
 				outstanding = append(outstanding, fmt.Sprintf("%s listed as %v, want %v", digest, got, tags))
 			}
 		}
-		return outstanding, nil
+		return outstanding
 	}); err != nil {
 		t.Fatalf("GitHub's listing does not show the seeded versions: %v", err)
 	}
@@ -276,22 +244,17 @@ func TestRetentionOnGHCRDeletesOnlyWhatNoKeptReleaseReaches(t *testing.T) {
 	}
 
 	listed := map[string]bool{}
-	if err := settle(func() ([]string, error) {
-		listing, err := s.store.listVersions()
-		if err != nil {
-			return nil, err
-		}
+	if err := s.settle(func(listing []version) (left []string) {
 		clear(listed)
 		for _, v := range listing {
 			listed[v.Name] = true
 		}
-		var left []string
 		for _, d := range gone {
 			if listed[d] {
 				left = append(left, d+" is still listed")
 			}
 		}
-		return left, nil
+		return left
 	}); err != nil {
 		t.Errorf("the retired release, its own platform manifest and SBOM, and the orphan were not all deleted: %v", err)
 	}
