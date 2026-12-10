@@ -3,6 +3,32 @@
 Versions follow semantic versioning. While the module is `v0`, a breaking change to an exported name is a new minor
 version, noted here for its users.
 
+## v0.14.0
+
+Breaking (bff and core must follow):
+
+- `withdb`: `PublishedHostVariable` (`WITHDB_PUBLISHED_HOST`) and `Published` are gone; a launcher that still sets the
+  variable changes nothing. A runner in a container attaches its container to the run's network, named after the run,
+  and hands the command names there (`postgres.<run>` port 5432, `https://idp.test.<run>:8443`, chrome's IPv4 address
+  with port 9222, `WITHDB_NETWORK=<run>`); on the host the addresses stay the published loopback ports. A product's
+  code that reaches one of its own Compose services takes `withdb.Address(service, port, published)`, which answers
+  `<service>.<run>:<port>` when `WITHDB_NETWORK` is set and `published` otherwise; a service reached with TLS is listed
+  in `Names`. bff: `test/browser/browser.go` moves from `Published` to `Address`. core: its step's addresses move the
+  same way, with `front` in its `Names`.
+- `withdb`: `Check` refuses a `Project` longer than 38 characters, so a run's name stays one DNS label.
+- `nettest`: `ServerCertificate` no longer names `host.docker.internal`.
+
+Changed (no exported name changes):
+
+- `withdb`: the server certificate names each of its names also as `<name>.<run>`. A removal passes only once Docker
+  lists no network of the run's name. A runner starts a cleanup process before its folder (the setup line now also
+  means it exists) that removes the run after a hard kill of the runner (README G-1). A binary that imports `withdb`
+  runs its package inits up to twice more per run, in the cleanup process's stages (`WITHDB_REAPER`); `main` never
+  runs there. A leftover found only by its folder is named with its project's removal commands too; in a container
+  every removal command list starts with the disconnect of that container.
+- `testdb`: `WaitForLockWait`'s `within` now also covers the administrator's connect (bff's
+  `health_database_test.go` gives it 200 ms).
+
 ## v0.13.0
 
 Follows v0.11.0. v0.12.0 and its candidates were published from work rolled back on 2026-12-09: v0.13.0 holds

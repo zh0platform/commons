@@ -7,23 +7,31 @@
 // A product's runner exits 2 for its own usage error; Run answers 1 when the description, the start or a step before the
 // command fails, when a signal came before the command, or when the command could not start, otherwise the command's
 // status, raised to at least 1 when the removal fails. Each run removes its project and its folder on every exit it
-// makes itself; a run killed hard is named, with the commands that remove it, by the next start of the same product on
-// the same machine. A run never removes what another run started. One run per process.
+// makes itself; a run whose runner is killed hard is removed by its cleanup process, and one that is still left is
+// named, with the commands that remove it, by the next start of the same product on the same machine. A run never
+// removes what another run started. One run per process.
+//
+// The cleanup process is the runner's own binary started again with WITHDB_REAPER=<stage>:<run> (stages detach and
+// reap): withdb's package init runs the stage and exits, so a product's main never runs there, but every package init
+// before withdb's runs up to twice more per run; a runner's packages' inits do nothing that must happen once. The
+// runner arms it through a pipe that ends with the runner and every Docker call it started; at that end without the
+// runner's word that it removed the run itself, it removes the run. A stray stage variable changes nothing (exit 2).
 //
 // With P the product's Variables, Compose and the product's own Compose files read P+ADMIN_PASSWORD, P+SERVER_CERT,
 // P+SERVER_KEY, P+SERVER_SPKI (the server key's pin, as Chromium takes it), P+PG_HBA, P+ROOT (the product's Root) and,
 // with Keycloak, KEYCLOAK_REALMS. The command gets P+DB_HOST, P+DB_PORT, P+DB_CA, P+DB_ADMIN_PASSWORD and
-// P+DB_LOGIN_PASSWORD; with Keycloak, KEYCLOAK_TEST_URL and KEYCLOAK_TEST_CA; with the browser, P+DEVTOOLS (the host and
-// port of Chromium's DevTools, the service chrome, port 9222, whose command list a product's file may give as Chromium
-// flags); when the product gives Compose files, also
-// Compose's values, COMPOSE_PROJECT_NAME and COMPOSE_FILE. A product's own Compose file may give the postgres service's
+// P+DB_LOGIN_PASSWORD; with Keycloak, KEYCLOAK_TEST_URL and KEYCLOAK_TEST_CA; with the browser, P+DEVTOOLS (the address
+// and port of Chromium's DevTools, the service chrome, port 9222, whose command list a product's file may give as
+// Chromium flags); when the product gives Compose files, also Compose's values, COMPOSE_PROJECT_NAME and COMPOSE_FILE.
+// On the host the addresses are the loopback ports Docker published. A runner in a container (/.dockerenv) attaches
+// its container to the run's network, named after the run, once the services are healthy, and hands out names there:
+// postgres.<run> port 5432, https://idp.test.<run>:8443, chrome's IPv4 address on that network with port 9222, and
+// WITHDB_NETWORK=<run> for Address. A product's own Compose file may give the postgres service's
 // environment entry P+PG_FLAGS, which replaces the module's server flags (-c log_connections=receipt,setup_durations),
-// the last -c of a name winning. The server certificate names 127.0.0.1, ::1, host.docker.internal, postgres and
-// idp.test, the product's Names, and never localhost. Every process the runner starts gets the inherited
+// the last -c of a name winning. The server certificate names 127.0.0.1, ::1, postgres, idp.test and the product's
+// Names, each name also as <name>.<run>, and never localhost. Every process the runner starts gets the inherited
 // environment without the variables the product refuses, without every COMPOSE_* variable and without every name
-// above, so a shell that ran or exported another run's settings cannot point this run at that run's servers. With
-// PublishedHostVariable set (a command in a container beside the stack), every address handed to the command names
-// that host instead of the loopback (Published).
+// above, so a shell that ran or exported another run's settings cannot point this run at that run's servers.
 package withdb
 
 import (
@@ -115,6 +123,18 @@ func Address(service, port, published string) string {
 // by its id.
 var hostnameRoot = regexp.MustCompile(`/([0-9a-f]{64})/hostname$`)
 
+// ownContainer is the id of the container the runner runs in: empty on the host, where there is no /.dockerenv.
+func ownContainer() (string, error) {
+	if _, err := os.Stat("/.dockerenv"); err != nil {
+		return "", nil
+	}
+	mounts, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return "", err
+	}
+	return containerID(string(mounts))
+}
+
 // containerID is the id of the container whose mount table mountinfo is (/proc/self/mountinfo): the root of the mount
 // at /etc/hostname, never another mount that names an id.
 func containerID(mountinfo string) (string, error) {
@@ -130,24 +150,6 @@ func containerID(mountinfo string) (string, error) {
 	return "", errors.New("no container id: /etc/hostname is not mounted from a Docker container's folder")
 }
 
-// PublishedHostVariable names the host at which a process in a container beside the stack reaches the stack's
-// published ports, such as host.docker.internal on Docker Desktop. Unset, a process reaches them at the loopback address
-// Docker published them on.
-const PublishedHostVariable = "WITHDB_PUBLISHED_HOST"
-
-// Published is the address at which this process reaches a port Docker published, given as host:port (the answer of
-// `docker compose port`): the host PublishedHostVariable names, when it is set, with the same port. The runner hands
-// the command its addresses through it; a product's own code that reads a published port uses it too. An address it
-// cannot read stays as it is, so the dial that follows names it.
-func Published(address string) string {
-	host := os.Getenv(PublishedHostVariable)
-	_, port, err := net.SplitHostPort(address)
-	if host == "" || err != nil {
-		return address
-	}
-	return net.JoinHostPort(host, port)
-}
-
 //go:embed compose.postgres.yaml compose.keycloak.yaml compose.chrome.yaml
 var embedded embed.FS
 
@@ -157,6 +159,7 @@ type stack struct {
 	name       string
 	folder     string
 	container  string   // the runner's container's id; empty on the host
+	live       *os.File // the write end of the cleanup process's liveness pipe, which every Docker call gets
 	files      []string // absolute, in order
 	base       []string // the inherited environment every process the runner starts gets
 	composeEnv []string // the run's values for Compose and the product's files
@@ -254,7 +257,11 @@ func startStack(p Product) (*stack, error) {
 	if err := p.Check(); err != nil {
 		return nil, fmt.Errorf("setup failed: checking the description: %w", err)
 	}
-	s := &stack{product: p, name: owner(p) + strconv.Itoa(os.Getpid()) + "-" + strings.ToLower(rand.Text()[:8])}
+	container, err := ownContainer()
+	if err != nil {
+		return nil, fmt.Errorf("setup failed: reading the runner's container: %w", err)
+	}
+	s := &stack{product: p, name: owner(p) + strconv.Itoa(os.Getpid()) + "-" + strings.ToLower(rand.Text()[:8]), container: container}
 	s.folder = filepath.Join(os.TempDir(), s.name)
 	s.base = inherited(p)
 	s.stop, s.stopNow = context.WithCancel(context.Background())
@@ -262,17 +269,27 @@ func startStack(p Product) (*stack, error) {
 	signal.Notify(s.signals, os.Interrupt, syscall.SIGTERM)
 	go s.watch()
 	reportLeftovers(s.stop, p, s.base, s.container)
+	if err := s.startCleanup(); err != nil {
+		s.stopSignals()
+		if !errors.Is(err, errStopped) {
+			err = fmt.Errorf("setup failed: starting the cleanup process: %w", err)
+		}
+		return nil, err
+	}
 	// The folder is this run's only once it made it: a failure here leaves nothing to remove, and nothing is removed.
 	if err := os.Mkdir(s.folder, 0o700); err != nil {
+		s.release()
 		s.stopSignals()
 		return nil, fmt.Errorf("setup failed: %w", err)
 	}
-	// It already catches INT and TERM and now owns its folder: a test that stops a run during setup waits for this line.
+	// It already catches INT and TERM, has its cleanup process and owns its folder: a test that stops a run during setup
+	// waits for this line.
 	_, _ = fmt.Fprintf(os.Stderr, "withdb: setting up %s in %s\n", s.name, s.folder)
 	if err := s.start(); err != nil {
 		if removeErr := s.remove(!p.Quiet); removeErr != nil {
 			err = errors.Join(err, removeErr)
 		}
+		s.release()
 		s.stopSignals()
 		return nil, err
 	}
@@ -294,7 +311,17 @@ func (s *stack) start() error {
 	if _, err := s.compose(ctx, up...); err != nil {
 		return s.setupError("bringing up", startBound, err)
 	}
-	host, port, err := s.published(postgresService, postgresPort)
+	if s.container != "" {
+		// Docker refuses a container on the host network, and one whose product file renamed the default network finds
+		// no network of the run's name: either fails the start with Docker's message.
+		ctx, cancel := context.WithTimeout(s.stop, callBound)
+		defer cancel()
+		if _, err := s.docker(ctx, "network", "connect", s.name, s.container); err != nil {
+			return s.setupError("attaching to the run's network", callBound, err)
+		}
+		s.commandEnv = append(s.commandEnv, network.in(s.product)+"="+s.name)
+	}
+	host, port, err := s.address(postgresService, postgresService, postgresPort)
 	if err != nil {
 		return s.setupError("reading a port", callBound, err)
 	}
@@ -305,9 +332,9 @@ func (s *stack) start() error {
 	if err := testdb.Provision(provisionCtx, s.product.Product, server); err != nil {
 		return s.setupError("provisioning", provisionBound, err)
 	}
-	s.commandEnv = s.product.ServerEnviron(server)
+	s.commandEnv = append(s.commandEnv, s.product.ServerEnviron(server)...)
 	if s.product.Realms != "" {
-		host, port, err := s.published(keycloakService, keycloakPort)
+		host, port, err := s.address(keycloakService, keycloakAlias, keycloakPort)
 		if err != nil {
 			return s.setupError("reading a port", callBound, err)
 		}
@@ -320,9 +347,19 @@ func (s *stack) start() error {
 		s.commandEnv = append(s.commandEnv, keycloakURL.in(s.product)+"="+address, keycloakCA.in(s.product)+"="+server.CA)
 	}
 	if s.product.Browser {
-		host, port, err := s.published(chromeService, chromePort)
+		host, port, err := s.address(chromeService, chromeService, chromePort)
 		if err != nil {
 			return s.setupError("reading a port", callBound, err)
+		}
+		if s.container != "" {
+			// DevTools refuses a Host header that is neither an IP address nor localhost; socat listens on IPv4 only.
+			ctx, cancel := context.WithTimeout(s.stop, callBound)
+			defer cancel()
+			found, err := net.DefaultResolver.LookupIP(ctx, "ip4", host)
+			if err != nil {
+				return s.setupError("looking up chrome's address", callBound, err)
+			}
+			host = found[0].String()
 		}
 		s.commandEnv = append(s.commandEnv, devTools.in(s.product)+"="+net.JoinHostPort(host, port))
 	}
@@ -343,7 +380,7 @@ func (s *stack) setupError(step string, bound time.Duration, err error) error {
 	switch {
 	case s.stop.Err() != nil:
 		return errStopped
-	case errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded):
 		return fmt.Errorf("setup failed: %s: no answer within %v: %w", step, bound, err)
 	}
 	return fmt.Errorf("setup failed: %s: %w", step, err)
@@ -358,7 +395,11 @@ func (s *stack) writeFiles() (testdb.Server, error) {
 	if err != nil {
 		return testdb.Server{}, err
 	}
-	certPEM, keyPEM, err := authority.ServerCertificate(append([]string{postgresService, keycloakAlias}, p.Names...)...)
+	names := append([]string{postgresService, keycloakAlias}, p.Names...)
+	for _, name := range names { // the names before the loop: range reads its slice once
+		names = append(names, name+"."+s.name)
+	}
+	certPEM, keyPEM, err := authority.ServerCertificate(names...)
 	if err != nil {
 		return testdb.Server{}, err
 	}
@@ -376,15 +417,15 @@ func (s *stack) writeFiles() (testdb.Server, error) {
 	} {
 		s.composeEnv = append(s.composeEnv, value.variable.in(p)+"="+value.value)
 	}
-	names := []string{"compose.postgres.yaml"}
+	files := []string{"compose.postgres.yaml"}
 	if p.Realms != "" {
-		names = append(names, "compose.keycloak.yaml")
+		files = append(files, "compose.keycloak.yaml")
 		s.composeEnv = append(s.composeEnv, realms.in(p)+"="+p.Realms)
 	}
 	if p.Browser {
-		names = append(names, "compose.chrome.yaml")
+		files = append(files, "compose.chrome.yaml")
 	}
-	for _, name := range names {
+	for _, name := range files {
 		content, err := embedded.ReadFile(name)
 		if err != nil {
 			return testdb.Server{}, err
@@ -492,15 +533,19 @@ func publicKeyPin(certPEM string) (string, error) {
 	return base64.StdEncoding.EncodeToString(sum[:]), nil
 }
 
-// published is the host and port at which this process reaches a service's container port (Published).
-func (s *stack) published(service, port string) (string, string, error) {
+// address is the host and port at which the runner and the command reach a service's container port: its name on the
+// run's network for a runner in a container, otherwise the loopback port Docker published.
+func (s *stack) address(service, name, port string) (string, string, error) {
+	if s.container != "" {
+		return name + "." + s.name, port, nil
+	}
 	ctx, cancel := context.WithTimeout(s.stop, callBound)
 	defer cancel()
 	answer, err := s.compose(ctx, "port", service, port)
 	if err != nil {
 		return "", "", fmt.Errorf("compose port %s: %w", service, err)
 	}
-	host, published, err := net.SplitHostPort(Published(strings.TrimSpace(string(answer))))
+	host, published, err := net.SplitHostPort(strings.TrimSpace(string(answer)))
 	if err != nil {
 		return "", "", fmt.Errorf("compose port %s answered %q", service, answer)
 	}
@@ -545,6 +590,7 @@ func (s *stack) run(command []string) (int, error) {
 // It answers an error naming the project and the commands that remove it when the removal fails.
 func (s *stack) close() error {
 	err := s.remove(!s.passed && !s.product.Quiet)
+	s.release()
 	s.stopSignals()
 	return err
 }
@@ -560,18 +606,38 @@ func (s *stack) remove(withLogs bool) error {
 		_, _ = os.Stderr.Write(logs)
 	}
 	// The folder goes only once the project is gone: it is what the next start finds a leftover by. Every step runs,
-	// so a failed kill still leaves down to remove what it can.
+	// so a failed kill still leaves down to remove what it can. down leaves a network a container is still attached to
+	// and exits 0, so the runner's own container leaves it first (a network already gone is no failure), and the
+	// removal passes only once Docker answers that no network of the run's name is left.
+	if s.container != "" {
+		_, _ = s.docker(ctx, "network", "disconnect", "--force", s.name, s.container)
+	}
 	var failed error
 	for _, step := range removeSteps {
 		if _, err := s.compose(ctx, step...); err != nil {
 			failed = errors.Join(failed, err)
 		}
 	}
+	if failed == nil {
+		failed = s.networkGone(ctx)
+	}
 	if failed != nil {
 		return fmt.Errorf("removing %s failed: %w; remove it with: %s", s.name, failed, removal(s.name, s.folder, s.container))
 	}
 	if err := os.RemoveAll(s.folder); err != nil {
 		return fmt.Errorf("removing the folder of %s failed: %w; remove it with: rm -rf %s", s.name, err, quoted(s.folder))
+	}
+	return nil
+}
+
+// networkGone answers nil only when Docker lists no network of the run's name.
+func (s *stack) networkGone(ctx context.Context) error {
+	listed, err := s.docker(ctx, "network", "ls", "--filter", "name="+s.name, "--format", "{{.Name}}")
+	if err != nil {
+		return fmt.Errorf("listing the run's network: %w", err)
+	}
+	if slices.Contains(strings.Fields(string(listed)), s.name) {
+		return fmt.Errorf("the network %s is still there", s.name)
 	}
 	return nil
 }
@@ -625,9 +691,17 @@ func output(cmd *exec.Cmd) ([]byte, error) {
 	return out, err
 }
 
-// compose runs one Compose command on the project, from the product's root, in the run's Compose environment.
+// compose runs one Compose command on the project.
 func (s *stack) compose(ctx context.Context, args ...string) ([]byte, error) {
-	cmd := command(ctx, "docker", append([]string{"compose", "--project-name", s.name}, args...)...)
+	return s.docker(ctx, append([]string{"compose", "--project-name", s.name}, args...)...)
+}
+
+// docker runs one Docker command from the product's root, in the run's Compose environment.
+func (s *stack) docker(ctx context.Context, args ...string) ([]byte, error) {
+	cmd := command(ctx, "docker", args...)
+	if s.live != nil {
+		cmd.ExtraFiles = []*os.File{s.live} // the cleanup process waits for every Docker call the runner started
+	}
 	cmd.Dir, cmd.Env, cmd.Stderr = s.product.Root, slices.Concat(s.base, s.composeEnv), os.Stderr
 	answer, err := output(cmd)
 	if err != nil && ctx.Err() != nil {

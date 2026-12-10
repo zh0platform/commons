@@ -63,8 +63,8 @@ func (a *Authority) PEM() string {
 	return a.pem
 }
 
-// ServerCertificate issues a server certificate for the loopback addresses (127.0.0.1, ::1), host.docker.internal
-// (where containers reach this machine) and the given names, and deliberately not localhost, so dialling localhost is
+// ServerCertificate issues a server certificate for the loopback addresses (127.0.0.1, ::1) and the given names, and
+// deliberately not localhost, so dialling localhost is
 // a wrong-name case. It is valid for 397 days: Apple's TLS stacks refuse a server certificate valid for more than 825
 // days, even from a trusted private authority.
 func (a *Authority) ServerCertificate(names ...string) (certPEM, keyPEM string, err error) {
@@ -75,7 +75,7 @@ func (a *Authority) ServerCertificate(names ...string) (certPEM, keyPEM string, 
 	template := &x509.Certificate{
 		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "test server"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().AddDate(0, 0, 397),
-		DNSNames:    append([]string{"host.docker.internal"}, names...),
+		DNSNames:    names,
 		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback},
 		KeyUsage:    x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}

@@ -8,7 +8,7 @@ test_ratio = 2.0
 base = "origin/main"
 
 # testdb, standin, nettest and the two helper packages stand alone; the runner uses testdb, keycloak and nettest; the
-# test product uses testdb, and its runner program withdb; the qa-linux command names withdb's published-host variable.
+# test product uses testdb, and its runner program withdb.
 [imports]
 only = [
   "withdb -> testdb",
@@ -16,7 +16,6 @@ only = [
   "withdb -> nettest",
   "internal/selftest -> testdb",
   "internal/selftest -> withdb",
-  "cmd/qa-linux -> withdb",
 ]
 never = [
   "keycloak -> testdb",

@@ -43,8 +43,12 @@ test product, a shop.
 
 The services are `postgres` (container port 5432), with a realm folder `keycloak` (8443, network alias `idp.test`) and,
 with `Browser`, `chrome` (DevTools on 9222, its address handed to the command as `<prefix>DEVTOOLS`; a product's
-Compose file may give its `command` list as Chromium flags), all on ephemeral loopback ports. The server certificate names `127.0.0.1`, `::1`, `host.docker.internal`,
-`postgres`, `idp.test` and the product's `Names`, never `localhost`. The variables handed to the command and to Compose,
+Compose file may give its `command` list as Chromium flags), all on ephemeral loopback ports, on a network named after
+the run. A runner in a container (`/.dockerenv`) attaches its container to that network once the services are healthy
+and hands out their names there instead: `postgres.<run>` port 5432, `https://idp.test.<run>:8443`, chrome's IPv4
+address on the network with port 9222, and `WITHDB_NETWORK=<run>`; a product's code that reaches one of its own Compose
+services takes its address from `withdb.Address`. The server certificate names `127.0.0.1`, `::1`, `postgres`,
+`idp.test` and the product's `Names`, each name also as `<name>.<run>`, never `localhost`. The variables handed to the command and to Compose,
 and the server-flag variable a product's own Compose file may set (`<prefix>PG_FLAGS`), are listed in the `withdb`
 documentation; they carry the product's prefix.
 
@@ -68,13 +72,9 @@ command builds a local image from it with the Docker CLI, Compose and Buildx add
 runs `make qa` in it on `linux/arm64`, with the host's Docker socket:
 
 - **Sibling containers.** withdb's and Compose's services, and images a repository's e2e builds, start beside the qa
-  container through the socket and publish their ports on the host. A test reaches them at `host.docker.internal`, the
-  host as Docker Desktop names it, never at the loopback: the command sets `WITHDB_PUBLISHED_HOST`, the runner hands
-  the command its addresses with that host, and a product's code that reads a published port itself (`docker compose
-  port`) passes the answer through `withdb.Published`. Certificates already name `host.docker.internal`. A test that
-  swaps in a fixed `localhost` (to provoke a certificate's hostname error) reaches the qa container's own loopback
-  and gets a refused connection instead: it takes a name that resolves to the published host but is not on the
-  certificate.
+  container through the socket. A withdb runner in the qa container attaches it to its run's network and hands out
+  the services' names there (above); a product's code that reads one of its own services' addresses takes it from
+  `withdb.Address`.
 - **Host paths.** The checkout, its Git folder (a worktree's too), the run's temporary folder (`TMPDIR`), and the
   workspace file `GOWORK` names with its modules are mounted at their host paths, so a bind mount in a Compose file
   (a folder from `t.TempDir()`, a realm folder) names a path the Docker host has. The host's Go module and build caches
@@ -162,13 +162,20 @@ toolchain (Makefile and `.github/workflows/ci.yml`).
   folder on every exit it makes itself: the command's end, a command that could not start, a failure before the
   command, a failed start, INT and TERM; each of these is checked for its containers, volumes, networks and built
   images. A failed removal keeps the folder for the next start to find, names the commands that remove the run, and
-  answers at least 1 whatever the command's status. Not after a hard kill: what the next start of the same product
-  finds on the same Docker daemon, from the same machine and the same temporary folder, it names with its removal
-  commands; Docker objects made before the first container and folders under another temporary folder are not found.
+  answers at least 1 whatever the command's status; the removal passes only once Docker lists no network of the run's
+  name. After a hard kill of the runner (KILL, or TERM then KILL of its process tree) its cleanup process, started
+  before the run's folder in a session of its own, removes the run the same way once the runner and every Docker call
+  it started have ended, and keeps the folder when that removal fails. Not removed: a run whose cleanup process was
+  killed too, or whose container or machine stopped, or whose Docker did not answer; services a killed runner's
+  command recreates after the removal; and a request Docker accepted before the kill that lands after the network
+  check. What the next start of the same product finds on the same Docker daemon, from the same machine (a container:
+  the same container) and the same temporary folder, it names with its removal commands; Docker objects made before the
+  first container and folders under another temporary folder are not found.
 - **ownership**: G-2. A run changes only the project and folder it created; leftovers of other runs are reported, never
-  removed. Shown across processes, since the package allows one run per process.
-- **trust**: G-3. Settings. The command gets this run's settings only (its addresses, the DevTools address, passwords and
-  certificate material); no inherited setting of another run of the product, no inherited Compose setting and no
+  removed. Its cleanup process acts only for that run, armed by the runner through a pipe; a stray stage variable
+  changes nothing. Shown across processes, since the package allows one run per process.
+- **trust**: G-3. Settings. The command gets this run's settings only (its addresses, the DevTools address,
+  `WITHDB_NETWORK`, passwords and certificate material); no inherited setting of another run of the product, no inherited Compose setting and no
   inherited variable the product refuses reaches it.
 - **trust**: G-4. Secrets. The run's passwords and the server key are in no file of the run's folder, in none of the
   module's output (standard error, the services' logs of a failed run included), and in no server log line from

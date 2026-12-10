@@ -125,10 +125,14 @@ guarantee counts as built.
 | TestCodeMatchesTheRFCVectors | totp/totp_test.go | unit | — | — |
 | TestCheckNamesTheFieldThatCannotBuildAStack | withdb/product_test.go | unit | — | — |
 | TestRunnerRemovesWhatItStartedAndNothingElse | withdb/stack_test.go | stack | — | G-1, G-2, G-3, G-4 |
+| TestRunnersInAContainerReachTheirStacksByName | withdb/stack_test.go | stack | — | G-1, G-3 |
 | TestRunRefusesBeforeTheStack | withdb/withdb_test.go | unit | — | — |
 | TestPlaintextRuleNamesItsLogins | withdb/withdb_test.go | unit | — | G-5 |
 | TestInheritedDropsRunnerSettingsComposeAndRefusedVariables | withdb/withdb_test.go | unit | — | G-3 |
-| TestPublishedAddressFollowsTheNamedHost | withdb/withdb_test.go | unit | — | — |
+| TestAddressFollowsTheRunsNetwork | withdb/withdb_test.go | unit | — | — |
+| TestContainerIDIsReadFromTheHostnameMount | withdb/withdb_test.go | unit | — | — |
+| TestReapActsOnlyForItsOwnArmedRun | withdb/withdb_test.go | unit | — | G-2 |
+| TestALeftoverIsNamedWithEveryCommandThatRemovesIt | withdb/withdb_test.go | unit | — | G-1 |
 | TestACallEndsAlthoughAChildHoldsItsOutput | withdb/withdb_test.go | unit | — | — |
 | TestAFormThatBreaksOffIsNotOpened | withdb/withdb_test.go | unit | — | G-7 |
 

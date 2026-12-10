@@ -6,9 +6,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +21,7 @@ import (
 	"time"
 
 	"github.com/zh0platform/commons/internal/selftest"
+	"github.com/zh0platform/commons/withdb"
 )
 
 // runBound is how long a run may take to print a line or to end: above the runner's own start bound (8 minutes,
@@ -182,7 +186,7 @@ func cases(t *testing.T, runner, temp string) {
 			r := start(t, runner, temp, []string{"PATH=" + failing(t, step) + string(os.PathListSeparator) + os.Getenv("PATH")}, "--", "true")
 			status := r.wait(t)
 			r.removeAfter(t)
-			if status != 1 || r.folder() == "" || !strings.Contains(r.output(), "remove it with: docker compose -p "+r.project(t)) {
+			if status != 1 || r.folder() == "" || !strings.Contains(r.output(), "remove it with: ") || !strings.Contains(r.output(), "docker compose -p "+r.project(t)) {
 				t.Errorf("a failed %s: exit %d, folder %q, want 1, the folder kept and its removal named:\n%s", step, status, r.folder(), r.output())
 			}
 			if step == "kill" && listed(t, r.project(t)) {
@@ -191,21 +195,64 @@ func cases(t *testing.T, runner, temp string) {
 		})
 	}
 
-	t.Run("hard kill", func(t *testing.T) {
+	// A runner killed hard at each point it promises cleanup for leaves nothing once its cleanup process ended: the
+	// setup line (its services still coming up), the command, and its own removal, held after kill until the runner is
+	// dead. The command's standard error goes elsewhere, so the runner's ends only with the runner, its Docker calls and
+	// its cleanup process (G-1).
+	hold := t.TempDir()
+	for _, point := range []string{"setup", "command", "removal"} {
+		t.Run("hard kill at the "+point, func(t *testing.T) {
+			t.Parallel()
+			var inherited []string
+			if point == "removal" {
+				inherited = []string{"PATH=" + holding(t, hold) + string(os.PathListSeparator) + os.Getenv("PATH")}
+			}
+			r := startSettling(t, runner, temp, inherited, "--", "sh", "-c", "exec 2>/dev/null; echo ready; exec sleep 600")
+			switch point {
+			case "setup":
+				r.waitForSetup(t)
+			case "command":
+				r.waitFor(t, "ready")
+			case "removal":
+				r.waitFor(t, "ready")
+				r.signal(t, syscall.SIGTERM)
+				r.readFIFO(t, filepath.Join(hold, "held"))
+			}
+			r.removeAfter(t)
+			r.signal(t, syscall.SIGKILL)
+			if point == "removal" {
+				r.readFIFO(t, filepath.Join(hold, "release"))
+			}
+			r.settle(t)
+			if !strings.Contains(r.output(), "withdb: removed "+r.name+" after its runner ended without its cleanup") {
+				t.Errorf("the cleanup process did not say it removed the run:\n%s", r.output())
+			}
+			assertGone(t, r)
+		})
+	}
+
+	// A cleanup process whose removal fails keeps the folder and names the commands; the next start names the project
+	// and folder with them and removes neither (G-2).
+	t.Run("kept leftover", func(t *testing.T) {
 		t.Parallel()
-		killed := start(t, runner, temp, nil, "--", "sh", "-c", "echo ready; exec sleep 600")
+		killed := startSettling(t, runner, temp, []string{"PATH=" + failing(t, "down") + string(os.PathListSeparator) + os.Getenv("PATH")},
+			"--", "sh", "-c", "exec 2>/dev/null; echo ready; exec sleep 600")
 		killed.waitFor(t, "ready")
 		project, folder := killed.project(t), killed.folder()
 		killed.removeAfter(t)
 		killed.signal(t, syscall.SIGKILL)
-		_ = killed.wait(t)
+		killed.settle(t)
+		if !strings.Contains(killed.output(), "withdb: removing "+project+" failed") || !listed(t, project) {
+			t.Fatalf("the cleanup process's failed removal is not named, or removed the project:\n%s", killed.output())
+		}
 		next := start(t, runner, temp, nil, "--", "true")
 		if status := next.wait(t); status != 0 {
 			t.Fatalf("the next run: exit %d:\n%s", status, next.output())
 		}
-		want := project + " is left from a run that ended without its cleanup; remove it with: docker compose -p " + project
-		if !strings.Contains(next.output(), want) || !strings.Contains(next.output(), "rm -rf '"+folder+"'") {
-			t.Errorf("the next start does not name the killed run's project and folder:\n%s", next.output())
+		want := project + " is left from a run that ended without its cleanup; remove it with: "
+		if !strings.Contains(next.output(), want) || !strings.Contains(next.output(), "docker compose -p "+project) ||
+			!strings.Contains(next.output(), "rm -rf '"+folder+"'") {
+			t.Errorf("the next start does not name the kept run's project and folder:\n%s", next.output())
 		}
 		if _, err := os.Stat(folder); !listed(t, project) || err != nil {
 			t.Errorf("the next start removed %s or its folder (%v), which it did not start", project, err)
@@ -213,18 +260,109 @@ func cases(t *testing.T, runner, temp string) {
 	})
 }
 
+// Two runners in one container on the default bridge, as qa-linux and the CI fallback start them, at the same time:
+// each hands its command its stack's addresses by name on its run's network, where the command logs in over TLS that
+// verifies the name and reaches DevTools; one has Keycloak, whose login forms the runner opens there. Both wait until
+// both are attached, so neither reaches the other's servers. Afterwards nothing of either run is left (AC1).
+func TestRunnersInAContainerReachTheirStacksByName(t *testing.T) {
+	root, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, temp, gates := t.TempDir(), t.TempDir(), t.TempDir() // each mounted at its own path, as qa-linux mounts its folders
+	arch := docker(t, "version", "--format", "{{.Server.Arch}}")[0]
+	for _, build := range [][]string{
+		{"build", "-o", filepath.Join(bin, "withdb"), "./internal/selftest/withdb"},
+		{"test", "-c", "-tags", "database", "-o", filepath.Join(bin, "testdb.test"), "./testdb"},
+	} {
+		cmd := exec.Command("go", build...)
+		cmd.Dir, cmd.Env = root, append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("go %s: %v\n%s", strings.Join(build, " "), err, output)
+		}
+	}
+	for _, gate := range []string{"one", "two"} {
+		if err := syscall.Mkfifo(filepath.Join(gates, gate), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Each command is attached once it runs; the gates hold both until the other is too.
+	checks := ` && test "$SHOPTEST_DB_HOST" = "postgres.$WITHDB_NETWORK" && test "$SHOPTEST_DB_PORT" = 5432` +
+		` && ` + bin + `/testdb.test -test.run '^TestProvisioningMatchesTheProductsDescription$' -test.count=1 >&2` +
+		` && wget -qO- "http://$SHOPTEST_DEVTOOLS/json/version" | grep -q '"Browser"'`
+	one := `echo >` + gates + `/one && read -r _ <` + gates + `/two` + checks
+	two := `read -r _ <` + gates + `/one && echo >` + gates + `/two` + checks +
+		` && test "$KEYCLOAK_TEST_URL" = "https://idp.test.$WITHDB_NETWORK:8443"`
+	name := "withdb-in-a-container-" + strings.ToLower(rand.Text()[:8])
+	var output bytes.Buffer
+	t.Cleanup(func() {
+		_ = exec.Command("docker", "rm", "--force", name).Run() // first: an attached container keeps a run's network
+		for _, run := range setUp.FindAllStringSubmatch(output.String(), -1) {
+			removeRun(t, run[1])
+		}
+		// A native engine's root owns what the runners left in temp; the test's own cleanup cannot remove it.
+		_ = exec.Command("docker", "run", "--rm", "--memory", "64m", "-v", temp+":/temp", cliImage(t), "sh", "-c", "rm -rf /temp/*").Run()
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), runBound)
+	defer cancel()
+	container := exec.CommandContext(ctx, "docker", "run", "--rm", "--name", name, "--memory", "512m",
+		"-v", "/var/run/docker.sock:/var/run/docker.sock", "-v", root+":"+root+":ro", "-v", bin+":"+bin+":ro",
+		"-v", temp+":"+temp, "-v", gates+":"+gates, "-w", root, "-e", "TMPDIR="+temp, "-e", "ONE="+one, "-e", "TWO="+two,
+		cliImage(t), "sh", "-c", bin+`/withdb --browser -- sh -c "$ONE" & one=$!; `+
+			bin+`/withdb --browser --keycloak -- sh -c "$TWO" & two=$!; `+
+			`wait $one; first=$?; wait $two; second=$?; echo "statuses $first $second"`)
+	container.Stdout, container.Stderr = &output, &output
+	if err := container.Run(); err != nil || !strings.Contains(output.String(), "statuses 0 0") {
+		t.Errorf("the runners in a container: %v, want both to exit 0:\n%s", err, output.String())
+	}
+	runs := setUp.FindAllStringSubmatch(output.String(), -1)
+	if len(runs) != 2 {
+		t.Fatalf("%d runs set up, want 2:\n%s", len(runs), output.String())
+	}
+	for _, run := range runs {
+		assertNothingOf(t, run[2], run[1])
+	}
+}
+
+// setUp is a runner's setup line: its run's name and folder.
+var setUp = regexp.MustCompile(`withdb: setting up (\S+) in (\S+)`)
+
+// removeRun removes a run's project by its name, from a folder that holds no Compose file, and says whether it did.
+func removeRun(t *testing.T, project string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	removed := true
+	// A test in a container (qa-linux) whose runner was killed attached may still hold the run's network.
+	if container, err := withdb.OwnContainer(); err != nil {
+		t.Errorf("read the test's container: %v", err)
+	} else if container != "" {
+		_ = exec.CommandContext(ctx, "docker", "network", "disconnect", "--force", project, container).Run()
+	}
+	for _, step := range [][]string{{"kill", "--remove-orphans"}, {"down", "--volumes", "--remove-orphans", "--rmi", "local"}} {
+		removal := exec.CommandContext(ctx, "docker", append([]string{"compose", "-p", project}, step...)...)
+		removal.Dir = "/"
+		if output, err := removal.CombinedOutput(); err != nil {
+			t.Errorf("remove the run's project %s (%s): %v\n%s", project, step[0], err, output)
+			removed = false
+		}
+	}
+	return removed
+}
+
 // run is one runner process of the test.
 type run struct {
-	cmd    *exec.Cmd
-	temp   string
-	mu     sync.Mutex
-	stderr bytes.Buffer
-	wrote  chan struct{} // closed and replaced at each write to standard error
-	out    []string      // standard output's lines
-	lines  chan string
-	read   chan struct{} // standard output reached its end
-	done   chan struct{}
-	status int
+	cmd     *exec.Cmd
+	temp    string
+	mu      sync.Mutex
+	stderr  bytes.Buffer
+	wrote   chan struct{} // closed and replaced at each write to standard error
+	out     []string      // standard output's lines
+	lines   chan string
+	read    chan struct{} // standard output reached its end
+	done    chan struct{}
+	settled chan struct{} // a settling run's standard error reached its end
+	status  int
+	name    string // the run's name, from its setup line
 }
 
 func buildRunner(t *testing.T) string {
@@ -241,12 +379,24 @@ func buildRunner(t *testing.T) string {
 // start starts a runner with its folders under temp and the given inherited variables besides the test's own.
 func start(t *testing.T, runner, temp string, inherited []string, args ...string) *run {
 	t.Helper()
+	return launch(t, runner, temp, inherited, false, args)
+}
+
+// startSettling is start with the runner's standard error a pipe of the test's own, read as lines arrive, whose end
+// (settle) says that the runner, its Docker calls and its cleanup process have ended.
+func startSettling(t *testing.T, runner, temp string, inherited []string, args ...string) *run {
+	t.Helper()
+	return launch(t, runner, temp, inherited, true, args)
+}
+
+func launch(t *testing.T, runner, temp string, inherited []string, settling bool, args []string) *run {
+	t.Helper()
 	root, err := filepath.Abs("..")
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := &run{temp: temp, lines: make(chan string, 100), wrote: make(chan struct{}), read: make(chan struct{}),
-		done: make(chan struct{})}
+		done: make(chan struct{}), settled: make(chan struct{})}
 	r.cmd = exec.Command(runner, args...)
 	r.cmd.Dir = root
 	r.cmd.Env = append(append(os.Environ(), inherited...), "TMPDIR="+temp)
@@ -257,15 +407,32 @@ func start(t *testing.T, runner, temp string, inherited []string, args ...string
 	}
 	r.cmd.Stdout = writer
 	r.cmd.Stderr = &lockedWriter{r: r}
+	var stderr, stderrEnd *os.File
+	if settling {
+		if stderr, stderrEnd, err = os.Pipe(); err != nil {
+			t.Fatal(err)
+		}
+		r.cmd.Stderr = stderrEnd
+	}
 	// A runner killed hard leaves its command running, which holds the output pipes: Wait stops waiting for them.
 	r.cmd.WaitDelay = 2 * time.Second
 	if err := r.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	_ = writer.Close()
+	if settling {
+		_ = stderrEnd.Close()
+		go func() {
+			_, _ = io.Copy(&lockedWriter{r: r}, stderr)
+			close(r.settled)
+		}()
+	}
 	t.Cleanup(func() {
 		_ = syscall.Kill(-r.cmd.Process.Pid, syscall.SIGKILL)
 		_ = stdout.Close()
+		if stderr != nil {
+			_ = stderr.Close()
+		}
 	})
 	go func() {
 		scanner := bufio.NewScanner(stdout)
@@ -359,6 +526,38 @@ func (r *run) waitForSetup(t *testing.T) {
 	}
 }
 
+// settle waits until a settling run's standard error reached its end and reads the run's name from it.
+func (r *run) settle(t *testing.T) {
+	t.Helper()
+	select {
+	case <-r.settled:
+	case <-time.After(runBound):
+		t.Fatalf("standard error did not end within %v:\n%s", runBound, r.output())
+	}
+	if found := setUp.FindStringSubmatch(r.output()); found != nil {
+		r.name = found[1]
+	}
+}
+
+// readFIFO reads a FIFO until its writer closed it: it waits for a stand-in docker to write it, or lets one that
+// waits to write it go on.
+func (r *run) readFIFO(t *testing.T, fifo string) {
+	t.Helper()
+	read := make(chan error, 1)
+	go func() {
+		_, err := os.ReadFile(fifo)
+		read <- err
+	}()
+	select {
+	case err := <-read:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(runBound):
+		t.Fatalf("nothing wrote %s within %v:\n%s", fifo, runBound, r.output())
+	}
+}
+
 // marker is the part of the run's names that holds its process ID.
 func (r *run) marker() string {
 	return "-" + strconv.Itoa(r.cmd.Process.Pid) + "-"
@@ -405,17 +604,7 @@ func (r *run) wait(t *testing.T) int {
 func (r *run) removeAfter(t *testing.T) {
 	folder := r.folder()
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		failed := false
-		for _, step := range [][]string{{"kill", "--remove-orphans"}, {"down", "--volumes", "--remove-orphans", "--rmi", "local"}} {
-			removal := exec.CommandContext(ctx, "docker", append([]string{"compose", "-p", filepath.Base(folder)}, step...)...)
-			if output, err := removal.CombinedOutput(); err != nil {
-				t.Errorf("remove the run's project %s (%s): %v\n%s", filepath.Base(folder), step[0], err, output)
-				failed = true
-			}
-		}
-		if failed {
+		if !removeRun(t, filepath.Base(folder)) {
 			return
 		}
 		if err := os.RemoveAll(folder); err != nil {
@@ -427,7 +616,14 @@ func (r *run) removeAfter(t *testing.T) {
 // assertGone checks that the run left neither its project, nor a volume of it, nor its folder.
 func assertGone(t *testing.T, r *run) {
 	t.Helper()
-	if folder := r.folder(); folder != "" {
+	assertNothingOf(t, r.folder(), r.marker())
+}
+
+// assertNothingOf checks that neither the folder (none: "") nor a project, volume, network or built image whose name
+// holds marker is left.
+func assertNothingOf(t *testing.T, folder, marker string) {
+	t.Helper()
+	if _, err := os.Stat(folder); folder != "" && err == nil {
 		t.Errorf("the run left its folder %s", folder)
 	}
 	// Compose lists a project by its containers: a volume, network or built image left without one is found by the
@@ -437,7 +633,7 @@ func assertGone(t *testing.T, r *run) {
 		left = append(left, docker(t, kind.object, "ls", "--format", kind.name, "--filter", "label=com.docker.compose.project")...)
 	}
 	for _, name := range left {
-		if strings.HasPrefix(name, prefix) && strings.Contains(name, r.marker()) {
+		if strings.HasPrefix(name, prefix) && strings.Contains(name, marker) {
 			t.Errorf("the run left %s", name)
 		}
 	}
@@ -460,19 +656,53 @@ func failing(t *testing.T, step string) string {
 	return folder
 }
 
-// postgresImage is the module's PostgreSQL image, read from its Compose file, so a built image costs no download.
-func postgresImage(t *testing.T) string {
+// holding is a folder holding a docker that holds the first Compose down in it: it writes the FIFO held, then reads
+// the FIFO release, then fails; every other call, and every later down, passes to the real one.
+func holding(t *testing.T, gates string) string {
 	t.Helper()
-	file, err := os.ReadFile("compose.postgres.yaml")
+	dockerPath, err := exec.LookPath("docker")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for line := range strings.Lines(string(file)) {
-		if image, ok := strings.CutPrefix(strings.TrimSpace(line), "image: "); ok {
+	for _, gate := range []string{"held", "release"} {
+		if err := syscall.Mkfifo(filepath.Join(gates, gate), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	folder := t.TempDir()
+	// test-policy: the real docker cannot be held inside one removal step on demand; this stand-in holds only that one.
+	script := "#!/bin/sh\ncase \" $* \" in *\" down \"*) if mkdir '" + filepath.Join(gates, "once") + "' 2>/dev/null; then " +
+		"echo held >'" + filepath.Join(gates, "held") + "'; echo >'" + filepath.Join(gates, "release") + "'; exit 1; fi;; esac\n" +
+		"exec '" + dockerPath + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(folder, "docker"), []byte(script), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	return folder
+}
+
+// postgresImage is the module's PostgreSQL image, read from its Compose file, so a built image costs no download.
+func postgresImage(t *testing.T) string {
+	return imageIn(t, "compose.postgres.yaml", "image: ")
+}
+
+// cliImage is the Docker CLI image qa-linux takes its docker and Compose from.
+func cliImage(t *testing.T) string {
+	return strings.Fields(imageIn(t, "../cmd/qa-linux/Dockerfile", "FROM "))[0]
+}
+
+// imageIn is what follows start on the first line of a file that starts with it.
+func imageIn(t *testing.T, file, start string) string {
+	t.Helper()
+	content, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(string(content)) {
+		if image, ok := strings.CutPrefix(strings.TrimSpace(line), start); ok {
 			return image
 		}
 	}
-	t.Fatal("compose.postgres.yaml names no image")
+	t.Fatalf("%s names no image", file)
 	return ""
 }
 

@@ -41,3 +41,8 @@ services:
       retries: 60
 volumes:
   data:
+# The run's network is named after the run, so a runner in a container reaches a service as <service>.<run>, which
+# no other network it is attached to answers.
+networks:
+  default:
+    name: ${COMPOSE_PROJECT_NAME:?}
