@@ -195,6 +195,30 @@ func cases(t *testing.T, runner, temp string) {
 		})
 	}
 
+	// A network that a container outside the project still holds, which down leaves with status 0, fails the removal:
+	// the status is 1, the folder stays and the network is named (G-1).
+	t.Run("network still held", func(t *testing.T) {
+		t.Parallel()
+		r := start(t, runner, temp, nil, "--compose", statementLog, "--", "sh", "-c", `docker run --detach `+
+			`--name "$COMPOSE_PROJECT_NAME-holder" --network "$COMPOSE_PROJECT_NAME" --memory 64m --entrypoint sleep `+
+			postgresImage(t)+` infinity`)
+		status := r.wait(t)
+		found := setUp.FindStringSubmatch(r.output())
+		if found == nil {
+			t.Fatalf("the run did not set up:\n%s", r.output())
+		}
+		project := found[1]
+		t.Cleanup(func() {
+			_ = exec.Command("docker", "rm", "--force", project+"-holder").Run() // first: it holds the network
+			if removeRun(t, project) {
+				_ = os.RemoveAll(found[2])
+			}
+		})
+		if status != 1 || r.folder() == "" || !strings.Contains(r.output(), "the network "+project+" is still there") {
+			t.Errorf("a held network: exit %d, folder %q, want 1, the folder kept and the network named:\n%s", status, r.folder(), r.output())
+		}
+	})
+
 	// A runner killed hard at each point it promises cleanup for leaves nothing once its cleanup process ended: the
 	// setup line (its services still coming up), the command, and its own removal, held after kill until the runner is
 	// dead. The command's standard error goes elsewhere, so the runner's ends only with the runner, its Docker calls and

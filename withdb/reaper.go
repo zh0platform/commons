@@ -150,7 +150,7 @@ func (s *stack) startCleanup() error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = ready.Close() }()
+	defer func() { _ = ready.Close(); _ = readyEnd.Close() }()
 	if _, err := io.WriteString(armed, armingLine(s.name)); err != nil {
 		return err
 	}
