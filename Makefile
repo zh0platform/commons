@@ -3,7 +3,7 @@ GO_TOOLCHAIN := 1.27.4
 LINT := bin/golangci-lint
 GO_TEST := go test -count=1 -race -shuffle=on
 # The build tags that together compile every test.
-TAGS := database,stack,keycloak
+TAGS := database,stack,keycloak,ghcr
 # The module's own runner, with its test product (internal/selftest).
 RUNNER := go run ./internal/selftest/withdb
 COUNT ?= 20
@@ -23,13 +23,19 @@ BETTERLEAKS_SHA256_darwin-amd64 := 1ae2e3885d161918d8ad2e911e205e73f0d9ffba52c85
 BETTERLEAKS_SHA256_darwin-arm64 := ca91eb3b006f15478411f235b5e2712fb15cea74f6701ebadc2364efe0af1403
 BETTERLEAKS_SHA256_linux-amd64 := c174b42d7aa60caf58c0c3e555c0e4bed01fe6b0d99a412bce777b5af4ce913e
 BETTERLEAKS_SHA256_linux-arm64 := 62a63199f9f61a6b5e5a6f58f048493db20fbc8c770014f4d903a4d97886e1bf
+# ORAS, which make ghcr runs sbom-retention with: its release carries no signature bundle, so only the digests.
+ORAS_VERSION := 1.4.0
+ORAS_SHA256_darwin-amd64 := 17d5c1b435023fe86c3a36bfbf048ac352c61484350c5250ce31131f104a2802
+ORAS_SHA256_darwin-arm64 := 0a7f499bb28793a97bd0939de8654607e753ff6082fd72697a700868b9cdab53
+ORAS_SHA256_linux-amd64 := d8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1
+ORAS_SHA256_linux-arm64 := 0791fc200831563e498638d30e8ee8aac20ad1da2610760120fe3f770e12a8a4
 
 export GOTOOLCHAIN := local
 export GOFLAGS := -mod=readonly
 
 .NOTPARALLEL:
-.PHONY: qa fix unit stack keycloak tests flake mutate lint check-tools fmt-check vet tidy-check names sleeps vuln hooks \
-	install-betterleaks betterleaks-version allowlists allowlists-proof shared-list ci-form test-map secrets-staged secrets-history
+.PHONY: qa fix unit stack keycloak ghcr tests flake mutate lint check-tools fmt-check vet tidy-check names sleeps vuln \
+	hooks install-betterleaks install-oras betterleaks-version allowlists allowlists-proof shared-list ci-form test-map secrets-staged secrets-history
 
 qa: check-tools fmt-check vet lint tidy-check names sleeps vuln allowlists allowlists-proof shared-list ci-form test-map tests stack
 
@@ -51,6 +57,13 @@ stack:
 # The module's Keycloak, started once.
 keycloak:
 	$(RUNNER) --keycloak -- $(GO_TEST) -tags keycloak ./keycloak
+
+# sbom-retention against GHCR (G-11), on the test package only .github/workflows/retention.yml writes. GH_TOKEN writes
+# and deletes its versions, GITHUB_ACTOR is the token's user; the login goes to the Docker config DOCKER_CONFIG names.
+ghcr: install-oras
+	@printf '%s' "$${GH_TOKEN:?GH_TOKEN must hold a token that writes the test package}" | \
+		"$(BINDIR)/oras" login ghcr.io -u "$${GITHUB_ACTOR:?GITHUB_ACTOR must name the token's user}" --password-stdin
+	go test -count=1 -timeout 5m -tags ghcr -run '^TestRetentionOnGHCR' ./cmd/sbom-retention
 
 # unit and keycloak on one stack, as make qa runs them.
 tests:
@@ -112,6 +125,12 @@ install-betterleaks:
 	@$(INSTALL_RELEASE) betterleaks "$(BINDIR)" \
 		https://github.com/betterleaks/betterleaks/releases/download/v$(BETTERLEAKS_VERSION)/betterleaks_$(BETTERLEAKS_VERSION)_$(BETTERLEAKS_ASSET_$(PLATFORM)).tar.gz \
 		"$(BETTERLEAKS_SHA256_$(PLATFORM))" betterleaks
+
+install-oras:
+	@$(call PINNED,$(ORAS_SHA256_$(PLATFORM)),oras)
+	@$(INSTALL_RELEASE) oras "$(BINDIR)" \
+		https://github.com/oras-project/oras/releases/download/v$(ORAS_VERSION)/oras_$(ORAS_VERSION)_$(subst -,_,$(PLATFORM)).tar.gz \
+		"$(ORAS_SHA256_$(PLATFORM))" oras
 
 # The pinned binary the secret scripts run, and its version check.
 export BETTERLEAKS = $(BINDIR)/betterleaks

@@ -9,6 +9,7 @@ go unit:
 go database: database
 go keycloak: keycloak
 go stack: stack
+go ghcr: ghcr
 files script: scripts/check-allowlists.sh
 files script: scripts/check-ci-form.sh
 ```
@@ -61,6 +62,7 @@ guarantee counts as built.
 | TestPlanOnlyNeverCallsTheDeleter | cmd/sbom-retention/retention_test.go | unit | — | G-11 |
 | TestListingWithoutRequiredFieldsStops | cmd/sbom-retention/retention_test.go | unit | — | G-11 |
 | TestListingReadsTagsAndNames | cmd/sbom-retention/retention_test.go | unit | — | — |
+| TestRetentionOnGHCRDeletesOnlyWhatNoKeptReleaseReaches | cmd/sbom-retention/ghcr_test.go | ghcr | — | G-11 |
 | TestDocExamples | cmd/test-map/doc_test.go | unit | — | — |
 | TestCheckPassesAMatchingMap | cmd/test-map/check_test.go | unit | — | — |
 | TestCheckFindings | cmd/test-map/check_test.go | unit | — | — |

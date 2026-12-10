@@ -1,0 +1,45 @@
+name: Retention
+
+# sbom-retention against GHCR (README, G-11; Makefile, ghcr). Not on pull requests: Dependabot's and forks' tokens
+# cannot write packages, and a job condition would skip the test. Not a required check.
+on:
+  push:
+    branches: [main, 'us-*']
+    paths:
+      - cmd/sbom-retention/**
+      - .github/workflows/retention.yml
+      - Makefile
+      - go.mod
+      - go.sum
+
+# The runs share one test package, so they take turns; none is cancelled.
+concurrency:
+  group: ghcr-retention
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  ghcr:
+    # The boundary is GHCR, not the runner: one platform is enough.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: make ghcr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Registry credentials live only in this job's own Docker config.
+          export DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+          (umask 077 && mkdir -p "$DOCKER_CONFIG")
+          make ghcr

@@ -261,6 +261,9 @@ first did not have deletes nothing: a warning, and the run ends with status 0. N
 commit that pushes, after that last list and before the deletes, a manifest byte for byte equal to a retiring one.
 Every line goes to standard output, prefixed `sbom:` or `retention:` (warnings `::warning::retention:`).
 
+Commons' `retention.yml` tests retention against GHCR itself, on a test package seeded with four releases, their
+SBOMs, a platform manifest two releases share and an orphan (`make ghcr`).
+
 **Exit status.** 0: every platform has an SBOM and retention finished. 1: a platform has no SBOM (the last line names
 it; rerun the job) or retention stopped; retention runs either way. 2: it could not start, so nothing was attached or
 deleted: a bad flag, a missing tool or `RUNNER_TEMP`, an index it cannot read, or one that breaks the platform rule.
