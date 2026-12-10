@@ -138,7 +138,9 @@ check_trivy() {
 
 # test/zap/allowlist.tsv: ID, rule, URL, expiry and reason, tab-separated. The URL is an anchored pattern of one https
 # host and a path of at least two segments, none of them . or .., optionally ending in /.*; it holds no quote, class,
-# group, alternation or other quantifier, so it cannot widen past that path.
+# group, alternation or other quantifier, so it cannot widen past that path. Rules 10021 (no nosniff) and 10038 (HTML
+# without a Content-Security-Policy) take no entry: the scan judges them High whatever ZAP's risk, and an entry would
+# drop the very instances it exists to catch.
 check_zap_list() {
 	awk -F '\t' -v today="$today" "$awk_dates"'
 	function url_ok(u,    path, n, i, segment) {
@@ -157,6 +159,7 @@ check_zap_list() {
 		if ($1 !~ /^ZAP-[0-9]+$/) problem(NR, id ": ID not ZAP-<number>")
 		else if (seen[$1]++) problem(NR, id ": duplicate ID")
 		if ($2 !~ /^[0-9]+$/) problem(NR, id ": rule not a ZAP rule number")
+		else if ($2 == "10021" || $2 == "10038") problem(NR, id ": rule " $2 " is always High in the scan; an always-High rule takes no exception")
 		if (!url_ok($3)) problem(NR, id ": URL not ^https://<host>/<segment>/<segment>[/.*]$ with each dot written \\. (no . or .. segment, no other regex)")
 		check_date(NR, id, $4)
 		if ($5 !~ /[^[:space:]]/) problem(NR, id ": blank reason")
