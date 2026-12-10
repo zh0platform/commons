@@ -28,4 +28,15 @@ func TestCheckNamesTheFieldThatCannotBuildAStack(t *testing.T) {
 			t.Errorf("Check(product with a bad %s) = %v, want an error naming %s", field, err, field)
 		}
 	}
+	// With the owner tag, the process ID and the suffix, a run name stays within one 63-character DNS label.
+	longest := valid
+	longest.Project = strings.Repeat("s", 37) + "-"
+	tooLong := longest
+	tooLong.Project = "s" + longest.Project
+	if err := longest.Check(); err != nil {
+		t.Errorf("Check(a 38-character Project) = %v, want nil", err)
+	}
+	if err := tooLong.Check(); err == nil || !strings.HasPrefix(err.Error(), "field Project") {
+		t.Errorf("Check(a 39-character Project) = %v, want an error naming Project", err)
+	}
 }

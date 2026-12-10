@@ -7,23 +7,31 @@
 // A product's runner exits 2 for its own usage error; Run answers 1 when the description, the start or a step before the
 // command fails, when a signal came before the command, or when the command could not start, otherwise the command's
 // status, raised to at least 1 when the removal fails. Each run removes its project and its folder on every exit it
-// makes itself; a run killed hard is named, with the commands that remove it, by the next start of the same product on
-// the same machine. A run never removes what another run started. One run per process.
+// makes itself; a run whose runner is killed hard is removed by its cleanup process, and one that is still left is
+// named, with the commands that remove it, by the next start of the same product on the same machine. A run never
+// removes what another run started. One run per process.
+//
+// The cleanup process is the runner's own binary started again with WITHDB_REAPER=<stage>:<run> (stages detach and
+// reap): withdb's package init runs the stage and exits, so a product's main never runs there, but every package init
+// before withdb's runs up to twice more per run; a runner's packages' inits do nothing that must happen once. The
+// runner arms it through a pipe that ends with the runner and every Docker call it started; at that end without the
+// runner's word that it removed the run itself, it removes the run. A stray stage variable changes nothing (exit 2).
 //
 // With P the product's Variables, Compose and the product's own Compose files read P+ADMIN_PASSWORD, P+SERVER_CERT,
 // P+SERVER_KEY, P+SERVER_SPKI (the server key's pin, as Chromium takes it), P+PG_HBA, P+ROOT (the product's Root) and,
 // with Keycloak, KEYCLOAK_REALMS. The command gets P+DB_HOST, P+DB_PORT, P+DB_CA, P+DB_ADMIN_PASSWORD and
-// P+DB_LOGIN_PASSWORD; with Keycloak, KEYCLOAK_TEST_URL and KEYCLOAK_TEST_CA; with the browser, P+DEVTOOLS (the host and
-// port of Chromium's DevTools, the service chrome, port 9222, whose command list a product's file may give as Chromium
-// flags); when the product gives Compose files, also
-// Compose's values, COMPOSE_PROJECT_NAME and COMPOSE_FILE. A product's own Compose file may give the postgres service's
+// P+DB_LOGIN_PASSWORD; with Keycloak, KEYCLOAK_TEST_URL and KEYCLOAK_TEST_CA; with the browser, P+DEVTOOLS (the address
+// and port of Chromium's DevTools, the service chrome, port 9222, whose command list a product's file may give as
+// Chromium flags); when the product gives Compose files, also Compose's values, COMPOSE_PROJECT_NAME and COMPOSE_FILE.
+// On the host the addresses are the loopback ports Docker published. A runner in a container (/.dockerenv) attaches
+// its container to the run's network, named after the run, once the services are healthy, and hands out names there:
+// postgres.<run> port 5432, https://idp.test.<run>:8443, chrome's IPv4 address on that network with port 9222, and
+// WITHDB_NETWORK=<run> for Address. A product's own Compose file may give the postgres service's
 // environment entry P+PG_FLAGS, which replaces the module's server flags (-c log_connections=receipt,setup_durations),
-// the last -c of a name winning. The server certificate names 127.0.0.1, ::1, host.docker.internal, postgres and
-// idp.test, the product's Names, and never localhost. Every process the runner starts gets the inherited
+// the last -c of a name winning. The server certificate names 127.0.0.1, ::1, postgres, idp.test and the product's
+// Names, each name also as <name>.<run>, and never localhost. Every process the runner starts gets the inherited
 // environment without the variables the product refuses, without every COMPOSE_* variable and without every name
-// above, so a shell that ran or exported another run's settings cannot point this run at that run's servers. With
-// PublishedHostVariable set (a command in a container beside the stack), every address handed to the command names
-// that host instead of the loopback (Published).
+// above, so a shell that ran or exported another run's settings cannot point this run at that run's servers.
 package withdb
 
 import (
@@ -36,6 +44,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -89,24 +98,57 @@ const (
 	// pipeWait is how long a Docker call's output pipes stay open after the call ended: the Compose plugin, a child
 	// of docker, can hold them, and no other bound ends it. The output read before it is kept.
 	pipeWait = 2 * time.Second
+	// maxProject keeps a run's name one 63-character DNS label: the owner tag and '-' (9), the process ID (Linux's
+	// limit has 7 digits) and '-' (8), and the suffix (8) follow the Project.
+	maxProject = 38
 )
 
-// PublishedHostVariable names the host at which a process in a container beside the stack reaches the stack's
-// published ports, such as host.docker.internal on Docker Desktop. Unset, a process reaches them at the loopback address
-// Docker published them on.
-const PublishedHostVariable = "WITHDB_PUBLISHED_HOST"
+// The runner's own variables, which no product prefixes: the run's network, on the command of a runner in a container,
+// and a cleanup stage with its run's name (reaper.go), on the cleanup process only.
+const (
+	networkVariable = "WITHDB_NETWORK"
+	reaperVariable  = "WITHDB_REAPER"
+)
 
-// Published is the address at which this process reaches a port Docker published, given as host:port (the answer of
-// `docker compose port`): the host PublishedHostVariable names, when it is set, with the same port. The runner hands
-// the command its addresses through it; a product's own code that reads a published port uses it too. An address it
-// cannot read stays as it is, so the dial that follows names it.
-func Published(address string) string {
-	host := os.Getenv(PublishedHostVariable)
-	_, port, err := net.SplitHostPort(address)
-	if host == "" || err != nil {
-		return address
+// Address is where this process reaches a service of the run's stack at its container port: by name on the run's
+// network when its runner is in a container (it hands the command WITHDB_NETWORK), otherwise published, the answer of
+// `docker compose port`. It checks nothing: a wrong service shows in the dial that follows.
+func Address(service, port, published string) string {
+	if network := os.Getenv(networkVariable); network != "" {
+		return net.JoinHostPort(service+"."+network, port)
 	}
-	return net.JoinHostPort(host, port)
+	return published
+}
+
+// hostnameRoot is the root Docker mounts at a container's /etc/hostname: a file in the container's own folder, named
+// by its id.
+var hostnameRoot = regexp.MustCompile(`/([0-9a-f]{64})/hostname$`)
+
+// ownContainer is the id of the container the runner runs in: empty on the host, where there is no /.dockerenv.
+func ownContainer() (string, error) {
+	if _, err := os.Stat("/.dockerenv"); err != nil {
+		return "", nil
+	}
+	mounts, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return "", err
+	}
+	return containerID(string(mounts))
+}
+
+// containerID is the id of the container whose mount table mountinfo is (/proc/self/mountinfo): the root of the mount
+// at /etc/hostname, never another mount that names an id.
+func containerID(mountinfo string) (string, error) {
+	for line := range strings.Lines(mountinfo) {
+		// The fields are the mount's id, its parent's, the device, the root and the mount point.
+		fields := strings.Fields(line)
+		if len(fields) > 4 && fields[4] == "/etc/hostname" {
+			if found := hostnameRoot.FindStringSubmatch(fields[3]); found != nil {
+				return found[1], nil
+			}
+		}
+	}
+	return "", errors.New("no container id: /etc/hostname is not mounted from a Docker container's folder")
 }
 
 //go:embed compose.postgres.yaml compose.keycloak.yaml compose.chrome.yaml
@@ -117,10 +159,13 @@ type stack struct {
 	product    Product
 	name       string
 	folder     string
-	files      []string // absolute, in order
-	base       []string // the inherited environment every process the runner starts gets
-	composeEnv []string // the run's values for Compose and the product's files
-	commandEnv []string // the run's values for the command
+	container  string    // the runner's container's id; empty on the host
+	live       *os.File  // the write end of the cleanup process's liveness pipe, which every Docker call gets
+	output     io.Writer // where Docker calls and the services' logs print: standard error; nil, nowhere
+	files      []string  // absolute, in order
+	base       []string  // the inherited environment every process the runner starts gets
+	composeEnv []string  // the run's values for Compose and the product's files
+	commandEnv []string  // the run's values for the command
 
 	signals chan os.Signal
 	stop    context.Context    // ended by a signal that came before the command
@@ -155,6 +200,8 @@ func (p Product) Check() error {
 	switch {
 	case !projectForm.MatchString(p.Project):
 		return fmt.Errorf("field Project %q: a lowercase letter, then lowercase letters, digits and '-', ending in '-'", p.Project)
+	case len(p.Project) > maxProject:
+		return fmt.Errorf("field Project %q: at most %d characters, so a run's name stays one DNS label", p.Project, maxProject)
 	case slices.ContainsFunc(p.Names, isLocalhost):
 		return errors.New(`field Names: "localhost" stays off the certificate, so dialling it is the wrong-name case`)
 	case !filepath.IsAbs(p.Root):
@@ -212,26 +259,41 @@ func startStack(p Product) (*stack, error) {
 	if err := p.Check(); err != nil {
 		return nil, fmt.Errorf("setup failed: checking the description: %w", err)
 	}
-	s := &stack{product: p, name: owner(p) + strconv.Itoa(os.Getpid()) + "-" + strings.ToLower(rand.Text()[:8])}
-	s.folder = filepath.Join(os.TempDir(), s.name)
+	container, err := ownContainer()
+	if err != nil {
+		return nil, fmt.Errorf("setup failed: reading the runner's container: %w", err)
+	}
+	s := &stack{product: p, name: owner(p) + strconv.Itoa(os.Getpid()) + "-" + strings.ToLower(rand.Text()[:8]), container: container}
+	temp, err := filepath.Abs(os.TempDir()) // the cleanup process takes it as an absolute, clean folder
+	if err != nil {
+		return nil, fmt.Errorf("setup failed: %w", err)
+	}
+	s.folder, s.output = filepath.Join(temp, s.name), os.Stderr
 	s.base = inherited(p)
 	s.stop, s.stopNow = context.WithCancel(context.Background())
 	s.signals = make(chan os.Signal, 1)
 	signal.Notify(s.signals, os.Interrupt, syscall.SIGTERM)
 	go s.watch()
-	reportLeftovers(s.stop, p, s.base)
+	reportLeftovers(s.stop, p, s.base, s.container)
+	// A stop that came while the cleanup process started ends the run with nothing made.
+	if err := s.startCleanup(); err != nil || s.stop.Err() != nil {
+		err = s.setupError("starting the cleanup process", callBound, err)
+		s.finish()
+		return nil, err
+	}
 	// The folder is this run's only once it made it: a failure here leaves nothing to remove, and nothing is removed.
 	if err := os.Mkdir(s.folder, 0o700); err != nil {
-		s.stopSignals()
+		s.finish()
 		return nil, fmt.Errorf("setup failed: %w", err)
 	}
-	// It already catches INT and TERM and now owns its folder: a test that stops a run during setup waits for this line.
+	// It already catches INT and TERM, has its cleanup process and owns its folder: a test that stops a run during setup
+	// waits for this line.
 	_, _ = fmt.Fprintf(os.Stderr, "withdb: setting up %s in %s\n", s.name, s.folder)
 	if err := s.start(); err != nil {
 		if removeErr := s.remove(!p.Quiet); removeErr != nil {
 			err = errors.Join(err, removeErr)
 		}
-		s.stopSignals()
+		s.finish()
 		return nil, err
 	}
 	return s, nil
@@ -252,7 +314,17 @@ func (s *stack) start() error {
 	if _, err := s.compose(ctx, up...); err != nil {
 		return s.setupError("bringing up", startBound, err)
 	}
-	host, port, err := s.published(postgresService, postgresPort)
+	if s.container != "" {
+		// Docker refuses a container on the host network, and one whose product file renamed the default network finds
+		// no network of the run's name: either fails the start with Docker's message.
+		ctx, cancel := context.WithTimeout(s.stop, callBound)
+		defer cancel()
+		if _, err := s.docker(ctx, "network", "connect", s.name, s.container); err != nil {
+			return s.setupError("attaching to the run's network", callBound, err)
+		}
+		s.commandEnv = append(s.commandEnv, network.in(s.product)+"="+s.name)
+	}
+	host, port, err := s.address(postgresService, postgresService, postgresPort)
 	if err != nil {
 		return s.setupError("reading a port", callBound, err)
 	}
@@ -263,9 +335,9 @@ func (s *stack) start() error {
 	if err := testdb.Provision(provisionCtx, s.product.Product, server); err != nil {
 		return s.setupError("provisioning", provisionBound, err)
 	}
-	s.commandEnv = s.product.ServerEnviron(server)
+	s.commandEnv = append(s.commandEnv, s.product.ServerEnviron(server)...)
 	if s.product.Realms != "" {
-		host, port, err := s.published(keycloakService, keycloakPort)
+		host, port, err := s.address(keycloakService, keycloakAlias, keycloakPort)
 		if err != nil {
 			return s.setupError("reading a port", callBound, err)
 		}
@@ -278,9 +350,19 @@ func (s *stack) start() error {
 		s.commandEnv = append(s.commandEnv, keycloakURL.in(s.product)+"="+address, keycloakCA.in(s.product)+"="+server.CA)
 	}
 	if s.product.Browser {
-		host, port, err := s.published(chromeService, chromePort)
+		host, port, err := s.address(chromeService, chromeService, chromePort)
 		if err != nil {
 			return s.setupError("reading a port", callBound, err)
+		}
+		if s.container != "" {
+			// DevTools refuses a Host header that is neither an IP address nor localhost; socat listens on IPv4 only.
+			ctx, cancel := context.WithTimeout(s.stop, callBound)
+			defer cancel()
+			found, err := net.DefaultResolver.LookupIP(ctx, "ip4", host)
+			if err != nil {
+				return s.setupError("looking up chrome's address", callBound, err)
+			}
+			host = found[0].String()
 		}
 		s.commandEnv = append(s.commandEnv, devTools.in(s.product)+"="+net.JoinHostPort(host, port))
 	}
@@ -301,7 +383,8 @@ func (s *stack) setupError(step string, bound time.Duration, err error) error {
 	switch {
 	case s.stop.Err() != nil:
 		return errStopped
-	case errors.Is(err, context.DeadlineExceeded):
+	// A pipe's read deadline (the cleanup process's ready byte) is the step's bound too.
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded):
 		return fmt.Errorf("setup failed: %s: no answer within %v: %w", step, bound, err)
 	}
 	return fmt.Errorf("setup failed: %s: %w", step, err)
@@ -316,7 +399,11 @@ func (s *stack) writeFiles() (testdb.Server, error) {
 	if err != nil {
 		return testdb.Server{}, err
 	}
-	certPEM, keyPEM, err := authority.ServerCertificate(append([]string{postgresService, keycloakAlias}, p.Names...)...)
+	var names []string
+	for _, name := range append([]string{postgresService, keycloakAlias}, p.Names...) {
+		names = append(names, name, name+"."+s.name)
+	}
+	certPEM, keyPEM, err := authority.ServerCertificate(names...)
 	if err != nil {
 		return testdb.Server{}, err
 	}
@@ -334,15 +421,15 @@ func (s *stack) writeFiles() (testdb.Server, error) {
 	} {
 		s.composeEnv = append(s.composeEnv, value.variable.in(p)+"="+value.value)
 	}
-	names := []string{"compose.postgres.yaml"}
+	files := []string{"compose.postgres.yaml"}
 	if p.Realms != "" {
-		names = append(names, "compose.keycloak.yaml")
+		files = append(files, "compose.keycloak.yaml")
 		s.composeEnv = append(s.composeEnv, realms.in(p)+"="+p.Realms)
 	}
 	if p.Browser {
-		names = append(names, "compose.chrome.yaml")
+		files = append(files, "compose.chrome.yaml")
 	}
-	for _, name := range names {
+	for _, name := range files {
 		content, err := embedded.ReadFile(name)
 		if err != nil {
 			return testdb.Server{}, err
@@ -376,7 +463,9 @@ const (
 	devTools // the command's: the address of Chromium's DevTools
 	keycloakURL
 	keycloakCA
-	realms // Compose's: the realm folder
+	realms  // Compose's: the realm folder
+	network // the command's: the run's network, for Address
+	reaper  // the cleanup process's: its stage and run
 	runnerVariableCount
 )
 
@@ -395,6 +484,8 @@ var runnerVariables = [runnerVariableCount]struct {
 	keycloakURL:   {keycloak.URLVariable, false},
 	keycloakCA:    {keycloak.CAVariable, false},
 	realms:        {"KEYCLOAK_REALMS", false},
+	network:       {networkVariable, false},
+	reaper:        {reaperVariable, false},
 }
 
 // in is the variable's name for a product.
@@ -446,15 +537,19 @@ func publicKeyPin(certPEM string) (string, error) {
 	return base64.StdEncoding.EncodeToString(sum[:]), nil
 }
 
-// published is the host and port at which this process reaches a service's container port (Published).
-func (s *stack) published(service, port string) (string, string, error) {
+// address is the host and port at which the runner and the command reach a service's container port: its name on the
+// run's network for a runner in a container, otherwise the loopback port Docker published.
+func (s *stack) address(service, name, port string) (string, string, error) {
+	if s.container != "" {
+		return name + "." + s.name, port, nil
+	}
 	ctx, cancel := context.WithTimeout(s.stop, callBound)
 	defer cancel()
 	answer, err := s.compose(ctx, "port", service, port)
 	if err != nil {
 		return "", "", fmt.Errorf("compose port %s: %w", service, err)
 	}
-	host, published, err := net.SplitHostPort(Published(strings.TrimSpace(string(answer))))
+	host, published, err := net.SplitHostPort(strings.TrimSpace(string(answer)))
 	if err != nil {
 		return "", "", fmt.Errorf("compose port %s answered %q", service, answer)
 	}
@@ -499,7 +594,7 @@ func (s *stack) run(command []string) (int, error) {
 // It answers an error naming the project and the commands that remove it when the removal fails.
 func (s *stack) close() error {
 	err := s.remove(!s.passed && !s.product.Quiet)
-	s.stopSignals()
+	s.finish()
 	return err
 }
 
@@ -511,18 +606,22 @@ func (s *stack) remove(withLogs bool) error {
 		logsCtx, cancelLogs := context.WithTimeout(ctx, callBound)
 		logs, _ := s.compose(logsCtx, "logs", "--no-color")
 		cancelLogs()
-		_, _ = os.Stderr.Write(logs)
+		_, _ = s.output.Write(logs)
 	}
 	// The folder goes only once the project is gone: it is what the next start finds a leftover by. Every step runs,
-	// so a failed kill still leaves down to remove what it can.
+	// so a failed kill still leaves down to remove what it can. The removal passes only once Docker answers that no
+	// network of the run's name is left: down leaves one a container is still attached to and exits 0.
 	var failed error
-	for _, step := range removeSteps {
-		if _, err := s.compose(ctx, step...); err != nil {
+	for _, args := range removalCommands(s.name, s.container) {
+		if _, err := s.docker(ctx, args...); err != nil && args[0] != "network" {
 			failed = errors.Join(failed, err)
 		}
 	}
+	if failed == nil {
+		failed = s.networkGone(ctx)
+	}
 	if failed != nil {
-		return fmt.Errorf("removing %s failed: %w; remove it with: %s", s.name, failed, removal(s.name, s.folder))
+		return fmt.Errorf("removing %s failed: %w; remove it with: %s", s.name, failed, removal(s.name, s.folder, s.container))
 	}
 	if err := os.RemoveAll(s.folder); err != nil {
 		return fmt.Errorf("removing the folder of %s failed: %w; remove it with: rm -rf %s", s.name, err, quoted(s.folder))
@@ -530,26 +629,45 @@ func (s *stack) remove(withLogs bool) error {
 	return nil
 }
 
-// removal is the commands that remove a run's project, which need no Compose file, and its folder by hand.
-func removal(name, folder string) string {
-	return projectRemoval(name) + " && rm -rf " + quoted(folder)
+// networkGone answers nil only when Docker lists no network of the run's name.
+func (s *stack) networkGone(ctx context.Context) error {
+	listed, err := s.docker(ctx, "network", "ls", "--filter", "name="+s.name, "--format", "{{.Name}}")
+	if err != nil {
+		return fmt.Errorf("listing the run's network: %w", err)
+	}
+	if slices.Contains(strings.Fields(string(listed)), s.name) {
+		return fmt.Errorf("the network %s is still there", s.name)
+	}
+	return nil
 }
 
-// projectRemoval is the command that removes a run's project by its name.
-func projectRemoval(name string) string {
-	commands := make([]string, len(removeSteps))
-	for i, step := range removeSteps {
-		commands[i] = "docker compose -p " + name + " " + strings.Join(step, " ")
+// removal is the commands that remove a run's project, which need no Compose file, and its folder by hand.
+func removal(name, folder, container string) string {
+	return projectRemoval(name, container) + " && rm -rf " + quoted(folder)
+}
+
+// projectRemoval is the commands that remove a run's project by its name, joined so that a network already gone stops
+// nothing.
+func projectRemoval(name, container string) string {
+	var commands []string
+	for _, args := range removalCommands(name, container) {
+		commands = append(commands, "docker "+strings.Join(args, " "))
 	}
 	return strings.Join(commands, "; ")
 }
 
-// removeSteps remove a project: kill ends every container, a one-off one (compose run) included, which down leaves
-// running with the network and volumes it holds; down then removes the project with its volumes, orphans and the
-// images Compose built for it.
-var removeSteps = [][]string{
-	{"kill", "--remove-orphans"},
-	{"down", "--volumes", "--remove-orphans", "--rmi", "local"},
+// removalCommands are the Docker calls that remove a run's project, which need no Compose file: for a runner in a
+// container, the disconnect of that container first, whose failure (a network already gone) is none; then kill,
+// which ends every container, a one-off one (compose run) included, which down leaves running with the network and
+// volumes it holds; then down, with the project's volumes, orphans and the images Compose built for it.
+func removalCommands(name, container string) [][]string {
+	var commands [][]string
+	if container != "" {
+		commands = append(commands, []string{"network", "disconnect", "--force", name, container})
+	}
+	return append(commands,
+		[]string{"compose", "-p", name, "kill", "--remove-orphans"},
+		[]string{"compose", "-p", name, "down", "--volumes", "--remove-orphans", "--rmi", "local"})
 }
 
 // quoted is a path as one shell word.
@@ -575,10 +693,18 @@ func output(cmd *exec.Cmd) ([]byte, error) {
 	return out, err
 }
 
-// compose runs one Compose command on the project, from the product's root, in the run's Compose environment.
+// compose runs one Compose command on the project.
 func (s *stack) compose(ctx context.Context, args ...string) ([]byte, error) {
-	cmd := command(ctx, "docker", append([]string{"compose", "--project-name", s.name}, args...)...)
-	cmd.Dir, cmd.Env, cmd.Stderr = s.product.Root, slices.Concat(s.base, s.composeEnv), os.Stderr
+	return s.docker(ctx, append([]string{"compose", "--project-name", s.name}, args...)...)
+}
+
+// docker runs one Docker command from the product's root, in the run's Compose environment.
+func (s *stack) docker(ctx context.Context, args ...string) ([]byte, error) {
+	cmd := command(ctx, "docker", args...)
+	if s.live != nil {
+		cmd.ExtraFiles = []*os.File{s.live} // the cleanup process waits for every Docker call the runner started
+	}
+	cmd.Dir, cmd.Env, cmd.Stderr = s.product.Root, slices.Concat(s.base, s.composeEnv), s.output
 	answer, err := output(cmd)
 	if err != nil && ctx.Err() != nil {
 		// A process the context killed reports only "signal: killed": the context says why.
@@ -601,7 +727,10 @@ func (s *stack) watch() {
 	}
 }
 
-func (s *stack) stopSignals() {
+// finish ends the run's own part: it tells the cleanup process the removal ran (release), stops catching signals and
+// ends the Compose call in progress.
+func (s *stack) finish() {
+	s.release()
 	signal.Stop(s.signals)
 	close(s.signals)
 	s.stopNow()

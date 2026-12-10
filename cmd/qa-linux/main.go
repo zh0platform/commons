@@ -5,10 +5,8 @@
 //
 // The image must be pinned by digest and carry the Go minor version of go.mod's go line. The command adds the Docker
 // CLI (Dockerfile) and runs qa with the host's Docker socket, so withdb's and Compose's services start beside the qa
-// container, and a repository's own images build through the same socket. A test reaches a service at the host
-// withdb.PublishedHostVariable names, host.docker.internal (Docker Desktop's name for the host), never at the loopback:
-// withdb hands its addresses over that way, and a product's code that reads a published port itself uses
-// withdb.Published. Paths stay the host's: the checkout, its Git folder, the run's temporary folder (TMPDIR), the
+// container, and a repository's own images build through the same socket. A withdb runner in the qa container attaches
+// it to its run's network and hands out its services' addresses by name there (withdb.Address). Paths stay the host's: the checkout, its Git folder, the run's temporary folder (TMPDIR), the
 // workspace file GOWORK names and its modules are mounted where they are on the host, so a bind mount in a Compose file
 // names a path the Docker host has. The host's Go module and build caches and its user cache folder (XDG_CACHE_HOME,
 // otherwise ~/.cache) are mounted the same way; the repository's bin/ is bin/linux-arm64/ inside, so the host's tools
@@ -36,15 +34,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"github.com/zh0platform/commons/withdb"
 )
 
-const (
-	platform = "linux/arm64"
-	// publishedHost is where a container on Docker Desktop reaches ports published on the host's loopback.
-	publishedHost = "host.docker.internal"
-)
+const platform = "linux/arm64"
 
 var qaCommand = []string{"make", "qa"}
 
@@ -199,7 +191,7 @@ func dockerRun(root, temp, imageID, work string, modules []string) ([]string, er
 	}
 	same := []string{root, gitDir, temp, modCache, buildCache, userCache}
 	env := []string{"TMPDIR=" + temp, "GOMODCACHE=" + modCache, "GOCACHE=" + buildCache, "XDG_CACHE_HOME=" + userCache,
-		withdb.PublishedHostVariable + "=" + publishedHost, "TINI_KILL_PROCESS_GROUP=1",
+		"TINI_KILL_PROCESS_GROUP=1",
 		// The checkout belongs to the host's user, the container runs as root: Git would refuse it as dubious.
 		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=safe.directory", "GIT_CONFIG_VALUE_0=*"}
 	if len(modules) > 0 {
