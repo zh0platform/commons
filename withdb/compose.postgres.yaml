@@ -3,7 +3,7 @@
 # the product's variable prefix when the runner writes this file.
 services:
   postgres:
-    image: postgres:18.7-trixie@sha256:e754b839f447639b7004895f4d8a4bfcb4e9dbe3a1bc035f27f646562a16fd61
+    image: postgres:19.0-trixie@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
     environment:
       POSTGRES_PASSWORD: ${WITHDB_ADMIN_PASSWORD:?}
       WITHDB_SERVER_CERT: ${WITHDB_SERVER_CERT:?}
