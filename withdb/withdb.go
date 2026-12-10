@@ -264,16 +264,22 @@ func startStack(p Product) (*stack, error) {
 		return nil, fmt.Errorf("setup failed: reading the runner's container: %w", err)
 	}
 	s := &stack{product: p, name: owner(p) + strconv.Itoa(os.Getpid()) + "-" + strings.ToLower(rand.Text()[:8]), container: container}
-	s.folder, s.output = filepath.Join(os.TempDir(), s.name), os.Stderr
+	temp, err := filepath.Abs(os.TempDir()) // the cleanup process takes it as an absolute, clean folder
+	if err != nil {
+		return nil, fmt.Errorf("setup failed: %w", err)
+	}
+	s.folder, s.output = filepath.Join(temp, s.name), os.Stderr
 	s.base = inherited(p)
 	s.stop, s.stopNow = context.WithCancel(context.Background())
 	s.signals = make(chan os.Signal, 1)
 	signal.Notify(s.signals, os.Interrupt, syscall.SIGTERM)
 	go s.watch()
 	reportLeftovers(s.stop, p, s.base, s.container)
-	if err := s.startCleanup(); err != nil {
+	// A stop that came while the cleanup process started ends the run with nothing made.
+	if err := s.startCleanup(); err != nil || s.stop.Err() != nil {
+		err = s.setupError("starting the cleanup process", callBound, err)
 		s.finish()
-		return nil, s.setupError("starting the cleanup process", callBound, err)
+		return nil, err
 	}
 	// The folder is this run's only once it made it: a failure here leaves nothing to remove, and nothing is removed.
 	if err := os.Mkdir(s.folder, 0o700); err != nil {

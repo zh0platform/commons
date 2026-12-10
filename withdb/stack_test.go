@@ -33,7 +33,8 @@ var prefix = selftest.Product("/").Project
 
 // The runner as a real process, killed and stopped at each boundary it promises cleanup for, while a second run of
 // its own keeps running beside it: each case leaves neither its Compose project nor its folder, and the second run is
-// untouched. A hard kill leaves both, and the next start names them with the commands that remove them.
+// untouched. A hard kill leaves nothing once the run's cleanup process ended; a removal that fails keeps both, and the
+// next start names them with the commands that remove them.
 func TestRunnerRemovesWhatItStartedAndNothingElse(t *testing.T) {
 	runner := buildRunner(t, t.TempDir())
 	temp := t.TempDir() // every run's folder lives here, so the test sees exactly its own
@@ -44,8 +45,8 @@ func TestRunnerRemovesWhatItStartedAndNothingElse(t *testing.T) {
 	t.Run("each boundary", func(t *testing.T) { // returns once its parallel cases ended
 		cases(t, runner, temp)
 	})
-	if !listed(t, beside.project(t)) {
-		t.Errorf("the run beside, %s, is gone", beside.project(t))
+	if !slices.Contains(docker(t, "compose", "ls", "--quiet"), beside.project(t)) { // running, not only listed
+		t.Errorf("the run beside, %s, is not running", beside.project(t))
 	}
 	beside.signal(t, syscall.SIGTERM)
 	_ = beside.wait(t)
@@ -184,8 +185,8 @@ func cases(t *testing.T, runner, temp string) {
 		t.Run("failed removal: "+step, func(t *testing.T) {
 			t.Parallel()
 			r := start(t, runner, temp, []string{failing(t, step)}, "--", "true")
-			status := r.wait(t)
 			r.removeAfter(t)
+			status := r.wait(t)
 			if status != 1 || r.folder() == "" || !strings.Contains(r.output(), "remove it with: ") || !strings.Contains(r.output(), "docker compose -p "+r.project(t)) {
 				t.Errorf("a failed %s: exit %d, folder %q, want 1, the folder kept and its removal named:\n%s", step, status, r.folder(), r.output())
 			}
@@ -202,39 +203,39 @@ func cases(t *testing.T, runner, temp string) {
 		r := start(t, runner, temp, nil, "--compose", statementLog, "--", "sh", "-c", `docker run --detach `+
 			`--name "$COMPOSE_PROJECT_NAME-holder" --network "$COMPOSE_PROJECT_NAME" --memory 64m --entrypoint sleep `+
 			postgresImage(t)+` infinity`)
-		status := r.wait(t)
-		found := setUp.FindStringSubmatch(r.output())
-		if found == nil {
-			t.Fatalf("the run did not set up:\n%s", r.output())
-		}
-		project := found[1]
-		t.Cleanup(func() {
-			_ = exec.Command("docker", "rm", "--force", project+"-holder").Run() // first: it holds the network
-			if removeRun(t, project) {
-				_ = os.RemoveAll(found[2])
+		r.removeAfter(t)
+		t.Cleanup(func() { // before the removal: the holder holds the network
+			if found := setUp.FindStringSubmatch(r.output()); found != nil {
+				_ = exec.Command("docker", "rm", "--force", found[1]+"-holder").Run()
 			}
 		})
+		status := r.wait(t)
+		project := r.project(t)
 		if status != 1 || r.folder() == "" || !strings.Contains(r.output(), "the network "+project+" is still there") {
 			t.Errorf("a held network: exit %d, folder %q, want 1, the folder kept and the network named:\n%s", status, r.folder(), r.output())
 		}
 	})
 
-	// A runner killed hard at each point it promises cleanup for leaves nothing once its cleanup process ended: the
-	// setup line (its services still coming up), the command, and its own removal, held after kill until the runner is
-	// dead. The command's standard error goes elsewhere, so the runner's ends only with the runner, its Docker calls and
-	// its cleanup process (G-1).
-	hold := t.TempDir()
-	for _, point := range []string{"setup", "command", "removal"} {
+	// A runner killed hard at each point it promises cleanup for leaves nothing once its cleanup process ended: its
+	// Compose up, held until the runner is dead and then let run on; the command; and its own removal, held after kill
+	// until the runner is dead. The command's standard error goes elsewhere, so the runner's ends only with the runner,
+	// its Docker calls and its cleanup process (G-1).
+	for _, point := range []string{"up", "command", "removal"} {
 		t.Run("hard kill at the "+point, func(t *testing.T) {
 			t.Parallel()
+			hold := t.TempDir()
 			var inherited []string
-			if point == "removal" {
-				inherited = []string{holding(t, hold)}
+			switch point {
+			case "up":
+				inherited = []string{holding(t, hold, "up", ":")}
+			case "removal":
+				inherited = []string{holding(t, hold, "down", "exit 1")}
 			}
 			r := startSettling(t, runner, temp, inherited, "--", "sh", "-c", "exec 2>/dev/null; echo ready; exec sleep 600")
+			r.removeAfter(t)
 			switch point {
-			case "setup":
-				r.waitForSetup(t)
+			case "up":
+				r.readFIFO(t, filepath.Join(hold, "held"))
 			case "command":
 				r.waitFor(t, "ready")
 			case "removal":
@@ -243,9 +244,8 @@ func cases(t *testing.T, runner, temp string) {
 				r.readFIFO(t, filepath.Join(hold, "held"))
 			}
 			project := r.project(t)
-			r.removeAfter(t)
 			r.signal(t, syscall.SIGKILL)
-			if point == "removal" {
+			if point != "command" {
 				r.readFIFO(t, filepath.Join(hold, "release"))
 			}
 			r.settle(t)
@@ -261,17 +261,23 @@ func cases(t *testing.T, runner, temp string) {
 	t.Run("kept leftover", func(t *testing.T) {
 		t.Parallel()
 		killed := startSettling(t, runner, temp, []string{failing(t, "down")}, "--", "sh", "-c", "exec 2>/dev/null; echo ready; exec sleep 600")
+		killed.removeAfter(t)
 		killed.waitFor(t, "ready")
 		project, folder := killed.project(t), killed.folder()
-		killed.removeAfter(t)
 		killed.signal(t, syscall.SIGKILL)
 		killed.settle(t)
 		if !strings.Contains(killed.output(), "withdb: removing "+project+" failed") || !listed(t, project) {
 			t.Fatalf("the cleanup process's failed removal is not named, or removed the project:\n%s", killed.output())
 		}
-		next := start(t, runner, temp, nil, "--", "true")
+		// The next run ends normally: its cleanup process, told so, ends without acting (G-2).
+		next := startSettling(t, runner, temp, nil, "--", "true")
+		next.removeAfter(t)
 		if status := next.wait(t); status != 0 {
 			t.Fatalf("the next run: exit %d:\n%s", status, next.output())
+		}
+		next.settle(t)
+		if strings.Contains(next.output(), "withdb: removed ") {
+			t.Errorf("the cleanup process of a run that ended normally removed it:\n%s", next.output())
 		}
 		want := project + " is left from a run that ended without its cleanup; remove it with: "
 		if !strings.Contains(next.output(), want) || !strings.Contains(next.output(), "docker compose -p "+project) ||
@@ -436,7 +442,9 @@ func launch(t *testing.T, runner, temp string, inherited []string, settling bool
 		t.Fatal(err)
 	}
 	_ = writer.Close()
-	if settling {
+	if !settling {
+		close(r.settled) // nothing to wait for
+	} else {
 		_ = stderrEnd.Close()
 		go func() {
 			_, _ = io.Copy(&lockedWriter{r: r}, stderr)
@@ -612,12 +620,22 @@ func (r *run) wait(t *testing.T) int {
 	}
 }
 
-// removeAfter removes the run's project and folder, left behind on purpose or by a regression, when the test ends; a
-// failed removal fails the test and keeps the folder, which names the project.
+// removeAfter removes the run's project and folder, left behind on purpose or by a regression, when the test ends,
+// whether or not the test got past its waits: it kills the runner, lets its cleanup process end, and removes the run
+// its setup line named, if any. A failed removal fails the test and keeps the folder, which names the project.
 func (r *run) removeAfter(t *testing.T) {
-	folder := r.folder()
 	t.Cleanup(func() {
-		if !removeRun(t, filepath.Base(folder)) {
+		_ = syscall.Kill(-r.cmd.Process.Pid, syscall.SIGKILL)
+		select {
+		case <-r.settled:
+		case <-time.After(runBound):
+		}
+		found := setUp.FindStringSubmatch(r.output())
+		if found == nil {
+			return
+		}
+		folder := found[2]
+		if !removeRun(t, found[1]) {
 			return
 		}
 		if err := os.RemoveAll(folder); err != nil {
@@ -657,12 +675,13 @@ func failing(t *testing.T, step string) string {
 	return standIn(t, step, "echo '"+step+" refused' >&2; exit 1")
 }
 
-// holding is a PATH whose docker holds the first Compose down in it: it writes the FIFO held, then reads the FIFO
-// release, then fails; every other call, and every later down, passes to the real one.
-func holding(t *testing.T, gates string) string {
+// holding is a PATH whose docker holds the first Compose call of step in it: it writes the FIFO held, then the FIFO
+// release, then runs then (":" goes on to the real docker); every other call, and every later one of step,
+// passes to the real one.
+func holding(t *testing.T, gates, step, then string) string {
 	fifos(t, gates, "held", "release")
-	return standIn(t, "down", "if mkdir '"+filepath.Join(gates, "once")+"' 2>/dev/null; then echo held >'"+
-		filepath.Join(gates, "held")+"'; echo >'"+filepath.Join(gates, "release")+"'; exit 1; fi")
+	return standIn(t, step, "if mkdir '"+filepath.Join(gates, "once")+"' 2>/dev/null; then echo held >'"+
+		filepath.Join(gates, "held")+"'; echo >'"+filepath.Join(gates, "release")+"'; "+then+"; fi")
 }
 
 // standIn is a PATH whose docker runs body for a call that names step and passes every call on to the real docker.
@@ -673,8 +692,7 @@ func standIn(t *testing.T, step, body string) string {
 		t.Fatal(err)
 	}
 	folder := t.TempDir()
-	// test-policy: the real docker cannot be made to fail or hold one removal step on demand; this stand-in does it
-	// for that step only.
+	// The real docker cannot be made to fail or hold one step on demand; this stand-in does it for that step only.
 	script := "#!/bin/sh\ncase \" $* \" in *\" " + step + " \"*) " + body + ";; esac\nexec '" + dockerPath + "' \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(folder, "docker"), []byte(script), 0o500); err != nil {
 		t.Fatal(err)

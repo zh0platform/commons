@@ -140,10 +140,11 @@ always test that version. A product's `go.mod` moves only to tags.
 **A product's CI and its Linux check before a push** need nothing for commons: no `GOPRIVATE`, no token. The module
 comes through proxy.golang.org and is verified by sum.golang.org with Go's default settings.
 
-**Leftovers of killed runs.** A run killed hard (SIGKILL, a cancelled CI job) leaves its project and folder; the next
-start of the same product on the same machine prints, for each, a line with the commands that remove it, such as
-`docker compose -p <project> kill --remove-orphans; docker compose -p <project> down --volumes --remove-orphans --rmi
-local && rm -rf '<folder>'`. Nothing is removed automatically.
+**Leftovers of killed runs.** A run killed hard (SIGKILL, a cancelled CI job) is removed by its cleanup process (G-1).
+What that removal could not remove, or a run whose cleanup process was killed too, stays; the next start of the same
+product on the same machine prints, for each, a line with the commands that remove it, such as `docker compose -p
+<project> kill --remove-orphans; docker compose -p <project> down --volumes --remove-orphans --rmi local && rm -rf
+'<folder>'`. The next start removes none of them.
 
 ## Releases
 

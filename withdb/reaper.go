@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // maxRunName is one DNS label, which a run's name, its network's, stays within (maxProject).
@@ -58,21 +59,40 @@ func init() { //nolint:gochecknoinits // a stage must run before the product's m
 	}
 }
 
+// readyFile is the cleanup stages' descriptor 3: the ready pipe back to the runner. Standard output is not used, as a
+// package init that runs before withdb's may print there.
+var readyFile = os.NewFile(3, "ready")
+
 // cleanupStage runs the stage WITHDB_REAPER names, detach or reap, and answers its exit status: 2, with nothing done,
-// for anything else.
+// for anything else, and for inputs that do not validate.
 func cleanupStage(value string) int {
 	stage, name, _ := strings.Cut(value, ":")
-	switch stage {
-	case "detach":
-		return detach(name)
-	case "reap":
-		return reap(name)
+	err := fmt.Errorf("%s=%q is not a cleanup stage", reaperVariable, value)
+	if stage == "detach" || stage == "reap" {
+		err = validStage(name, os.Getenv("TMPDIR"))
 	}
-	report(fmt.Errorf("%s=%q is not a cleanup stage; nothing done", reaperVariable, value))
-	return 2
+	if err != nil {
+		report(fmt.Errorf("the cleanup process: %w; nothing done", err))
+		return 2
+	}
+	if stage == "detach" {
+		return detach(name)
+	}
+	return reap(name)
 }
 
-// detach starts reap in a session of its own, outside the runner's process tree, with its standard files.
+// validStage checks what a stage can check without reading: its standard input and descriptor 3 are pipes, as a
+// runner gives them, and the run is of this machine.
+func validStage(name, temp string) error {
+	for _, f := range []*os.File{os.Stdin, readyFile} {
+		if info, err := f.Stat(); err != nil || info.Mode()&os.ModeNamedPipe == 0 {
+			return errors.New("its standard input and descriptor 3 are not pipes")
+		}
+	}
+	return checkRun(name, temp)
+}
+
+// detach starts reap in a session of its own, outside the runner's process tree, with its pipes.
 func detach(name string) int {
 	self, err := os.Executable()
 	if err != nil {
@@ -81,7 +101,7 @@ func detach(name string) int {
 	}
 	cmd := exec.Command(self)
 	cmd.Env = append(os.Environ(), reaperVariable+"=reap:"+name)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	cmd.Stdin, cmd.Stderr, cmd.ExtraFiles = os.Stdin, os.Stderr, []*os.File{readyFile}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		report(fmt.Errorf("the cleanup process of %s: %w", name, err))
@@ -91,16 +111,16 @@ func detach(name string) int {
 }
 
 // reap waits on the liveness pipe (its standard input) for the runner's byte; at its end without one, the runner is
-// gone without its cleanup, and reap removes the run. Its standard output is the ready pipe.
+// gone without its cleanup, and reap removes the run. Its descriptor 3 is the ready pipe.
 func reap(name string) int {
 	temp := os.Getenv("TMPDIR")
-	container, err := armed(name, temp)
+	container, err := armed(name)
 	if err != nil {
 		report(fmt.Errorf("the cleanup process of %s: %w; nothing done", name, err))
 		return 2
 	}
-	_, _ = os.Stdout.Write([]byte{1})
-	_ = os.Stdout.Close()
+	_, _ = readyFile.Write([]byte{1})
+	_ = readyFile.Close()
 	if n, _ := os.Stdin.Read(make([]byte, 1)); n == 1 {
 		return 0
 	}
@@ -115,19 +135,10 @@ func reap(name string) int {
 	return 0
 }
 
-// armed checks reap's inputs: its standard input and output are pipes, as a runner gives them, the liveness pipe arms
-// this run, and the run is of this machine; then it moves to /, which holds no Compose file, and answers the id of the
-// container it runs in, empty on the host.
-func armed(name, temp string) (string, error) {
-	for _, f := range []*os.File{os.Stdin, os.Stdout} {
-		if info, err := f.Stat(); err != nil || info.Mode()&os.ModeNamedPipe == 0 {
-			return "", errors.New("its standard input and output are not pipes")
-		}
-	}
+// armed reads the arming line (validStage checked the rest), moves to /, which holds no Compose file, and answers the
+// id of the container reap runs in, empty on the host.
+func armed(name string) (string, error) {
 	if err := readArming(os.Stdin, name); err != nil {
-		return "", err
-	}
-	if err := checkRun(name, temp); err != nil {
 		return "", err
 	}
 	if err := os.Chdir("/"); err != nil {
@@ -161,15 +172,17 @@ func (s *stack) startCleanup() error {
 	ctx, cancel := context.WithTimeout(s.stop, callBound)
 	defer cancel()
 	detach := exec.CommandContext(ctx, self)
-	detach.Env = append(slices.Clone(s.base), reaperVariable+"=detach:"+s.name, "TMPDIR="+filepath.Clean(os.TempDir()))
-	detach.Stdin, detach.Stdout, detach.Stderr = live, readyEnd, os.Stderr
+	detach.Env = append(slices.Clone(s.base), reaperVariable+"=detach:"+s.name, "TMPDIR="+filepath.Dir(s.folder))
+	detach.Stdin, detach.Stderr, detach.ExtraFiles = live, os.Stderr, []*os.File{readyEnd}
 	err = detach.Run()
 	_ = readyEnd.Close()
 	if err != nil {
 		return err
 	}
+	// The read ends at the bound or at a stop, whichever comes first.
 	deadline, _ := ctx.Deadline()
 	_ = ready.SetReadDeadline(deadline)
+	defer context.AfterFunc(ctx, func() { _ = ready.SetReadDeadline(time.Now()) })()
 	_, err = io.ReadFull(ready, make([]byte, 1))
 	return err
 }

@@ -132,6 +132,7 @@ guarantee counts as built.
 | TestAddressFollowsTheRunsNetwork | withdb/withdb_test.go | unit | — | — |
 | TestContainerIDIsReadFromTheHostnameMount | withdb/withdb_test.go | unit | — | — |
 | TestReapActsOnlyForItsOwnArmedRun | withdb/withdb_test.go | unit | — | G-2 |
+| TestAStrayCleanupStageExitsWithNothingDone | withdb/withdb_test.go | unit | — | G-2 |
 | TestALeftoverIsNamedWithEveryCommandThatRemovesIt | withdb/withdb_test.go | unit | — | G-1 |
 | TestACallEndsAlthoughAChildHoldsItsOutput | withdb/withdb_test.go | unit | — | — |
 | TestAFormThatBreaksOffIsNotOpened | withdb/withdb_test.go | unit | — | G-7 |

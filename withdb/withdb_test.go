@@ -1,10 +1,12 @@
 package withdb_test
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -173,6 +175,50 @@ func TestReapActsOnlyForItsOwnArmedRun(t *testing.T) {
 	for _, input := range []string{"", "withdb-reap:" + name, "withdb-reap:" + name + "x\n", "withdb-reap:" + prefix + "1-abcdefgh\n"} {
 		if err := withdb.ReadArming(strings.NewReader(input), name); err == nil {
 			t.Errorf("readArming(%q) = nil, want an error", input)
+		}
+	}
+}
+
+// A stray stage variable changes nothing: the binary of any process that imports withdb exits 2 with one line before
+// it starts a stage, and never reads its standard input for a run it cannot check.
+func TestAStrayCleanupStageExitsWithNothingDone(t *testing.T) {
+	name := withdb.Owner(selftest.Product(t.TempDir())) + "4194304-abcdefgh"
+	for _, c := range []struct {
+		value, temp string
+		pipes       bool
+	}{
+		{"", "/tmp", false}, {"bogus", "/tmp", false}, {"detach", "/tmp", false}, {"detach:", "/tmp", false},
+		{"detach:foo", "/tmp", true}, {"reap:foo", "/tmp", true},
+		{"detach:" + name, "/tmp", false}, // not started by a runner: no pipes
+		{"reap:" + name, "tmp", true},     // a temporary folder the run cannot have
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^$")
+		cmd.WaitDelay = time.Second // a started stage's child holds standard error
+		cmd.Env = append(os.Environ(), "WITHDB_REAPER="+c.value, "TMPDIR="+c.temp)
+		var stdout, stderr strings.Builder
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		if c.pipes { // a silent, open writer on both: a stage that read before checking would wait forever
+			in, inEnd, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ready, readyEnd, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = inEnd.Close(); _ = ready.Close() })
+			cmd.Stdin, cmd.ExtraFiles = in, []*os.File{readyEnd}
+		}
+		_ = cmd.Run()
+		for _, f := range cmd.ExtraFiles {
+			_ = f.Close()
+		}
+		lines := strings.Count(stderr.String(), "\n")
+		if code := cmd.ProcessState.ExitCode(); code != 2 || lines != 1 || stdout.Len() != 0 {
+			t.Errorf("WITHDB_REAPER=%q: exit %d, %d error lines %q, output %q; want 2, one line, none",
+				c.value, code, lines, stderr.String(), stdout.String())
 		}
 	}
 }

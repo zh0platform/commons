@@ -72,7 +72,7 @@ func reportLeftovers(stop context.Context, p Product, environ []string, containe
 func leftover(name, folder, container string, project, folderLeft bool) string {
 	subject, commands := name, projectRemoval(name, container)
 	if folderLeft {
-		commands = removal(name, folder, container)
+		commands += " && rm -rf " + quoted(folder)
 		if !project {
 			subject = "the folder " + folder
 		}
