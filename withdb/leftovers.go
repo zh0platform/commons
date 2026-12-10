@@ -10,7 +10,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -81,18 +80,14 @@ func leftover(name, folder, container string, project, folderLeft bool) string {
 	return "withdb: " + subject + " is left from a run that ended without its cleanup; remove it with: " + commands
 }
 
-// runSuffix is what follows a run's owner prefix: its process ID and 8 random characters (lowercased base32).
-var runSuffix = regexp.MustCompile(`^([0-9]+)-[a-z2-7]{8}$`)
-
 // isLeftover says whether a name is one of this machine's runs of the product whose process is gone. A name is no
 // proof of who made it; the report only names what matches.
 func isLeftover(prefix, name string) bool {
-	rest, ours := strings.CutPrefix(name, prefix)
-	found := runSuffix.FindStringSubmatch(rest)
-	if !ours || found == nil {
+	found := runName.FindStringSubmatch(name)
+	if !strings.HasPrefix(name, prefix) || found == nil {
 		return false
 	}
-	pid, err := strconv.Atoi(found[1])
+	pid, err := strconv.Atoi(found[2])
 	return err == nil && !processRuns(pid)
 }
 

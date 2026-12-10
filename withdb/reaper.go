@@ -19,7 +19,7 @@ const maxRunName = 63
 
 // runName is the form of a run's name (startStack): a Project, the owner tag, the runner's process ID and 8 base32
 // characters.
-var runName = regexp.MustCompile(`^[a-z][a-z0-9-]*-([0-9a-f]{8})-[0-9]{1,7}-[a-z2-7]{8}$`)
+var runName = regexp.MustCompile(`^[a-z][a-z0-9-]*-([0-9a-f]{8})-([0-9]{1,7})-[a-z2-7]{8}$`)
 
 // checkRun accepts a cleanup stage's inputs only for a run of this machine under an absolute, clean temporary folder.
 func checkRun(name, temp string) error {
@@ -93,40 +93,21 @@ func detach(name string) int {
 // reap waits on the liveness pipe (its standard input) for the runner's byte; at its end without one, the runner is
 // gone without its cleanup, and reap removes the run. Its standard output is the ready pipe.
 func reap(name string) int {
-	s := &stack{name: name, product: Product{Root: "/"}}
-	s.base = slices.DeleteFunc(os.Environ(), func(entry string) bool { return strings.HasPrefix(entry, reaperVariable+"=") })
 	temp := os.Getenv("TMPDIR")
-	err := pipes()
-	if err == nil {
-		err = readArming(os.Stdin, name)
-	}
-	if err == nil {
-		err = checkRun(name, temp)
-	}
-	if err == nil {
-		s.container, err = ownContainer()
-	}
-	if err == nil {
-		err = os.Chdir("/")
-	}
+	container, err := armed(name, temp)
 	if err != nil {
 		report(fmt.Errorf("the cleanup process of %s: %w; nothing done", name, err))
 		return 2
 	}
-	s.folder = filepath.Join(temp, name)
 	_, _ = os.Stdout.Write([]byte{1})
 	_ = os.Stdout.Close()
 	if n, _ := os.Stdin.Read(make([]byte, 1)); n == 1 {
 		return 0
 	}
-	// The removal's Docker calls print nothing: its one line goes to the runner's standard error, kept here.
-	line := os.Stderr
-	if os.Stderr, err = os.OpenFile(os.DevNull, os.O_WRONLY, 0); err != nil {
-		os.Stderr = line
-	}
-	err = s.remove(false)
-	os.Stderr = line
-	if err != nil {
+	// Its Docker calls print nothing (no output): its one line is the only one.
+	s := &stack{name: name, folder: filepath.Join(temp, name), container: container, product: Product{Root: "/"}}
+	s.base = slices.DeleteFunc(os.Environ(), func(entry string) bool { return strings.HasPrefix(entry, reaperVariable+"=") })
+	if err := s.remove(false); err != nil {
 		report(err)
 		return 1
 	}
@@ -134,32 +115,37 @@ func reap(name string) int {
 	return 0
 }
 
-// pipes says whether reap's standard input and output are pipes, as a runner gives them.
-func pipes() error {
+// armed checks reap's inputs: its standard input and output are pipes, as a runner gives them, the liveness pipe arms
+// this run, and the run is of this machine; then it moves to /, which holds no Compose file, and answers the id of the
+// container it runs in, empty on the host.
+func armed(name, temp string) (string, error) {
 	for _, f := range []*os.File{os.Stdin, os.Stdout} {
-		info, err := f.Stat()
-		if err != nil || info.Mode()&os.ModeNamedPipe == 0 {
-			return errors.New("its standard input and output are not pipes")
+		if info, err := f.Stat(); err != nil || info.Mode()&os.ModeNamedPipe == 0 {
+			return "", errors.New("its standard input and output are not pipes")
 		}
 	}
-	return nil
+	if err := readArming(os.Stdin, name); err != nil {
+		return "", err
+	}
+	if err := checkRun(name, temp); err != nil {
+		return "", err
+	}
+	if err := os.Chdir("/"); err != nil {
+		return "", err
+	}
+	return ownContainer()
 }
 
 // startCleanup starts the run's cleanup process (package documentation): the liveness pipe, armed for this run, whose
-// write end the stack keeps and hands every Docker call, and the ready byte back within callBound. On any failure it
-// tells a cleanup process that came to exist to end without acting.
-func (s *stack) startCleanup() (err error) {
+// write end the stack keeps and hands every Docker call, and the ready byte back within callBound. On a failure the
+// caller's finish tells a cleanup process that came to exist to end without acting.
+func (s *stack) startCleanup() error {
 	live, armed, err := os.Pipe()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = live.Close() }()
 	s.live = armed
-	defer func() {
-		if err != nil {
-			s.release()
-		}
-	}()
 	ready, readyEnd, err := os.Pipe()
 	if err != nil {
 		return err
@@ -179,19 +165,12 @@ func (s *stack) startCleanup() (err error) {
 	detach.Stdin, detach.Stdout, detach.Stderr = live, readyEnd, os.Stderr
 	err = detach.Run()
 	_ = readyEnd.Close()
-	if err == nil {
-		deadline, _ := ctx.Deadline()
-		_ = ready.SetReadDeadline(deadline)
-		var n int
-		if n, err = ready.Read(make([]byte, 1)); n == 1 {
-			err = nil
-		} else if err == nil {
-			err = io.ErrUnexpectedEOF
-		}
+	if err != nil {
+		return err
 	}
-	if s.stop.Err() != nil {
-		return errStopped
-	}
+	deadline, _ := ctx.Deadline()
+	_ = ready.SetReadDeadline(deadline)
+	_, err = io.ReadFull(ready, make([]byte, 1))
 	return err
 }
 

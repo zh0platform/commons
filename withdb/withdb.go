@@ -44,6 +44,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -158,12 +159,13 @@ type stack struct {
 	product    Product
 	name       string
 	folder     string
-	container  string   // the runner's container's id; empty on the host
-	live       *os.File // the write end of the cleanup process's liveness pipe, which every Docker call gets
-	files      []string // absolute, in order
-	base       []string // the inherited environment every process the runner starts gets
-	composeEnv []string // the run's values for Compose and the product's files
-	commandEnv []string // the run's values for the command
+	container  string    // the runner's container's id; empty on the host
+	live       *os.File  // the write end of the cleanup process's liveness pipe, which every Docker call gets
+	output     io.Writer // where Docker calls and the services' logs print: standard error; nil, nowhere
+	files      []string  // absolute, in order
+	base       []string  // the inherited environment every process the runner starts gets
+	composeEnv []string  // the run's values for Compose and the product's files
+	commandEnv []string  // the run's values for the command
 
 	signals chan os.Signal
 	stop    context.Context    // ended by a signal that came before the command
@@ -262,7 +264,7 @@ func startStack(p Product) (*stack, error) {
 		return nil, fmt.Errorf("setup failed: reading the runner's container: %w", err)
 	}
 	s := &stack{product: p, name: owner(p) + strconv.Itoa(os.Getpid()) + "-" + strings.ToLower(rand.Text()[:8]), container: container}
-	s.folder = filepath.Join(os.TempDir(), s.name)
+	s.folder, s.output = filepath.Join(os.TempDir(), s.name), os.Stderr
 	s.base = inherited(p)
 	s.stop, s.stopNow = context.WithCancel(context.Background())
 	s.signals = make(chan os.Signal, 1)
@@ -270,16 +272,12 @@ func startStack(p Product) (*stack, error) {
 	go s.watch()
 	reportLeftovers(s.stop, p, s.base, s.container)
 	if err := s.startCleanup(); err != nil {
-		s.stopSignals()
-		if !errors.Is(err, errStopped) {
-			err = fmt.Errorf("setup failed: starting the cleanup process: %w", err)
-		}
-		return nil, err
+		s.finish()
+		return nil, s.setupError("starting the cleanup process", callBound, err)
 	}
 	// The folder is this run's only once it made it: a failure here leaves nothing to remove, and nothing is removed.
 	if err := os.Mkdir(s.folder, 0o700); err != nil {
-		s.release()
-		s.stopSignals()
+		s.finish()
 		return nil, fmt.Errorf("setup failed: %w", err)
 	}
 	// It already catches INT and TERM, has its cleanup process and owns its folder: a test that stops a run during setup
@@ -289,8 +287,7 @@ func startStack(p Product) (*stack, error) {
 		if removeErr := s.remove(!p.Quiet); removeErr != nil {
 			err = errors.Join(err, removeErr)
 		}
-		s.release()
-		s.stopSignals()
+		s.finish()
 		return nil, err
 	}
 	return s, nil
@@ -380,6 +377,7 @@ func (s *stack) setupError(step string, bound time.Duration, err error) error {
 	switch {
 	case s.stop.Err() != nil:
 		return errStopped
+	// A pipe's read deadline (the cleanup process's ready byte) is the step's bound too.
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded):
 		return fmt.Errorf("setup failed: %s: no answer within %v: %w", step, bound, err)
 	}
@@ -395,9 +393,9 @@ func (s *stack) writeFiles() (testdb.Server, error) {
 	if err != nil {
 		return testdb.Server{}, err
 	}
-	names := append([]string{postgresService, keycloakAlias}, p.Names...)
-	for _, name := range names { // the names before the loop: range reads its slice once
-		names = append(names, name+"."+s.name)
+	var names []string
+	for _, name := range append([]string{postgresService, keycloakAlias}, p.Names...) {
+		names = append(names, name, name+"."+s.name)
 	}
 	certPEM, keyPEM, err := authority.ServerCertificate(names...)
 	if err != nil {
@@ -590,8 +588,7 @@ func (s *stack) run(command []string) (int, error) {
 // It answers an error naming the project and the commands that remove it when the removal fails.
 func (s *stack) close() error {
 	err := s.remove(!s.passed && !s.product.Quiet)
-	s.release()
-	s.stopSignals()
+	s.finish()
 	return err
 }
 
@@ -603,18 +600,14 @@ func (s *stack) remove(withLogs bool) error {
 		logsCtx, cancelLogs := context.WithTimeout(ctx, callBound)
 		logs, _ := s.compose(logsCtx, "logs", "--no-color")
 		cancelLogs()
-		_, _ = os.Stderr.Write(logs)
+		_, _ = s.output.Write(logs)
 	}
 	// The folder goes only once the project is gone: it is what the next start finds a leftover by. Every step runs,
-	// so a failed kill still leaves down to remove what it can. down leaves a network a container is still attached to
-	// and exits 0, so the runner's own container leaves it first (a network already gone is no failure), and the
-	// removal passes only once Docker answers that no network of the run's name is left.
-	if s.container != "" {
-		_, _ = s.docker(ctx, "network", "disconnect", "--force", s.name, s.container)
-	}
+	// so a failed kill still leaves down to remove what it can. The removal passes only once Docker answers that no
+	// network of the run's name is left: down leaves one a container is still attached to and exits 0.
 	var failed error
-	for _, step := range removeSteps {
-		if _, err := s.compose(ctx, step...); err != nil {
+	for _, args := range removalCommands(s.name, s.container) {
+		if _, err := s.docker(ctx, args...); err != nil && args[0] != "network" {
 			failed = errors.Join(failed, err)
 		}
 	}
@@ -647,25 +640,28 @@ func removal(name, folder, container string) string {
 	return projectRemoval(name, container) + " && rm -rf " + quoted(folder)
 }
 
-// projectRemoval is the commands that remove a run's project by its name; for a runner in a container, the disconnect
-// of that container first, joined so that a network already gone stops nothing.
+// projectRemoval is the commands that remove a run's project by its name, joined so that a network already gone stops
+// nothing.
 func projectRemoval(name, container string) string {
 	var commands []string
-	if container != "" {
-		commands = append(commands, "docker network disconnect --force "+name+" "+container)
-	}
-	for _, step := range removeSteps {
-		commands = append(commands, "docker compose -p "+name+" "+strings.Join(step, " "))
+	for _, args := range removalCommands(name, container) {
+		commands = append(commands, "docker "+strings.Join(args, " "))
 	}
 	return strings.Join(commands, "; ")
 }
 
-// removeSteps remove a project: kill ends every container, a one-off one (compose run) included, which down leaves
-// running with the network and volumes it holds; down then removes the project with its volumes, orphans and the
-// images Compose built for it.
-var removeSteps = [][]string{
-	{"kill", "--remove-orphans"},
-	{"down", "--volumes", "--remove-orphans", "--rmi", "local"},
+// removalCommands are the Docker calls that remove a run's project, which need no Compose file: for a runner in a
+// container, the disconnect of that container first, whose failure (a network already gone) is none; then kill,
+// which ends every container, a one-off one (compose run) included, which down leaves running with the network and
+// volumes it holds; then down, with the project's volumes, orphans and the images Compose built for it.
+func removalCommands(name, container string) [][]string {
+	var commands [][]string
+	if container != "" {
+		commands = append(commands, []string{"network", "disconnect", "--force", name, container})
+	}
+	return append(commands,
+		[]string{"compose", "-p", name, "kill", "--remove-orphans"},
+		[]string{"compose", "-p", name, "down", "--volumes", "--remove-orphans", "--rmi", "local"})
 }
 
 // quoted is a path as one shell word.
@@ -702,7 +698,7 @@ func (s *stack) docker(ctx context.Context, args ...string) ([]byte, error) {
 	if s.live != nil {
 		cmd.ExtraFiles = []*os.File{s.live} // the cleanup process waits for every Docker call the runner started
 	}
-	cmd.Dir, cmd.Env, cmd.Stderr = s.product.Root, slices.Concat(s.base, s.composeEnv), os.Stderr
+	cmd.Dir, cmd.Env, cmd.Stderr = s.product.Root, slices.Concat(s.base, s.composeEnv), s.output
 	answer, err := output(cmd)
 	if err != nil && ctx.Err() != nil {
 		// A process the context killed reports only "signal: killed": the context says why.
@@ -725,7 +721,10 @@ func (s *stack) watch() {
 	}
 }
 
-func (s *stack) stopSignals() {
+// finish ends the run's own part: it tells the cleanup process the removal ran (release), stops catching signals and
+// ends the Compose call in progress.
+func (s *stack) finish() {
+	s.release()
 	signal.Stop(s.signals)
 	close(s.signals)
 	s.stopNow()

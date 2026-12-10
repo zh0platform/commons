@@ -35,7 +35,7 @@ var prefix = selftest.Product("/").Project
 // its own keeps running beside it: each case leaves neither its Compose project nor its folder, and the second run is
 // untouched. A hard kill leaves both, and the next start names them with the commands that remove them.
 func TestRunnerRemovesWhatItStartedAndNothingElse(t *testing.T) {
-	runner := buildRunner(t)
+	runner := buildRunner(t, t.TempDir())
 	temp := t.TempDir() // every run's folder lives here, so the test sees exactly its own
 	// It outlives every case (runBound each), and ends only by the test's signal.
 	beside := start(t, runner, temp, nil, "--", "sh", "-c", "echo ready; exec sleep 3600")
@@ -183,7 +183,7 @@ func cases(t *testing.T, runner, temp string) {
 	for _, step := range []string{"kill", "down"} {
 		t.Run("failed removal: "+step, func(t *testing.T) {
 			t.Parallel()
-			r := start(t, runner, temp, []string{"PATH=" + failing(t, step) + string(os.PathListSeparator) + os.Getenv("PATH")}, "--", "true")
+			r := start(t, runner, temp, []string{failing(t, step)}, "--", "true")
 			status := r.wait(t)
 			r.removeAfter(t)
 			if status != 1 || r.folder() == "" || !strings.Contains(r.output(), "remove it with: ") || !strings.Contains(r.output(), "docker compose -p "+r.project(t)) {
@@ -205,7 +205,7 @@ func cases(t *testing.T, runner, temp string) {
 			t.Parallel()
 			var inherited []string
 			if point == "removal" {
-				inherited = []string{"PATH=" + holding(t, hold) + string(os.PathListSeparator) + os.Getenv("PATH")}
+				inherited = []string{holding(t, hold)}
 			}
 			r := startSettling(t, runner, temp, inherited, "--", "sh", "-c", "exec 2>/dev/null; echo ready; exec sleep 600")
 			switch point {
@@ -218,13 +218,14 @@ func cases(t *testing.T, runner, temp string) {
 				r.signal(t, syscall.SIGTERM)
 				r.readFIFO(t, filepath.Join(hold, "held"))
 			}
+			project := r.project(t)
 			r.removeAfter(t)
 			r.signal(t, syscall.SIGKILL)
 			if point == "removal" {
 				r.readFIFO(t, filepath.Join(hold, "release"))
 			}
 			r.settle(t)
-			if !strings.Contains(r.output(), "withdb: removed "+r.name+" after its runner ended without its cleanup") {
+			if !strings.Contains(r.output(), "withdb: removed "+project+" after its runner ended without its cleanup") {
 				t.Errorf("the cleanup process did not say it removed the run:\n%s", r.output())
 			}
 			assertGone(t, r)
@@ -235,8 +236,7 @@ func cases(t *testing.T, runner, temp string) {
 	// and folder with them and removes neither (G-2).
 	t.Run("kept leftover", func(t *testing.T) {
 		t.Parallel()
-		killed := startSettling(t, runner, temp, []string{"PATH=" + failing(t, "down") + string(os.PathListSeparator) + os.Getenv("PATH")},
-			"--", "sh", "-c", "exec 2>/dev/null; echo ready; exec sleep 600")
+		killed := startSettling(t, runner, temp, []string{failing(t, "down")}, "--", "sh", "-c", "exec 2>/dev/null; echo ready; exec sleep 600")
 		killed.waitFor(t, "ready")
 		project, folder := killed.project(t), killed.folder()
 		killed.removeAfter(t)
@@ -271,21 +271,14 @@ func TestRunnersInAContainerReachTheirStacksByName(t *testing.T) {
 	}
 	bin, temp, gates := t.TempDir(), t.TempDir(), t.TempDir() // each mounted at its own path, as qa-linux mounts its folders
 	arch := docker(t, "version", "--format", "{{.Server.Arch}}")[0]
-	for _, build := range [][]string{
-		{"build", "-o", filepath.Join(bin, "withdb"), "./internal/selftest/withdb"},
-		{"test", "-c", "-tags", "database", "-o", filepath.Join(bin, "testdb.test"), "./testdb"},
-	} {
-		cmd := exec.Command("go", build...)
-		cmd.Dir, cmd.Env = root, append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
-		if output, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("go %s: %v\n%s", strings.Join(build, " "), err, output)
-		}
+	linux := []string{"CGO_ENABLED=0", "GOOS=linux", "GOARCH=" + arch}
+	buildRunner(t, bin, linux...)
+	build := exec.Command("go", "test", "-c", "-tags", "database", "-o", filepath.Join(bin, "testdb.test"), "./testdb")
+	build.Dir, build.Env = root, append(os.Environ(), linux...)
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build the database tests: %v\n%s", err, output)
 	}
-	for _, gate := range []string{"one", "two"} {
-		if err := syscall.Mkfifo(filepath.Join(gates, gate), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	fifos(t, gates, "one", "two")
 	// Each command is attached once it runs; the gates hold both until the other is too.
 	checks := ` && test "$SHOPTEST_DB_HOST" = "postgres.$WITHDB_NETWORK" && test "$SHOPTEST_DB_PORT" = 5432` +
 		` && ` + bin + `/testdb.test -test.run '^TestProvisioningMatchesTheProductsDescription$' -test.count=1 >&2` +
@@ -333,16 +326,15 @@ func removeRun(t *testing.T, project string) bool {
 	defer cancel()
 	removed := true
 	// A test in a container (qa-linux) whose runner was killed attached may still hold the run's network.
-	if container, err := withdb.OwnContainer(); err != nil {
+	container, err := withdb.OwnContainer()
+	if err != nil {
 		t.Errorf("read the test's container: %v", err)
-	} else if container != "" {
-		_ = exec.CommandContext(ctx, "docker", "network", "disconnect", "--force", project, container).Run()
 	}
-	for _, step := range [][]string{{"kill", "--remove-orphans"}, {"down", "--volumes", "--remove-orphans", "--rmi", "local"}} {
-		removal := exec.CommandContext(ctx, "docker", append([]string{"compose", "-p", project}, step...)...)
+	for _, args := range withdb.RemovalCommands(project, container) {
+		removal := exec.CommandContext(ctx, "docker", args...)
 		removal.Dir = "/"
-		if output, err := removal.CombinedOutput(); err != nil {
-			t.Errorf("remove the run's project %s (%s): %v\n%s", project, step[0], err, output)
+		if output, err := removal.CombinedOutput(); err != nil && args[0] != "network" {
+			t.Errorf("remove the run's project %s (%s): %v\n%s", project, strings.Join(args, " "), err, output)
 			removed = false
 		}
 	}
@@ -362,14 +354,14 @@ type run struct {
 	done    chan struct{}
 	settled chan struct{} // a settling run's standard error reached its end
 	status  int
-	name    string // the run's name, from its setup line
 }
 
-func buildRunner(t *testing.T) string {
+// buildRunner builds the module's runner into folder, with env added to the build's environment.
+func buildRunner(t *testing.T, folder string, env ...string) string {
 	t.Helper()
-	binary := filepath.Join(t.TempDir(), "withdb")
+	binary := filepath.Join(folder, "withdb")
 	build := exec.Command("go", "build", "-o", binary, "./internal/selftest/withdb")
-	build.Dir = ".."
+	build.Dir, build.Env = "..", append(os.Environ(), env...)
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build the runner: %v\n%s", err, output)
 	}
@@ -526,16 +518,13 @@ func (r *run) waitForSetup(t *testing.T) {
 	}
 }
 
-// settle waits until a settling run's standard error reached its end and reads the run's name from it.
+// settle waits until a settling run's standard error reached its end.
 func (r *run) settle(t *testing.T) {
 	t.Helper()
 	select {
 	case <-r.settled:
 	case <-time.After(runBound):
 		t.Fatalf("standard error did not end within %v:\n%s", runBound, r.output())
-	}
-	if found := setUp.FindStringSubmatch(r.output()); found != nil {
-		r.name = found[1]
 	}
 }
 
@@ -639,45 +628,44 @@ func assertNothingOf(t *testing.T, folder, marker string) {
 	}
 }
 
-// failing is a folder holding a docker that fails only Compose's step (kill, down) and passes everything else to the
-// real one.
+// failing is a PATH whose docker fails only Compose's step (kill, down) and passes everything else to the real one.
 func failing(t *testing.T, step string) string {
+	return standIn(t, step, "echo '"+step+" refused' >&2; exit 1")
+}
+
+// holding is a PATH whose docker holds the first Compose down in it: it writes the FIFO held, then reads the FIFO
+// release, then fails; every other call, and every later down, passes to the real one.
+func holding(t *testing.T, gates string) string {
+	fifos(t, gates, "held", "release")
+	return standIn(t, "down", "if mkdir '"+filepath.Join(gates, "once")+"' 2>/dev/null; then echo held >'"+
+		filepath.Join(gates, "held")+"'; echo >'"+filepath.Join(gates, "release")+"'; exit 1; fi")
+}
+
+// standIn is a PATH whose docker runs body for a call that names step and passes every call on to the real docker.
+func standIn(t *testing.T, step, body string) string {
 	t.Helper()
 	dockerPath, err := exec.LookPath("docker")
 	if err != nil {
 		t.Fatal(err)
 	}
 	folder := t.TempDir()
-	// test-policy: the real docker cannot be made to fail one removal step on demand; this stand-in fails only that one.
-	script := "#!/bin/sh\ncase \" $* \" in *\" " + step + " \"*) echo '" + step + " refused' >&2; exit 1;; esac\nexec '" + dockerPath + "' \"$@\"\n"
+	// test-policy: the real docker cannot be made to fail or hold one removal step on demand; this stand-in does it
+	// for that step only.
+	script := "#!/bin/sh\ncase \" $* \" in *\" " + step + " \"*) " + body + ";; esac\nexec '" + dockerPath + "' \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(folder, "docker"), []byte(script), 0o500); err != nil {
 		t.Fatal(err)
 	}
-	return folder
+	return "PATH=" + folder + string(os.PathListSeparator) + os.Getenv("PATH")
 }
 
-// holding is a folder holding a docker that holds the first Compose down in it: it writes the FIFO held, then reads
-// the FIFO release, then fails; every other call, and every later down, passes to the real one.
-func holding(t *testing.T, gates string) string {
+// fifos makes FIFOs of the given names in dir.
+func fifos(t *testing.T, dir string, names ...string) {
 	t.Helper()
-	dockerPath, err := exec.LookPath("docker")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, gate := range []string{"held", "release"} {
-		if err := syscall.Mkfifo(filepath.Join(gates, gate), 0o600); err != nil {
+	for _, name := range names {
+		if err := syscall.Mkfifo(filepath.Join(dir, name), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	folder := t.TempDir()
-	// test-policy: the real docker cannot be held inside one removal step on demand; this stand-in holds only that one.
-	script := "#!/bin/sh\ncase \" $* \" in *\" down \"*) if mkdir '" + filepath.Join(gates, "once") + "' 2>/dev/null; then " +
-		"echo held >'" + filepath.Join(gates, "held") + "'; echo >'" + filepath.Join(gates, "release") + "'; exit 1; fi;; esac\n" +
-		"exec '" + dockerPath + "' \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(folder, "docker"), []byte(script), 0o500); err != nil {
-		t.Fatal(err)
-	}
-	return folder
 }
 
 // postgresImage is the module's PostgreSQL image, read from its Compose file, so a built image costs no download.
