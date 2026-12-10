@@ -149,8 +149,11 @@ func TestReapActsOnlyForItsOwnArmedRun(t *testing.T) {
 	product := selftest.Product(t.TempDir())
 	prefix := withdb.Owner(product)
 	name := prefix + "4194304-abcdefgh"
-	if err := withdb.CheckRun(name, "/tmp"); err != nil {
-		t.Errorf("checkRun(%s, /tmp) = %v, want nil", name, err)
+	longest := strings.Repeat("s", 38-len(product.Project)) + name // a 38-character Project, a 7-digit process ID
+	for _, run := range []string{name, longest} {
+		if err := withdb.CheckRun(run, "/tmp"); err != nil {
+			t.Errorf("checkRun(%s, /tmp) = %v, want nil", run, err)
+		}
 	}
 	tag := prefix[len(product.Project) : len(prefix)-1]
 	another := "00000000"
