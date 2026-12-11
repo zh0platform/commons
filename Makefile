@@ -1,5 +1,5 @@
 # The Go release the checks run with; go.mod's go line stays the lowest version the module needs.
-GO_TOOLCHAIN := 1.27.4
+GO_TOOLCHAIN := 1.27.5
 LINT := bin/golangci-lint
 GO_TEST := go test -count=1 -race -shuffle=on
 # The build tags that together compile every test.
