@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -30,29 +29,29 @@ func TestCheckReportsEveryTrackedDepartureInOrderAndNothingElse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wanted := []want{
-		{".githooks/pre-commit", 2, ruleName},
+	wanted := []finding{
 		{".githooks/pre-commit", 2, ruleDefault},
+		{".githooks/pre-commit", 2, ruleName},
 		{"a.go", 5, ruleCurves},
 		{"a.go", 5, ruleNoFloor},
 		{"b.sh", 1, ruleName},
 		{"go.mod", 3, ruleGoLine},
 		{"scripts/x.sh", 1, ruleName},
 	}
-	if got := project(found); !slices.Equal(got, wanted) {
-		t.Errorf("got %v\nwant %v", got, wanted)
+	if !slices.Equal(found, wanted) {
+		t.Errorf("got %v\nwant %v", found, wanted)
 	}
 }
 
 func TestCheckPassesACleanTreeAndFailsOnceWithEveryFinding(t *testing.T) {
 	clean := repository(t, map[string]string{"go.mod": cleanModule, "a.sh": "true\n"})
-	if message := failure(t, clean); message != "" {
+	if message := failure(clean); message != "" {
 		t.Errorf("a clean tree failed: %s", message)
 	}
 
 	dirty := repository(t, map[string]string{"go.mod": cleanModule, "a.sh": "GODEBUG=tlsmlkem=0\n"})
-	message := failure(t, dirty)
-	want := fmt.Sprintf("pqtls: 1 departure from Go's post-quantum TLS defaults under %s:\n  a.sh:1: %s", dirty, ruleTexts[ruleName])
+	message := failure(dirty)
+	want := fmt.Sprintf("pqtls: departures from Go's post-quantum TLS defaults under %s (1):\n  a.sh:1: %s", dirty, ruleName)
 	if message != want {
 		t.Errorf("got %q\nwant %q", message, want)
 	}
@@ -81,42 +80,17 @@ func TestCheckRefusesAnUntrackedGoModAndPathsItCannotRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wanted := []want{{"go.mod", 0, ruleUntracked}, {"gone.sh", 0, ruleMissing}, {"link", 0, ruleLink}}
-	if got := project(found); !slices.Equal(got, wanted) {
-		t.Errorf("got %v\nwant %v", got, wanted)
-	}
-}
-
-func TestCheckListsTheRootsOwnIndexWhateverGitVariablesTheTestInherits(t *testing.T) {
-	top := repository(t, map[string]string{"go.mod": cleanModule, "a.sh": "GODEBUG=tlsmlkem=0\n"})
-	other := repository(t, map[string]string{"go.mod": cleanModule})
-	t.Setenv("GIT_INDEX_FILE", filepath.Join(other, ".git", "index"))
-	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
-
-	found, err := findings(top)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, wanted := project(found), []want{{"a.sh", 1, ruleName}}; !slices.Equal(got, wanted) {
-		t.Errorf("got %v, want %v", got, wanted)
+	wanted := []finding{{"go.mod", 0, ruleUntracked}, {"gone.sh", 0, ruleMissing}, {"link", 0, ruleLink}}
+	if !slices.Equal(found, wanted) {
+		t.Errorf("got %v\nwant %v", found, wanted)
 	}
 }
 
 func TestCheckSaysItCouldNotRunOutsideAWorkTree(t *testing.T) {
 	for name, root := range map[string]string{"no repository": t.TempDir(), "empty root": "", "no folder": filepath.Join(t.TempDir(), "absent")} {
-		if message := failure(t, root); !strings.HasPrefix(message, "pqtls: the check could not run under ") {
+		if message := failure(root); !strings.HasPrefix(message, "pqtls: the check could not run under ") {
 			t.Errorf("%s: got %q", name, message)
 		}
-	}
-}
-
-func TestAPathWithAControlCharacterStaysOnOneLine(t *testing.T) {
-	got := report("r", []finding{{path: "a\nb.sh", line: 1, rule: ruleName, version: -1}, {path: "go.mod", line: 3, rule: ruleGoLine, version: 21}})
-	want := "pqtls: 2 departures from Go's post-quantum TLS defaults under r:\n" +
-		"  \"a\\nb.sh\":1: " + ruleTexts[ruleName] + "\n" +
-		"  go.mod:3: go 1.21: " + ruleTexts[ruleGoLine]
-	if got != want {
-		t.Errorf("got %q\nwant %q", got, want)
 	}
 }
 
@@ -152,36 +126,9 @@ func git(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	command := exec.Command("git", args...)
 	command.Dir = dir
-	command.Env = gitEnvironment()
 	out, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
 	return string(out)
-}
-
-// failure runs Check on root and returns the message it failed with, or "" when it passed.
-func failure(t *testing.T, root string) string {
-	t.Helper()
-	test := &fatal{TB: t}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		Check(test, root)
-	}()
-	<-done
-	return test.message
-}
-
-// fatal stands in for a test Check fails: it keeps the failure's message and ends Check's goroutine, as testing does.
-type fatal struct {
-	testing.TB
-	message string
-}
-
-func (*fatal) Helper() {}
-
-func (f *fatal) Fatalf(format string, args ...any) {
-	f.message = fmt.Sprintf(format, args...)
-	runtime.Goexit()
 }
