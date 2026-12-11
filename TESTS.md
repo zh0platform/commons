@@ -101,6 +101,13 @@ guarantee counts as built.
 | TestParallelFirstSignInsToARealm | keycloak/keycloak_test.go | keycloak | — | G-7 |
 | TestClosedPortRefusesConnections | nettest/nettest_test.go | unit | — | — |
 | TestServerCertificateStaysWithinAppleValidityLimit | nettest/nettest_test.go | unit | — | — |
+| TestCheckReportsEveryTrackedDepartureInOrderAndNothingElse | pqtls/check_test.go | unit | — | — |
+| TestCheckPassesACleanTreeAndFailsOnceWithEveryFinding | pqtls/check_test.go | unit | — | — |
+| TestCheckRefusesAnUntrackedGoModAndPathsItCannotRead | pqtls/check_test.go | unit | — | — |
+| TestCheckSaysItCouldNotRunOutsideAWorkTree | pqtls/check_test.go | unit | — | — |
+| TestTheModuleKeepsGosPostQuantumTLSDefaults | pqtls/check_test.go | unit | R-2 | — |
+| TestEachPlantGivesItsFindingAndNoLookAlikeIsReported | pqtls/pqtls_test.go | unit | — | — |
+| TestALineLongerThanAnyScannerBufferIsReadToItsEnd | pqtls/pqtls_test.go | unit | — | — |
 |  | scripts/check-allowlists.sh | script | — | G-12 |
 |  | scripts/check-ci-form.sh | script | — | — |
 | TestStandInServesAnAccessTokenUser | standin/standin_test.go | unit | — | G-6 |
@@ -142,3 +149,4 @@ guarantee counts as built.
 ## Rules
 
 - **R-1**: `cmd/test-map` imports only the standard library, so any repository can run it with `go run`.
+- **R-2**: the module keeps Go's post-quantum TLS defaults: `pqtls.Check` reports nothing on its tracked files.

@@ -3,6 +3,14 @@
 Versions follow semantic versioning. While the module is `v0`, a breaking change to an exported name is a new minor
 version, noted here for its users.
 
+## v0.15.0
+
+Additive (bff, agent and core adopt it in their own stories, each deleting its copy of the check):
+
+- `pqtls.Check(t, root)`: one test per repository fails when its tracked files leave Go's post-quantum TLS defaults
+  (X25519MLKEM768). It needs git 2.31 or later; run it with `-count=1`. The package documentation lists what it
+  reads, reports, misses and over-reports.
+
 ## v0.14.2
 
 Changed (no exported name changes; bff and core sync the scripts with this bump):
