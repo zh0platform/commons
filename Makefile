@@ -142,8 +142,10 @@ allowlists: betterleaks-version
 	@sh scripts/check-allowlists.sh
 
 # Proves the allow-list check catches what no tool catches by itself: each fixture in test/allowlists must fail with the
-# cause its first line names ("# expect: <cause>").
+# cause its first line names ("# expect: <cause>"), and each list in test/accepted (commons only, not shared) must pass.
 allowlists-proof:
+	@for list in test/accepted/*; do sh scripts/check-allowlists.sh "$$list" \
+		|| { echo "the allow-list check refused $$list, whose forms it must accept"; exit 1; }; done
 	@for fixture in test/allowlists/*; do \
 		cause=$$(sed -n '1s/^# expect: //p' "$$fixture"); \
 		out=$$(sh scripts/check-allowlists.sh "$$fixture" 2>&1) && status=0 || status=$$?; \

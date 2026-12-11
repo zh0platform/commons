@@ -25,6 +25,9 @@ test/allowlists/zap-expired.tsv
 test/allowlists/zap-filter-plan.yaml
 test/allowlists/zap-flow-plan.yaml
 test/allowlists/zap-host-wide.tsv
+test/allowlists/zap-http-dotted-host.tsv
+test/allowlists/zap-http-ip-literal.tsv
+test/allowlists/zap-http-no-port.tsv
 test/allowlists/zap-missing-field.tsv
 test/allowlists/zap-missing-job-plan.yaml
 test/allowlists/zap-nested-jobs-plan.yaml
