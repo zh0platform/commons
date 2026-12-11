@@ -4,7 +4,8 @@ Shared Go code of the owner's products, imported as `github.com/zh0platform/comm
 tooling: a runner that starts one run's own PostgreSQL (and, if asked, Keycloak and Chromium) as a Compose project and
 runs a command against it, per-test databases cloned from a template, a PostgreSQL protocol relay for lost-commit
 tests, a test certificate authority, the key side of a test identity provider, Keycloak sign-in helpers and
-second-factor codes. One CI command: the publish step of a private image (its SBOMs and its package's retention).
+second-factor codes, and the check that a repository keeps Go's post-quantum TLS defaults. One CI command: the
+publish step of a private image (its SBOMs and its package's retention).
 
 **Non-goals.** Anything of one product's own logic: its tables, setting names, tenants or migrations. Secrets or one
 deployment's settings. Python or Node tooling. Production code arrives only after its own design.
@@ -23,6 +24,7 @@ code stays in that project until a second one needs the same.
 | `standin` | an identity provider's keys and key set for tests, and tokens signed with exactly the header the caller states |
 | `keycloak` | where the run's Keycloak is, a client that trusts it, what a realm file declares, the sign-in through its form |
 | `totp` | RFC 6238 codes |
+| `pqtls` | `Check`: a repository's test fails when its tracked files leave Go's post-quantum TLS defaults (a `tlsmlkem` or old `default=go1.N` setting, a `go` line before 1.24, `CurvePreferences`, a `tls.Config` without `MinVersion`, a version other than TLS 1.2 or 1.3) |
 | `cmd/qa-linux` | the command that runs a repository's `make qa` in a local linux/arm64 container and writes its run record |
 | `cmd/sbom-retention` | the publish step's command: a CycloneDX SBOM per platform manifest, then the image package's retention ([docs/ci.md](docs/ci.md#publishing-sbom-and-retention)) |
 | `cmd/test-map` | the check of a repository's test map, `TESTS.md`, against its tests: every test has its row at its level, every feature and guarantee is covered ([docs/test-map.md](docs/test-map.md)) |

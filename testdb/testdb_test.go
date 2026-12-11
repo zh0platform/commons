@@ -41,7 +41,7 @@ func TestWaitForLockWaitEndsAtItsDeadlineOnAServerThatStopsAnswering(t *testing.
 			queried := make(chan struct{})
 			port := stalledServer(t, func(conn net.Conn) {
 				if tc.session {
-					startSession(conn, &tls.Config{Certificates: []tls.Certificate{pair}}, queried)
+					startSession(conn, &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS13}, queried)
 				}
 			})
 			database := &Database{Name: "x", server: Server{Host: "127.0.0.1", Port: port, CA: authority.PEM()}}
