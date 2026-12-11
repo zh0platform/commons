@@ -1,0 +1,4 @@
+services:
+  a:
+    environment:
+      GODEBUG: tlsmlkem=0
