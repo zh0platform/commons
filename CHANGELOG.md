@@ -8,11 +8,8 @@ version, noted here for its users.
 Additive (bff, agent and core adopt it in their own stories, each deleting its copy of the check):
 
 - `pqtls.Check(t, root)`: one test per repository fails when its tracked files leave Go's post-quantum TLS defaults
-  (X25519MLKEM768). It reads every tracked file under root but Markdown and `testdata`, and reports `tlsmlkem`, a
-  GODEBUG default before Go 1.24 (`default=go1.N`, an old or missing `go` line), `CurvePreferences`, a `tls.Config`
-  without `MinVersion`, and outside tests a `MinVersion` other than TLS 1.2 or 1.3 or a `MaxVersion` other than 1.3.
-  It needs git 2.31 or later; run it with `-count=1`. The package documentation lists what it reads, misses and
-  over-reports.
+  (X25519MLKEM768). It needs git 2.31 or later; run it with `-count=1`. The package documentation lists what it
+  reads, reports, misses and over-reports.
 
 ## v0.14.2
 

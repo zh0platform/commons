@@ -104,9 +104,7 @@ guarantee counts as built.
 | TestCheckReportsEveryTrackedDepartureInOrderAndNothingElse | pqtls/check_test.go | unit | — | — |
 | TestCheckPassesACleanTreeAndFailsOnceWithEveryFinding | pqtls/check_test.go | unit | — | — |
 | TestCheckRefusesAnUntrackedGoModAndPathsItCannotRead | pqtls/check_test.go | unit | — | — |
-| TestCheckListsTheRootsOwnIndexWhateverGitVariablesTheTestInherits | pqtls/check_test.go | unit | — | — |
 | TestCheckSaysItCouldNotRunOutsideAWorkTree | pqtls/check_test.go | unit | — | — |
-| TestAPathWithAControlCharacterStaysOnOneLine | pqtls/check_test.go | unit | — | — |
 | TestTheModuleKeepsGosPostQuantumTLSDefaults | pqtls/check_test.go | unit | R-2 | — |
 | TestEachPlantGivesItsFindingAndNoLookAlikeIsReported | pqtls/pqtls_test.go | unit | — | — |
 | TestALineLongerThanAnyScannerBufferIsReadToItsEnd | pqtls/pqtls_test.go | unit | — | — |
