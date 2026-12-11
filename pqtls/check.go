@@ -20,7 +20,8 @@ import (
 //
 // It reads the files in Git's index under root, from the work tree, but testdata folders and Markdown, and reports:
 //
-//   - tlsmlkem, in a file or a //go:debug directive;
+//   - tlsmlkem, anywhere in a file (Go strings and comments included) but a _test.go file, where only a //go:debug
+//     directive counts;
 //   - default=go1.N with N below 24, in a file or a directive, and a go.mod or go.work whose go line is before 1.24 or
 //     missing;
 //   - CurvePreferences, and a tls.Config literal without MinVersion, tests included;
@@ -28,14 +29,14 @@ import (
 //     than to tls.VersionTLS13, by a key or a plain assignment;
 //   - a Go file that does not parse; an untracked go.mod; a tracked link, missing file or unreadable file.
 //
-// Misses: tlsmlkem in a Go string or comment, and Go code that sets GODEBUG; new(tls.Config), var c tls.Config, a
-// dot import of crypto/tls, a type alias, an elided literal type, a config a library builds; ++, -- or a range clause
-// on a version; a local name that shadows the import; a submodule's files; a go.work above root; with GIT_DIR or
-// GIT_INDEX_FILE set (as in a hook), Git lists that repository instead.
+// Misses: Go code that sets GODEBUG without the whole name, such as to old defaults or a name built from parts;
+// new(tls.Config), var c tls.Config, a dot import of crypto/tls, a type alias, an elided literal type, a config a
+// library builds; ++, -- or a range clause on a version; a local name that shadows the import; a submodule's files; a
+// go.work above root; with GIT_DIR or GIT_INDEX_FILE set (as in a hook), Git lists that repository instead.
 //
-// Over-reports: tlsmlkem=1 and a script naming tlsmlkem; a product's own field named CurvePreferences, MinVersion or
-// MaxVersion; a literal whose floor is assigned on a later line; a //go:debug directive in a library package or a
-// nested module.
+// Over-reports: tlsmlkem=1, and a script, a Go comment or a Go string outside tests naming tlsmlkem; a product's own
+// field named CurvePreferences, MinVersion or MaxVersion; a literal whose floor is assigned on a later line; a
+// //go:debug directive in a library package or a nested module.
 //
 // It needs git 2.31 or later and a full work tree. Run it with -count=1: the test cache does not see a newly tracked
 // file.

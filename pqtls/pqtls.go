@@ -53,12 +53,24 @@ var versionFields = map[string]struct {
 	"MaxVersion": {ruleMaxVersion, []string{"VersionTLS13"}},
 }
 
-// judge returns the findings of one tracked file, path relative to the root. A Go file is judged by its //go:debug
-// directives and its syntax tree; any other file by its bytes.
+// judge returns the findings of one tracked file, path relative to the root, each once. A Go file is judged by its
+// //go:debug directives and its syntax tree, and outside tests also by its bytes for the name; any other file by its
+// bytes.
 func judge(name string, content []byte) []finding {
 	var found []finding
-	add := func(line int, r rule) { found = append(found, finding{name, line, r}) }
+	add := func(line int, r rule) {
+		if f := (finding{name, line, r}); !slices.Contains(found, f) {
+			found = append(found, f)
+		}
+	}
 	if strings.HasSuffix(name, ".go") {
+		if !strings.HasSuffix(name, "_test.go") { // the name only: Go code is read for default=go1.N in its directives
+			judgeText(content, 1, func(line int, r rule) {
+				if r == ruleName {
+					add(line, r)
+				}
+			})
+		}
 		judgeGo(name, content, add)
 	} else {
 		judgeText(content, 1, add)
