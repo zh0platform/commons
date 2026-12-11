@@ -3,6 +3,14 @@
 Versions follow semantic versioning. While the module is `v0`, a breaking change to an exported name is a new minor
 version, noted here for its users.
 
+## v0.15.1
+
+Changed (no exported name changes; agent takes it in US-67):
+
+- `pqtls.Check` also reports the name tlsmlkem anywhere in a Go file outside `_test.go` files, strings and comments
+  included, such as `os.Setenv("GODEBUG", "tlsmlkem=0")`; `_test.go` files keep their rules. A tree that passed
+  before can now fail; bff, agent and core pass.
+
 ## v0.15.0
 
 Additive (bff, agent and core adopt it in their own stories, each deleting its copy of the check):

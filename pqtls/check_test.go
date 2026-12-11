@@ -94,9 +94,19 @@ func TestCheckSaysItCouldNotRunOutsideAWorkTree(t *testing.T) {
 	}
 }
 
-// TestTheModuleKeepsGosPostQuantumTLSDefaults is commons' own run of the check.
+// TestTheModuleKeepsGosPostQuantumTLSDefaults is commons' own run of the check. The check's own source names the
+// setting it looks for, in its needle, its report and its documentation, so only those two files may name it.
 func TestTheModuleKeepsGosPostQuantumTLSDefaults(t *testing.T) {
-	Check(t, "..")
+	found, err := findings("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found = slices.DeleteFunc(found, func(f finding) bool {
+		return f.rule == ruleName && (f.path == "pqtls/check.go" || f.path == "pqtls/pqtls.go")
+	})
+	if len(found) > 0 {
+		t.Errorf("departures from Go's post-quantum TLS defaults: %v", found)
+	}
 }
 
 // repository makes a Git repository in a temporary folder with the files given, all added to the index.

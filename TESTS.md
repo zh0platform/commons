@@ -149,4 +149,5 @@ guarantee counts as built.
 ## Rules
 
 - **R-1**: `cmd/test-map` imports only the standard library, so any repository can run it with `go run`.
-- **R-2**: the module keeps Go's post-quantum TLS defaults: `pqtls.Check` reports nothing on its tracked files.
+- **R-2**: the module keeps Go's post-quantum TLS defaults: `pqtls` finds nothing on its tracked files but the name
+  of the setting in the check's own two source files.

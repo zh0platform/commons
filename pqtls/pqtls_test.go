@@ -21,6 +21,7 @@ var plants = map[string][]finding{
 	".env.example":             {{".env.example", 1, ruleName}},
 	"capacity/app.env":         {{"capacity/app.env", 1, ruleName}},
 	"code/debug.go":            {{"code/debug.go", 1, ruleName}},
+	"code/setenv.go":           {{"code/setenv.go", 5, ruleName}},
 
 	"default-line/go.mod":  {{"default-line/go.mod", 5, ruleDefault}},
 	"default-block/go.mod": {{"default-block/go.mod", 6, ruleDefault}},
