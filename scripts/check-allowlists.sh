@@ -138,7 +138,7 @@ check_trivy() {
 
 # test/zap/allowlist.tsv: ID, rule, URL, expiry and reason, tab-separated. The URL is an anchored pattern of one https
 # host, or one http host of a single label with a letter and an explicit port (a scan inside the Compose network, such
-# as http://agent:8080), and a path of at least two segments, none of them . or .., optionally ending in /.*; it holds
+# as http://app:8080), and a path of at least two segments, none of them . or .., optionally ending in /.*; it holds
 # no quote, class, group, alternation or other quantifier, so it cannot widen past that path. Rules 10021 (no nosniff)
 # and 10038 (HTML without a Content-Security-Policy) take no entry: the scan judges them High whatever ZAP's risk, and
 # an entry would drop the very instances it exists to catch.

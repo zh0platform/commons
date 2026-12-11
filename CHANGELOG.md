@@ -8,7 +8,7 @@ version, noted here for its users.
 Changed (no exported name changes; bff and core sync the scripts with this bump):
 
 - `scripts/check-allowlists.sh` also accepts a `test/zap/allowlist.tsv` URL on an http host of one label with a
-  letter and an explicit port (`^http://agent:8080/<segment>/<segment>[/.*]$`), for a scan inside the Compose network;
+  letter and an explicit port (`^http://app:8080/<segment>/<segment>[/.*]$`), for a scan inside the Compose network;
   a dotted http host, http without a port and an IP literal stay refused. Three new refusal fixtures under
   `test/allowlists/` come with `make sync-scripts`. agent can drop its named difference and take the shared script.
 

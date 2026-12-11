@@ -111,7 +111,7 @@ commit, never the value.
 shared check; the module ships no image). Each entry has an ID, a reason and an expiry, and fails `make qa` from its
 expiry date; a Betterleaks entry names one file and one exact value. A real secret is rotated, never listed. A
 product's ZAP list takes no entry for rule 10021 or 10038, which its scan judges High whatever ZAP's risk. Its URL is an
-https host, or an http host of one label with a port (`http://agent:8080/...`) for a scan inside the Compose network,
+https host, or an http host of one label with a port (`http://app:8080/...`) for a scan inside the Compose network,
 never a public host over http.
 
 **Shared scanning form.** commons is the one source of the scanning scripts products run: `scripts/shared.list`
