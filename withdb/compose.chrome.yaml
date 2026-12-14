@@ -5,7 +5,7 @@
 # Chromium as one argument, spaces included. The service is healthy once DevTools answers through the relay.
 services:
   chrome:
-    image: chromedp/headless-shell:159.0.8154.13@sha256:381353d3530ab9d579d2fe8b9c0f4519c995617f5a71daf6bb649e2d12005bd9
+    image: chromedp/headless-shell:160.0.8171.0@sha256:e2d2e25553d187f044dae3828e0b85c6049599b8bbb432b7516540454514865c
     environment:
       WITHDB_SERVER_SPKI: ${WITHDB_SERVER_SPKI:?}
     entrypoint:
