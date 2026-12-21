@@ -10,6 +10,7 @@ import (
 	"runtime/pprof"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -89,6 +90,7 @@ func TestEachPathShowsAtTheTargetTheClientAndTheRecord(t *testing.T) {
 					if more := rest(t, conn); more != "" {
 						t.Errorf("the target got %q more", more)
 					}
+					_ = conn.Close()
 				case !tc.silent:
 					_ = conn.Close()
 				}
@@ -260,6 +262,10 @@ func TestAHoldEndsByItsClientLeavingWhenAskedTo(t *testing.T) {
 		close(goOn)
 		send(t, store.next(t), answer(200, ""))
 		fate(t, r, 1, Landed)
+		r.Observe(nil)
+		send(t, dial(t, r.Address()), put("/k", "body")) // Deliver removed the armed hold too
+		send(t, store.next(t), answer(200, ""))
+		fate(t, r, 2, Landed)
 		if r.Held() != 1 {
 			t.Errorf("held %d", r.Held())
 		}
@@ -282,7 +288,8 @@ func TestAHoldEndsByItsClientLeavingWhenAskedTo(t *testing.T) {
 		send(t, dial(t, r.Address()), put("/k", "body"))
 		held(t, r, 3)
 		r.Refuse()
-		r.Deliver()
+		r.Deliver() // while refused: lost, also when the relay resumes at once
+		r.Resume()
 		fate(t, r, 3, Lost)
 		store.nothingMore(t)
 	})
@@ -375,13 +382,19 @@ func TestMessagesGoOnAsReceived(t *testing.T) {
 		send(t, conn, continued+answer(200, "x"))
 		expect(t, c, answer(200, "x"))
 	})
-	t.Run("a chunked body cut at half of its bytes", func(t *testing.T) {
+	t.Run("a body cut at half of its bytes, whatever the target says meanwhile", func(t *testing.T) {
 		store := newTarget(t)
 		r := New(t, store.address())
-		r.Arm(Arming{Fault: CutBody})
-		send(t, dial(t, r.Address()), chunked)
-		if got, want := rest(t, store.next(t)), chunked[:len(chunked)-len(chunks)+len(chunks)/2]; got != want {
-			t.Errorf("the target got %q, want %q", got, want)
+		for _, request := range []struct{ whole, body string }{{chunked, chunks}, {early, large}} {
+			r.Arm(Arming{Fault: CutBody})
+			send(t, dial(t, r.Address()), request.whole)
+			conn := store.next(t)
+			send(t, conn, continued)
+			want := request.whole[:len(request.whole)-len(request.body)+len(request.body)/2]
+			if got := rest(t, conn); got != want {
+				t.Errorf("the target got %d bytes, want %d", len(got), len(want))
+			}
+			_ = conn.Close()
 		}
 	})
 }
@@ -513,7 +526,10 @@ func TestRefuseResumeAndCloseFromInBothModes(t *testing.T) {
 				_ = conn.Close()
 				t.Error("a refusing relay was reached")
 			}
+			var addressed sync.WaitGroup
+			addressed.Go(func() { r.Address() }) // from any goroutine, at any time
 			r.Resume()
+			addressed.Wait()
 			if beyond != nil && rest(t, beyond) != "" {
 				t.Error("the target got bytes nobody sent")
 			}
@@ -558,6 +574,10 @@ func TestRefuseResumeAndCloseFromInBothModes(t *testing.T) {
 		if got := rest(t, conn); got != "" {
 			t.Errorf("the target read %q", got)
 		}
+		_ = store.listener.Close()
+		if got := rest(t, dial(t, r.Address())); got != "" { // nothing to dial
+			t.Errorf("read %q", got)
+		}
 	})
 	// A connection the system accepted before a refusal or the end, and the relay takes only after it.
 	t.Run("a connection taken late", func(t *testing.T) {
@@ -583,6 +603,11 @@ func TestRefuseResumeAndCloseFromInBothModes(t *testing.T) {
 			late(owner, r, epoch)
 		})
 		late(t, r, r.epoch)
+		r.Resume()
+		if conn, err := net.Dial("tcp", r.Address()); err == nil {
+			_ = conn.Close()
+			t.Error("a relay listened again after its test ended")
+		}
 		store.nothingMore(t)
 	})
 }

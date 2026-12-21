@@ -70,6 +70,9 @@ func start(t testing.TB, target string, raw bool) *Relay {
 	}
 	r.mu.Lock()
 	err := r.listen()
+	if err == nil {
+		r.address = r.listener.Addr().String() // from here on it never changes
+	}
 	r.mu.Unlock()
 	if err != nil {
 		t.Fatalf("faultrelay: listen: %v", err)
@@ -154,7 +157,7 @@ func (r *Relay) listen() error {
 	if err != nil {
 		return err
 	}
-	r.listener, r.address = listener, listener.Addr().String()
+	r.listener = listener
 	epoch, shut := context.WithCancel(context.Background()) // the test's own context is over before its cleanups run
 	r.epoch, r.shut = epoch, shut
 	r.running.Go(func() { r.accept(epoch, listener) })
@@ -247,11 +250,12 @@ func (r *Relay) pipe(epoch context.Context, client net.Conn) {
 		return
 	}
 	var back sync.WaitGroup
-	back.Go(func() {
-		_, _ = io.Copy(client, target)
-		r.release(client)
-	})
-	_, _ = io.Copy(target, client)
-	r.release(target)
+	carry := func(to, from net.Conn) {
+		_, _ = io.Copy(to, from)
+		r.release(to)
+		r.release(from)
+	}
+	back.Go(func() { carry(client, target) })
+	carry(target, client)
 	back.Wait()
 }

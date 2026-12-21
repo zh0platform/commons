@@ -3,6 +3,7 @@ package faultrelay
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"sync"
 	"time"
@@ -43,9 +44,7 @@ func (r *Relay) request(epoch context.Context, client *wire) bool {
 		if r.wait(client, p) != delivered {
 			return r.last(p, Lost)
 		}
-		r.mu.Lock()
-		epoch = r.epoch // a held request outlives its client's connection, and a Refuse
-		r.mu.Unlock()
+		epoch = p.hold.epoch
 	}
 	answer, fate := r.forward(epoch, p)
 	if fate != Landed {
@@ -91,8 +90,12 @@ func (r *Relay) forward(epoch context.Context, p *passage) (message, Fate) {
 	}
 	_ = conn.SetDeadline(deadline)
 	if p.fault == CutBody {
+		defer r.release(conn)
 		_, _ = conn.Write(send)
-		r.release(conn)
+		if half, ok := conn.(*net.TCPConn); ok {
+			_ = half.CloseWrite()
+		}
+		_, _ = io.Copy(io.Discard, conn) // closed with an answer unread, the target could lose a part of what was sent
 		return message{}, Lost
 	}
 	var writing sync.WaitGroup
@@ -116,13 +119,14 @@ func (r *Relay) wait(client *wire, p *passage) ending {
 	if h.watched {
 		var watch sync.WaitGroup
 		watch.Go(func() {
-			if _, err := client.reader.Peek(1); err == nil {
-				r.t.Errorf("faultrelay: the client of %s %s sent on while held, so its leaving cannot be seen", p.Method, p.URL)
-				return
-			}
+			_, err := client.reader.Peek(1)
 			r.mu.Lock()
 			defer r.mu.Unlock()
-			r.resolve(h, clientLeft) // nothing when the deadline below ended the watch
+			if err != nil {
+				r.resolve(h, clientLeft) // nothing when the deadline below ended the watch
+			} else if h.end == 0 {
+				r.t.Errorf("faultrelay: the client of %s %s sent on while held, so its leaving cannot be seen", p.Method, p.URL)
+			}
 		})
 		defer func() {
 			_ = client.SetReadDeadline(time.Unix(1, 0)) // ends the watch

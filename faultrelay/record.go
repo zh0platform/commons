@@ -1,6 +1,7 @@
 package faultrelay
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"slices"
@@ -75,6 +76,7 @@ type record struct {
 type hold struct {
 	watched  bool
 	end      ending
+	epoch    context.Context // the relay's when it was resolved: a held request outlives its client's, and a Refuse
 	resolved chan struct{}
 }
 
@@ -245,7 +247,7 @@ func (r *Relay) tell(p *passage, fate, failed Fate) bool {
 // resolve ends a hold, unless it has ended. Under mu.
 func (r *Relay) resolve(h *hold, end ending) {
 	if h.end == 0 {
-		h.end = end
+		h.end, h.epoch = end, r.epoch
 		close(h.resolved)
 		delete(r.holds, h)
 	}
