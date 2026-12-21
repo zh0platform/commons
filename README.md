@@ -50,7 +50,7 @@ Compose file may give its `command` list as Chromium flags), all on ephemeral lo
 the run. A runner in a container (`/.dockerenv`) attaches its container to that network once the services are healthy
 and hands out their names there instead: `postgres.<run>` port 5432, `https://idp.test.<run>:8443`, chrome's IPv4
 address on the network with port 9222, and `WITHDB_NETWORK=<run>`; a product's code that reaches one of its own Compose
-services takes its address from `withdb.Address`. The server certificate names `127.0.0.1`, `::1`, `postgres`,
+services takes its address from `withdb.Service`. The server certificate names `127.0.0.1`, `::1`, `postgres`,
 `idp.test` and the product's `Names`, each name also as `<name>.<run>`, never `localhost`. The variables handed to the command and to Compose,
 and the server-flag variable a product's own Compose file may set (`<prefix>PG_FLAGS`), are listed in the `withdb`
 documentation; they carry the product's prefix.
@@ -126,7 +126,7 @@ runs `make qa` in it on `linux/arm64`, with the host's Docker socket:
 - **Sibling containers.** withdb's and Compose's services, and images a repository's e2e builds, start beside the qa
   container through the socket. A withdb runner in the qa container attaches it to its run's network and hands out
   the services' names there (above); a product's code that reads one of its own services' addresses takes it from
-  `withdb.Address`.
+  `withdb.Service`.
 - **Host paths.** The checkout, its Git folder (a worktree's too), the run's temporary folder (`TMPDIR`), and the
   workspace file `GOWORK` names with its modules are mounted at their host paths, so a bind mount in a Compose file
   (a folder from `t.TempDir()`, a realm folder) names a path the Docker host has. The host's Go module and build caches

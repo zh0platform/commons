@@ -153,6 +153,7 @@ guarantee counts as built.
 | TestALeftoverIsNamedWithEveryCommandThatRemovesIt | withdb/withdb_test.go | unit | — | G-1 |
 | TestACallEndsAlthoughAChildHoldsItsOutput | withdb/withdb_test.go | unit | — | — |
 | TestAFormThatBreaksOffIsNotOpened | withdb/withdb_test.go | unit | — | G-7 |
+| TestServiceAnswersOnlyInARunsComposeProject | withdb/withdb_test.go | unit | — | — |
 
 ## Rules
 

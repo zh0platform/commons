@@ -11,6 +11,8 @@ Additive (control-plane and agent replace their own relay copies in their migrat
   records each request, and holds, cuts or loses the one a test arms; `NewRaw` passes bytes for TLS and refuses or
   closes connections. New guarantee G-15; G-8 covers it too. The record has a fifth fate, `unanswered`, for a request that
   may or may not have reached the target's code: a consumer that knows four passes over it.
+- `withdb.Service(ctx, service, port)`: where the command of a run whose product gives Compose files reaches any
+  service of its project, published or by name on the run's network.
 
 ## v0.15.1
 
