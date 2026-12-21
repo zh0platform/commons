@@ -24,7 +24,8 @@ const (
 	messageBound  = 256 << 20       // one request or answer, as received
 )
 
-// Relay is one relay; its calls are safe from any goroutine.
+// Relay is one relay. Its calls are safe from any goroutine; those that can fail the test at once (Await, Resume, and a
+// call that cannot be meant) belong on the test's own.
 type Relay struct {
 	t       testing.TB
 	target  string
@@ -91,7 +92,7 @@ func (r *Relay) Accepted() int {
 	return r.accepted
 }
 
-// Await returns once condition holds, looking again at each change of the relay; after two minutes, or once the test's
+// Await returns once condition holds, looking again whenever a connection or a request gets on; after two minutes, or once the test's
 // end began, it fails the test with what it waited for.
 func (r *Relay) Await(what string, condition func() bool) {
 	r.t.Helper()
@@ -120,6 +121,11 @@ func (r *Relay) Refuse() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.close()
+	for h := range r.holds {
+		if h.watched {
+			r.resolve(h, clientLeft) // the client is gone by this call; a Resume and a Deliver may follow at once
+		}
+	}
 	r.change()
 }
 
@@ -198,9 +204,9 @@ func (r *Relay) admit(epoch context.Context, conn net.Conn) bool {
 // release closes a socket; again is harmless.
 func (r *Relay) release(conn net.Conn) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	_ = conn.Close() // with its entry, so that no Refuse returns between the two
 	delete(r.sockets, conn)
-	r.mu.Unlock()
-	_ = conn.Close()
 }
 
 func (r *Relay) accept(epoch context.Context, listener net.Listener) {

@@ -164,11 +164,17 @@ func held(t *testing.T, r *Relay, n int) {
 	r.Await(fmt.Sprintf("hold %d", n), func() bool { return r.Held() == n })
 }
 
-// sockets is how many connections the relay has open.
-func sockets(r *Relay) int {
+// openSockets is how many of the relay's connections are open: a closed one takes no deadline.
+func openSockets(r *Relay) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return len(r.sockets)
+	n := 0
+	for conn := range r.sockets {
+		if conn.SetWriteDeadline(time.Time{}) == nil {
+			n++
+		}
+	}
+	return n
 }
 
 // recording is a test's TB whose failures the test reads; Fatalf ends the calling goroutine, as the real one does.

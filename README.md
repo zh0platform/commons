@@ -82,9 +82,8 @@ relay.Await("the second PUT held", func() bool { return relay.Held() == 1 })
 writer.Kill()
 relay.Deliver()
 relay.Await("it landed", func() bool {
-	return slices.ContainsFunc(relay.Requests(), func(q faultrelay.Request) bool {
-		return q.N == 2 && q.Fate == faultrelay.Landed && q.Status == http.StatusOK
-	})
+	puts := slices.DeleteFunc(relay.Requests(), func(q faultrelay.Request) bool { return q.Method != http.MethodPut })
+	return puts[1].Fate == faultrelay.Landed && puts[1].Status == http.StatusOK
 })
 
 // In front of a TLS server: bytes only. Its second connection closes at once; then none is accepted for a while.
@@ -107,6 +106,11 @@ relay.Deliver() // whatever is held by now goes on, and no later DELETE is held
 
 relay.Arm(faultrelay.Arming{Every: true, Fault: faultrelay.CloseFirst}) // the store is unreachable
 relay.Arm(faultrelay.Arming{})                                          // and back
+
+// One relay behind the other: a marker before the store sees a request, and one before its answer goes back. A marker
+// that cannot be written fails the request.
+recorder := faultrelay.New(t, relay.Address())
+recorder.Observe(func(q faultrelay.Request) error { return markers.Write(q.Method, q.URL.Path, string(q.Fate)) })
 ```
 
 **The Linux run before a push** (the arm64 run of a repository whose pull requests run qa on x64 only).

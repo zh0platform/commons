@@ -89,17 +89,19 @@ func (r *Relay) forward(epoch context.Context, p *passage) (message, Fate) {
 		return message{}, Lost
 	}
 	_ = conn.SetDeadline(deadline)
-	if p.fault == CutBody {
-		defer r.release(conn)
-		_, _ = conn.Write(send)
-		if half, ok := conn.(*net.TCPConn); ok {
+	var writing sync.WaitGroup
+	writing.Go(func() {
+		_, _ = conn.Write(send) // when it fails the answer tells
+		if half, ok := conn.(*net.TCPConn); ok && p.fault == CutBody {
 			_ = half.CloseWrite()
 		}
+	})
+	if p.fault == CutBody {
 		_, _ = io.Copy(io.Discard, conn) // closed with an answer unread, the target could lose a part of what was sent
+		writing.Wait()
+		r.release(conn)
 		return message{}, Lost
 	}
-	var writing sync.WaitGroup
-	writing.Go(func() { _, _ = conn.Write(send) }) // when it fails the answer tells
 	status, answer, err := newWire(conn, r.largest).readAnswer(p.Method)
 	r.release(conn)
 	writing.Wait()

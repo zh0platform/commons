@@ -105,7 +105,9 @@ func (r *Relay) Arm(a Arming) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.arming = a
+	if !r.ended {
+		r.arming = a
+	}
 }
 
 // Deliver sends every held request on to the target and every held answer to its client, and removes an armed hold. It
@@ -135,7 +137,9 @@ func (r *Relay) Observe(observer func(Request) error) {
 	r.onlyHTTP("Observe")
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.observer = observer
+	if !r.ended {
+		r.observer = observer // else the one that is there hears the last fates too
+	}
 }
 
 // Requests is every request read whole so far; request N is at index N-1.
@@ -229,12 +233,13 @@ func (r *Relay) tell(p *passage, fate, failed Fate) bool {
 	if err != nil {
 		p.Fate = failed
 	}
+	began := r.requests[p.N-1].Fate == p.fault.holdsAt() // only of a hold
 	r.requests[p.N-1] = p.Request
 	switch {
 	case p.hold == nil:
 	case p.Fate != Sent && p.Fate != Landed: // the last one
 		r.resolve(p.hold, dropped)
-		if p.hold.end == clientLeft {
+		if began && p.hold.end == clientLeft {
 			r.left++
 		}
 	case p.Fate == p.fault.holdsAt():

@@ -28,23 +28,21 @@ type wire struct {
 	over    bool // the connection ended
 }
 
-// source is the wire as its reader reads it.
-type source struct{ *wire }
-
-func (s source) Read(p []byte) (int, error) {
-	room := s.largest - len(s.kept)
-	n, err := s.Conn.Read(p[:min(len(p), max(room, 1))]) // at the bound only the connection's end may follow
+// Read is the reader's: it keeps what comes.
+func (w *wire) Read(p []byte) (int, error) {
+	room := w.largest - len(w.kept)
+	n, err := w.Conn.Read(p[:min(len(p), max(room, 1))]) // at the bound only the connection's end may follow
 	if n > room {
-		return 0, fmt.Errorf("%w: a message of more than %d bytes", errNotCarried, s.largest)
+		return 0, fmt.Errorf("%w: a message of more than %d bytes", errNotCarried, w.largest)
 	}
-	s.kept = append(s.kept, p[:n]...)
-	s.over = err != nil
+	w.kept = append(w.kept, p[:n]...)
+	w.over = err != nil
 	return n, err
 }
 
 func newWire(conn net.Conn, largest int) *wire {
 	w := &wire{Conn: conn, largest: largest}
-	w.reader = bufio.NewReaderSize(source{w}, headroom)
+	w.reader = bufio.NewReaderSize(w, headroom)
 	return w
 }
 
@@ -80,8 +78,8 @@ func (w *wire) readRequest() (Request, message, error) {
 	if err != nil {
 		return Request{}, message{}, err
 	}
-	if first[0] <= ' ' || first[0] > '~' { // TLS, say, whose client may wait without ever ending a line
-		return Request{}, message{}, fmt.Errorf("it begins with %q", first)
+	if _, err := http.NewRequest(string(first), "/", nil); err != nil { // TLS, say, whose client may never end a line
+		return Request{}, message{}, err
 	}
 	parsed, err := http.ReadRequest(w.reader)
 	if err != nil {
