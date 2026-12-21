@@ -3,6 +3,15 @@
 Versions follow semantic versioning. While the module is `v0`, a breaking change to an exported name is a new minor
 version, noted here for its users.
 
+## v0.16.0
+
+Additive (control-plane and agent replace their own relay copies in their migration stories):
+
+- `faultrelay`: `New(t, target)` stands in front of an HTTP/1 test system, passes every byte on as it came, counts and
+  records each request, and holds, cuts or loses the one a test arms; `NewRaw` passes bytes for TLS and refuses or
+  closes connections. New guarantee G-15; G-8 covers it too. The record has a fifth fate, `unanswered`, for a request that
+  may or may not have reached the target's code: a consumer that knows four passes over it.
+
 ## v0.15.1
 
 Changed (no exported name changes; agent takes it in US-67):
