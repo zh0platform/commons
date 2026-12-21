@@ -101,7 +101,7 @@ func (r *Relay) forward(epoch context.Context, p *passage) (message, Fate) {
 	r.release(conn)
 	writing.Wait()
 	if err != nil {
-		if errors.Is(err, errTooLarge) || errors.Is(err, errUpgrade) {
+		if errors.Is(err, errNotCarried) {
 			r.t.Errorf("faultrelay: the answer to %s %s: %v", p.Method, p.URL, err)
 		}
 		return message{}, Unanswered

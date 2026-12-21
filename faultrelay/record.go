@@ -18,7 +18,16 @@ const (
 	CutAnswer   Fault = "cut answer"   // the target's whole answer was read, and the client's connection closes
 )
 
-func (f Fault) holds() bool { return f == HoldRequest || f == HoldAnswer }
+// holdsAt is the fate at which the fault holds a request; empty: it is no hold.
+func (f Fault) holdsAt() Fate {
+	switch f {
+	case HoldRequest:
+		return Sent
+	case HoldAnswer:
+		return Landed
+	}
+	return ""
+}
 
 // Fate is what became of a request, as far as the relay knows.
 type Fate string
@@ -55,8 +64,7 @@ type Request struct {
 
 // record is what a relay in HTTP mode knows, under the relay's mu.
 type record struct {
-	arming     Arming
-	matched    int // requests that matched the arming
+	arming     Arming // its Skip counts down
 	observer   func(Request) error
 	requests   []Request
 	holds      map[*hold]struct{} // unresolved, also those that have not begun
@@ -65,7 +73,6 @@ type record struct {
 
 // hold is resolved once, by whichever end comes first.
 type hold struct {
-	begins   Fate // Sent for a request, Landed for an answer
 	watched  bool
 	end      ending
 	resolved chan struct{}
@@ -96,7 +103,7 @@ func (r *Relay) Arm(a Arming) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.arming, r.matched = a, 0
+	r.arming = a
 }
 
 // Deliver sends every held request on to the target and every held answer to its client, and removes an armed hold. It
@@ -184,18 +191,17 @@ func (r *Relay) enter(p *passage) {
 	defer r.mu.Unlock()
 	p.N = len(r.requests) + 1
 	r.requests = append(r.requests, p.Request)
-	if a := r.arming; a.Fault != "" && (a.Method == "" || a.Method == p.Method) {
-		if r.matched++; r.matched > a.Skip {
-			p.fault = a.Fault
-			if !a.Every {
-				r.arming = Arming{}
-			}
+	switch a := r.arming; {
+	case a.Fault == "" || a.Method != "" && a.Method != p.Method:
+	case a.Skip > 0:
+		r.arming.Skip--
+	default:
+		p.fault = a.Fault
+		if !a.Every {
+			r.arming = Arming{}
 		}
-		if p.fault.holds() {
-			p.hold = &hold{begins: Sent, watched: a.UntilClientLeaves, resolved: make(chan struct{})}
-			if p.fault == HoldAnswer {
-				p.hold.begins = Landed
-			}
+		if a.Fault.holdsAt() != "" {
+			p.hold = &hold{watched: a.UntilClientLeaves, resolved: make(chan struct{})}
 			r.holds[p.hold] = struct{}{}
 			if r.ended {
 				r.resolve(p.hold, dropped)
@@ -229,7 +235,7 @@ func (r *Relay) tell(p *passage, fate, failed Fate) bool {
 		if p.hold.end == clientLeft {
 			r.left++
 		}
-	case p.Fate == p.hold.begins:
+	case p.Fate == p.fault.holdsAt():
 		r.held++
 	}
 	r.change()
@@ -250,7 +256,7 @@ func (r *Relay) resolveAll(end ending) {
 	for h := range r.holds {
 		r.resolve(h, end)
 	}
-	if r.arming.Fault.holds() {
+	if r.arming.Fault.holdsAt() != "" {
 		r.arming = Arming{}
 	}
 }

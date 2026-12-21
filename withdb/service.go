@@ -5,10 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
+	"net/netip"
 	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 )
 
@@ -20,16 +19,13 @@ func Service(ctx context.Context, service, port string) (string, error) {
 	if os.Getenv("COMPOSE_PROJECT_NAME") == "" {
 		return "", errors.New("withdb.Service: no COMPOSE_PROJECT_NAME: not the command of a run whose product gives Compose files")
 	}
-	if os.Getenv(networkVariable) != "" {
-		return Address(service, port, ""), nil
+	if named := Address(service, port, ""); named != "" {
+		return named, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, callBound)
 	defer cancel()
-	out, err := output(command(ctx, "docker", "compose", "port", service, port))
+	out, err := new(stack).docker(ctx, "compose", "port", service, port) // in this process's own folder and environment
 	if err != nil {
-		if ctx.Err() != nil {
-			err = fmt.Errorf("%w (%w)", err, ctx.Err())
-		}
 		var said []byte
 		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 			said = bytes.TrimSpace(exit.Stderr)
@@ -37,11 +33,7 @@ func Service(ctx context.Context, service, port string) (string, error) {
 		return "", fmt.Errorf("docker compose port %s %s: %w: %s", service, port, err, said)
 	}
 	address := strings.TrimSpace(string(out))
-	host, published, err := net.SplitHostPort(address)
-	if err == nil {
-		_, err = strconv.ParseUint(published, 10, 16)
-	}
-	if err != nil || host == "" {
+	if _, err := netip.ParseAddrPort(address); err != nil {
 		return "", fmt.Errorf("docker compose port %s %s answered %q, not one host:port", service, port, address)
 	}
 	return address, nil

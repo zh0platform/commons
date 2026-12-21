@@ -5,7 +5,6 @@ import (
 	"io"
 	"net"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -67,18 +66,17 @@ func (s *target) nothingMore(t *testing.T) {
 	}
 }
 
-// client is a plain connection, so that every byte and its end are the test's to see.
-type client struct{ net.Conn }
-
-func dial(t *testing.T, address string) client {
+// dial is a client on a plain connection, so that every byte and its end are the test's to see.
+func dial(t *testing.T, address string) *net.TCPConn {
 	t.Helper()
-	conn, err := net.Dial("tcp", address)
-	if err != nil {
+	dialled, err := net.Dial("tcp", address)
+	conn, ok := dialled.(*net.TCPConn)
+	if !ok {
 		t.Fatal(err)
 	}
 	_ = conn.SetDeadline(time.Now().Add(watchdog))
 	t.Cleanup(func() { _ = conn.Close() })
-	return client{conn}
+	return conn
 }
 
 func send(t *testing.T, conn net.Conn, message string) {
@@ -108,11 +106,9 @@ func rest(t *testing.T, conn net.Conn) string {
 }
 
 // reset ends the connection with a reset, so that the other side's writes fail.
-func (c client) reset() {
-	if tcp, ok := c.Conn.(*net.TCPConn); ok {
-		_ = tcp.SetLinger(0)
-	}
-	_ = c.Close()
+func reset(conn *net.TCPConn) {
+	_ = conn.SetLinger(0)
+	_ = conn.Close()
 }
 
 func put(path, body string) string {
@@ -162,59 +158,55 @@ func fate(t *testing.T, r *Relay, n int, want Fate) {
 	})
 }
 
+// held waits until n holds have begun.
+func held(t *testing.T, r *Relay, n int) {
+	t.Helper()
+	r.Await(fmt.Sprintf("hold %d", n), func() bool { return r.Held() == n })
+}
+
+// sockets is how many connections the relay has open.
+func sockets(r *Relay) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.sockets)
+}
+
 // recording is a test's TB whose failures the test reads; Fatalf ends the calling goroutine, as the real one does.
 type recording struct {
 	testing.TB
-	mu       sync.Mutex
-	messages []string
-	said     chan struct{}
+	said chan string
 }
 
-func (r *recording) Errorf(format string, args ...any) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.messages = append(r.messages, fmt.Sprintf(format, args...))
-	select {
-	case r.said <- struct{}{}:
-	default: // nobody waits for it
-	}
-}
+func newRecording(t *testing.T) *recording { return &recording{t, make(chan string, 100)} }
 
-// reported waits for a failure one of the relay's goroutines reports.
-func (r *recording) reported(t *testing.T) {
-	t.Helper()
-	select {
-	case <-r.said:
-	case <-time.After(watchdog):
-		t.Fatal("the relay never failed its test")
-	}
-}
+func (r *recording) Errorf(format string, args ...any) { r.said <- fmt.Sprintf(format, args...) }
 
 func (r *recording) Fatalf(format string, args ...any) {
 	r.Errorf(format, args...)
 	runtime.Goexit()
 }
 
-// failed is what call reported, or what the relay's goroutines reported meanwhile.
+// reported waits for a failure one of the relay's goroutines reports.
+func (r *recording) reported(t *testing.T) string {
+	t.Helper()
+	select {
+	case said := <-r.said:
+		return said
+	case <-time.After(watchdog):
+		t.Fatal("the relay never failed its test")
+		return ""
+	}
+}
+
+// failed is what call reported; empty when nothing.
 func (r *recording) failed(call func()) string {
 	var done sync.WaitGroup
 	done.Go(call)
 	done.Wait()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	said := strings.Join(slices.Clone(r.messages), "\n")
-	r.messages = nil
-	return said
-}
-
-// open says whether the relay still has the connection from address.
-func open(r *Relay, address any) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for conn := range r.sockets {
-		if conn.RemoteAddr().String() == address {
-			return true
-		}
+	select {
+	case said := <-r.said:
+		return said
+	default:
+		return ""
 	}
-	return false
 }

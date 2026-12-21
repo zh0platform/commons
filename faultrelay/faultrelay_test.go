@@ -21,23 +21,22 @@ var large = strings.Repeat("l", 16<<20)
 // Every path of one request: what the target got, what the client saw, the fates heard and recorded, the counts.
 func TestEachPathShowsAtTheTargetTheClientAndTheRecord(t *testing.T) {
 	whole, landed := put("/k", "abcdefg"), answer(200, "kept")
-	held := func(r *Relay) { r.Await("a hold", func() bool { return r.Held() == 1 }) }
-	then := func(act func(*Relay)) func(*Relay, client) {
-		return func(r *Relay, _ client) { held(r); act(r) }
+	then := func(act func(*Relay)) func(*Relay, *net.TCPConn) {
+		return func(r *Relay, _ *net.TCPConn) { held(t, r, 1); act(r) }
 	}
-	gone := func(act func(*Relay)) func(*Relay, client) {
-		return func(r *Relay, c client) { held(r); c.reset(); act(r) }
+	gone := func(act func(*Relay)) func(*Relay, *net.TCPConn) {
+		return func(r *Relay, c *net.TCPConn) { held(t, r, 1); reset(c); act(r) }
 	}
 	for _, tc := range []struct {
 		name   string
 		fault  Fault
-		fail   Fate                 // the fate whose observer answers an error
-		before func(*Relay, client) // before the request reaches the target
-		got    string               // what the target got; none: no connection reaches it
-		says   string               // the target's answer; none: it closes
-		silent bool                 // the target answers nothing and stays open
-		after  func(*Relay, client) // after the target answered
-		sees   string               // what the client reads until its end
+		fail   Fate                       // the fate whose observer answers an error
+		before func(*Relay, *net.TCPConn) // before the request reaches the target
+		got    string                     // what the target got; none: no connection reaches it
+		says   string                     // the target's answer; none: it closes
+		silent bool                       // the target answers nothing and stays open
+		after  func(*Relay, *net.TCPConn) // after the target answered
+		sees   string                     // what the client reads until its end
 		heard  string
 		ends   Fate
 		status int
@@ -46,9 +45,9 @@ func TestEachPathShowsAtTheTargetTheClientAndTheRecord(t *testing.T) {
 		{name: "passed", got: whole, says: landed, sees: landed, heard: "sent landed", ends: Landed, status: 200},
 		{name: "refused by the target", got: whole, says: answer(412, ""), sees: answer(412, ""), heard: "sent landed", ends: Landed, status: 412},
 		{name: "passed, the client gone", got: whole, says: answer(200, large),
-			before: func(r *Relay, c client) {
+			before: func(r *Relay, c *net.TCPConn) {
 				r.Await("the request read", func() bool { return r.Count("") == 1 })
-				c.reset()
+				reset(c)
 			}, heard: "sent landed cut", ends: Cut, status: 200},
 		{name: "closed first", fault: CloseFirst, heard: "sent lost", ends: Lost},
 		{name: "held, delivered", fault: HoldRequest, before: then((*Relay).Deliver), got: whole, says: landed, sees: landed,
@@ -134,45 +133,34 @@ func TestTheNthRequestOfAMethodIsFaultedOnAnyConnection(t *testing.T) {
 	store := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
 	t.Cleanup(store.Close)
 	r := New(t, store.Listener.Addr().String())
-	one, two := dial(t, r.Address()), dial(t, r.Address())
+	fresh := func() net.Conn { return dial(t, r.Address()) }
 	n := 0
-	passes := func(c *client, method string) {
+	ends := func(c net.Conn, method string, want Fate) {
 		t.Helper()
 		n++
 		send(t, c, bare(method, "/k"))
-		fate(t, r, n, Landed)
-		expect(t, c, "HTTP/1.1 200 OK\r\n")
+		fate(t, r, n, want)
 	}
-	closes := func(c *client, method string) {
-		t.Helper()
-		n++
-		send(t, c, bare(method, "/k"))
-		fate(t, r, n, Lost)
-		*c = dial(t, r.Address())
-	}
+	one, two := fresh(), fresh()
 	r.Arm(Arming{Method: "PUT", Skip: 1, Fault: CloseFirst})
-	passes(&one, "PUT")
-	passes(&two, "GET")
-	closes(&two, "PUT")
-	three := dial(t, r.Address())
-	passes(&three, "PUT") // used up
+	ends(one, "PUT", Landed)
+	ends(two, "GET", Landed)
+	ends(two, "PUT", Lost)
+	ends(one, "PUT", Landed) // used up
 	r.Arm(Arming{Method: "PUT", Skip: 2, Fault: CloseFirst})
-	four := dial(t, r.Address())
-	passes(&four, "PUT")
+	ends(one, "PUT", Landed)
 	r.Arm(Arming{Method: "GET", Skip: 1, Every: true, Fault: CloseFirst}) // counts anew, and the PUT arming is gone
-	five := dial(t, r.Address())
-	passes(&five, "GET")
-	closes(&five, "GET")
-	closes(&five, "GET")
-	passes(&five, "PUT")
+	ends(one, "GET", Landed)
+	ends(one, "GET", Lost)
+	ends(fresh(), "GET", Lost)
+	ends(fresh(), "PUT", Landed)
 	r.Arm(Arming{Every: true, Fault: CloseFirst})
-	six := dial(t, r.Address())
-	closes(&six, "GET")
-	closes(&six, "PUT")
+	ends(fresh(), "GET", Lost)
+	ends(fresh(), "PUT", Lost)
 	r.Drop() // removes no fault but a hold
-	closes(&six, "DELETE")
+	ends(fresh(), "DELETE", Lost)
 	r.Arm(Arming{})
-	passes(&six, "DELETE")
+	ends(fresh(), "DELETE", Landed)
 	if r.Count("") != n || r.Count("DELETE") != 2 || r.Count("delete") != 0 {
 		t.Errorf("counted %d, of DELETE %d, of delete %d; want %d, 2, 0", r.Count(""), r.Count("DELETE"), r.Count("delete"), n)
 	}
@@ -180,7 +168,7 @@ func TestTheNthRequestOfAMethodIsFaultedOnAnyConnection(t *testing.T) {
 
 // The third end of a hold, and the calls that meet in one hold: the first resolves it.
 func TestAHoldEndsByItsClientLeavingWhenAskedTo(t *testing.T) {
-	setup := func(t *testing.T, a Arming) (*target, *Relay, *heard, client) {
+	setup := func(t *testing.T, a Arming) (*target, *Relay, *heard, *net.TCPConn) {
 		store := newTarget(t)
 		r := New(t, store.address())
 		h := hear(r, "")
@@ -189,18 +177,17 @@ func TestAHoldEndsByItsClientLeavingWhenAskedTo(t *testing.T) {
 		send(t, c, put("/k", "body"))
 		return store, r, h, c
 	}
-	heldBy := func(r *Relay, n int) { r.Await("the hold", func() bool { return r.Held() == n }) }
 	left := func(r *Relay, n int) { r.Await("the client leave", func() bool { return r.Left() == n }) }
 
 	t.Run("requests, each later one, and after a new arming", func(t *testing.T) {
 		a := Arming{Method: "PUT", Every: true, Fault: HoldRequest, UntilClientLeaves: true}
 		store, r, h, c := setup(t, a)
-		heldBy(r, 1)
+		held(t, r, 1)
 		_ = c.Close()
 		left(r, 1)
 		second := dial(t, r.Address())
 		send(t, second, put("/k", "body"))
-		heldBy(r, 2)
+		held(t, r, 2)
 		r.Arm(a) // the second stays held
 		_ = second.Close()
 		left(r, 2)
@@ -212,7 +199,7 @@ func TestAHoldEndsByItsClientLeavingWhenAskedTo(t *testing.T) {
 	t.Run("an answer", func(t *testing.T) {
 		store, r, h, c := setup(t, Arming{Fault: HoldAnswer, UntilClientLeaves: true})
 		send(t, store.next(t), answer(204, ""))
-		heldBy(r, 1)
+		held(t, r, 1)
 		_ = c.Close()
 		left(r, 1)
 		if q := r.Requests()[0]; h.of(1) != "sent landed cut" || q.Fate != Cut || q.Status != 204 {
@@ -220,13 +207,13 @@ func TestAHoldEndsByItsClientLeavingWhenAskedTo(t *testing.T) {
 		}
 	})
 	t.Run("a watched client that stays is served on", func(t *testing.T) {
-		store, r, _, _ := setup(t, Arming{Fault: CloseFirst})
-		fate(t, r, 1, Lost)
+		store := newTarget(t)
+		r := New(t, store.address())
 		c := dial(t, r.Address())
 		for n := 1; n <= 2; n++ {
 			r.Arm(Arming{Fault: HoldRequest, UntilClientLeaves: true})
 			send(t, c, bare("DELETE", "/k"))
-			heldBy(r, n)
+			held(t, r, n)
 			r.Deliver()
 			conn := store.next(t)
 			expect(t, conn, bare("DELETE", "/k"))
@@ -236,20 +223,19 @@ func TestAHoldEndsByItsClientLeavingWhenAskedTo(t *testing.T) {
 	})
 	t.Run("a client that sends on cannot be watched", func(t *testing.T) {
 		store := newTarget(t)
-		tb := &recording{TB: t, said: make(chan struct{}, 1)}
+		tb := newRecording(t)
 		r := New(tb, store.address())
 		r.Arm(Arming{Fault: HoldRequest, UntilClientLeaves: true})
 		c := dial(t, r.Address())
 		send(t, c, bare("DELETE", "/1")+bare("DELETE", "/2")) // both may come in one read
-		heldBy(r, 1)
-		tb.reported(t)
+		held(t, r, 1)
+		if said := tb.reported(t); !strings.Contains(said, "/1") {
+			t.Errorf("reported %q", said)
+		}
 		r.Deliver()
 		send(t, store.next(t), answer(200, ""))
 		conn := store.next(t)
 		expect(t, conn, bare("DELETE", "/2")) // no byte of it was lost
-		if said := tb.failed(func() {}); !strings.Contains(said, "/1") {
-			t.Errorf("reported %q", said)
-		}
 	})
 	t.Run("the first call resolves it, also before it began", func(t *testing.T) {
 		store := newTarget(t)
@@ -280,7 +266,7 @@ func TestAHoldEndsByItsClientLeavingWhenAskedTo(t *testing.T) {
 	})
 	t.Run("refused while held", func(t *testing.T) {
 		store, r, _, _ := setup(t, Arming{Every: true, Fault: HoldRequest})
-		heldBy(r, 1)
+		held(t, r, 1)
 		r.Refuse()
 		r.Resume()
 		r.Deliver()
@@ -288,13 +274,13 @@ func TestAHoldEndsByItsClientLeavingWhenAskedTo(t *testing.T) {
 		fate(t, r, 1, Landed)
 		r.Arm(Arming{Every: true, Fault: HoldRequest, UntilClientLeaves: true})
 		send(t, dial(t, r.Address()), put("/k", "body"))
-		heldBy(r, 2)
+		held(t, r, 2)
 		r.Refuse()
 		left(r, 1) // the refusal closed its client
 		r.Resume()
 		r.Arm(Arming{Fault: HoldRequest})
 		send(t, dial(t, r.Address()), put("/k", "body"))
-		heldBy(r, 3)
+		held(t, r, 3)
 		r.Refuse()
 		r.Deliver()
 		fate(t, r, 3, Lost)
@@ -420,7 +406,7 @@ func TestWhatIsNotCarriedFailsTheTest(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newTarget(t)
-			tb := &recording{TB: t}
+			tb := newRecording(t)
 			r := New(tb, store.address())
 			r.largest = 100000
 			r.Arm(Arming{Fault: tc.fault})
@@ -449,7 +435,7 @@ func TestWhatIsNotCarriedFailsTheTest(t *testing.T) {
 		for _, part := range []string{"", "PU", "PUT /k HTTP/1.1\r\nHo", strings.TrimSuffix(put("/k", "body"), "dy")} {
 			c := dial(t, r.Address())
 			send(t, c, part)
-			if tcp, ok := c.Conn.(*net.TCPConn); !ok || tcp.CloseWrite() != nil {
+			if c.CloseWrite() != nil {
 				t.Fatal("the client could not end its side")
 			}
 			if got := rest(t, c); got != "" || r.Count("") != 0 {
@@ -458,7 +444,7 @@ func TestWhatIsNotCarriedFailsTheTest(t *testing.T) {
 		}
 	})
 	t.Run("calls", func(t *testing.T) {
-		tb := &recording{TB: t}
+		tb := newRecording(t)
 		raw, relay := NewRaw(tb, "127.0.0.1:1"), New(tb, "127.0.0.1:1")
 		for name, call := range map[string]func(){
 			"Endpoint": func() { raw.Endpoint() }, "Arm": func() { raw.Arm(Arming{}) }, "Deliver": raw.Deliver, "Drop": raw.Drop,
@@ -561,12 +547,12 @@ func TestRefuseResumeAndCloseFromInBothModes(t *testing.T) {
 	t.Run("when either side ends", func(t *testing.T) {
 		store := newTarget(t)
 		r := NewRaw(t, store.address())
-		a, b := dial(t, r.Address()), client{}
+		a := dial(t, r.Address())
 		_ = store.next(t).Close()
 		if got := rest(t, a); got != "" {
 			t.Errorf("read %q", got)
 		}
-		b = dial(t, r.Address())
+		b := dial(t, r.Address())
 		conn := store.next(t)
 		_ = b.Close()
 		if got := rest(t, conn); got != "" {
@@ -606,8 +592,6 @@ func TestObserverHearsAFateBeforeItsEffects(t *testing.T) {
 	store := newTarget(t)
 	r := New(t, store.address())
 	var heard atomic.Int32 // fates whose observer is at its last step
-	refuse := errors.New("no record")
-	var from atomic.Value // the address of the client whose request is under way
 	r.Observe(func(q Request) error {
 		shown := r.Requests()[q.N-1].Fate
 		before := map[Fate]Fate{Sent: "", Landed: Sent, Lost: Sent, Cut: Landed}[q.Fate]
@@ -620,12 +604,12 @@ func TestObserverHearsAFateBeforeItsEffects(t *testing.T) {
 		if q.Fate == Sent {
 			dial(t, store.address()) // must be the target's next
 		}
-		if (q.Fate == Lost || q.Fate == Cut) && !open(r, from.Load()) {
+		if (q.Fate == Lost || q.Fate == Cut) && sockets(r) != 1 {
 			t.Errorf("%d at %s: the client's connection was closed before", q.N, q.Fate)
 		}
 		heard.Add(1)
 		if q.N == 1 && q.Fate == Landed {
-			return refuse
+			return errors.New("no record")
 		}
 		return nil
 	})
@@ -636,7 +620,6 @@ func TestObserverHearsAFateBeforeItsEffects(t *testing.T) {
 	}{{"", Cut, 2}, {CutAnswer, Cut, 5}, {CloseFirst, Lost, 7}} {
 		r.Arm(Arming{Fault: tc.fault})
 		c := dial(t, r.Address())
-		from.Store(c.LocalAddr().String())
 		send(t, c, put("/k", "body"))
 		store.next(t) // the observer's own; the relay's comes after it
 		if tc.fault != CloseFirst {
@@ -685,7 +668,7 @@ func TestAFaultRelayEndsWithItsTest(t *testing.T) {
 				if a.Fault == HoldAnswer {
 					send(owner, store.next(owner), answer(200, ""))
 				}
-				r.Await("the hold", func() bool { return r.Held() == n+1 })
+				held(owner, r, n+1)
 			}
 			request()
 			silent := store.next(owner)

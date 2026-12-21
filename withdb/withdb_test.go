@@ -256,10 +256,7 @@ func TestACallEndsAlthoughAChildHoldsItsOutput(t *testing.T) {
 	bin := t.TempDir()
 	held := filepath.Join(bin, "held")
 	docker := "#!/bin/sh\ntail -f /dev/null &\necho $! > held\necho said\n" // held: in the call's folder, bin
-	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(docker), 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	dockerIn(t, bin, docker)
 	t.Cleanup(func() {
 		if pid, err := os.ReadFile(held); err == nil {
 			if child, err := strconv.Atoi(strings.TrimSpace(string(pid))); err == nil {
@@ -300,15 +297,21 @@ func TestAFormThatBreaksOffIsNotOpened(t *testing.T) {
 	}
 }
 
+// dockerIn puts a stand-in for docker into folder and the folder first on PATH.
+func dockerIn(t *testing.T, folder, script string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(folder, "docker"), []byte(script), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", folder+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
 // Service asks Compose for a published address outside a container and answers the service's name in one, only for a
 // command of a run whose product gives Compose files; what Docker says about a failure is in the error.
 func TestServiceAnswersOnlyInARunsComposeProject(t *testing.T) {
 	bin := t.TempDir()
 	docker := "#!/bin/sh\necho \"$SAYS\" >&2\ntest \"$*\" = 'compose port store 9000' && printf \"$ANSWER\" && exit \"$STATUS\"\n"
-	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(docker), 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	dockerIn(t, bin, docker)
 	ended, end := context.WithCancel(t.Context())
 	end()
 	for name, c := range map[string]struct {
