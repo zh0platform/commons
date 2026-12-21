@@ -110,9 +110,12 @@ func cases(t *testing.T, runner, temp string) {
 					}
 				}
 			}},
-		// A product file's Chromium flag reaches the running browser as one argument, spaces included.
+		// A product file's Chromium flag reaches the running browser as one argument, spaces included; the command reaches
+		// a service of its Compose project, one that is no database, where withdb.Service says.
 		{name: "browser with a product file", status: 0, args: []string{"--browser", "--compose", browserFile, "--", "sh", "-c",
-			`docker compose exec -T chrome cat /proc/1/cmdline | tr '\0' '\n' | grep -qxF -- '--user-data-dir=/tmp/withdb flag probe'`}},
+			`docker compose exec -T chrome cat /proc/1/cmdline | tr '\0' '\n' | grep -qxF -- '--user-data-dir=/tmp/withdb flag probe'` +
+				` && want="$SHOPTEST_DEVTOOLS" && { test -z "$WITHDB_NETWORK" || want="chrome.$WITHDB_NETWORK:9222"; }` +
+				` && ` + filepath.Join(filepath.Dir(runner), "service") + ` chrome 9222 "$want"`}},
 		// A one-off container the command leaves running, its Compose client still attached, is removed with the
 		// project (a product file, any, gives the command Compose's settings). The command ends once the container
 		// said it runs, through a FIFO; a client that failed closes the FIFO unsaid and the command fails.
@@ -309,13 +312,20 @@ func TestRunnersInAContainerReachTheirStacksByName(t *testing.T) {
 		t.Fatalf("build the database tests: %v\n%s", err, output)
 	}
 	fifos(t, gates, "one", "two")
+	// Only the first runner's product gives a Compose file, so only its command has a project withdb.Service asks.
+	productFile := filepath.Join(temp, "product.yaml")
+	if err := os.WriteFile(productFile, []byte("services:\n  chrome:\n    labels: [\"withdb.test=service\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	// Each command is attached once it runs; the gates hold both until the other is too.
 	checks := ` && test "$SHOPTEST_DB_HOST" = "postgres.$WITHDB_NETWORK" && test "$SHOPTEST_DB_PORT" = 5432` +
 		` && ` + bin + `/testdb.test -test.run '^TestProvisioningMatchesTheProductsDescription$' -test.count=1 >&2` +
 		` && wget -qO- "http://$SHOPTEST_DEVTOOLS/json/version" | grep -q '"Browser"'`
-	one := `echo >` + gates + `/one && read -r _ <` + gates + `/two` + checks
+	one := `echo >` + gates + `/one && read -r _ <` + gates + `/two` + checks +
+		` && ` + bin + `/service chrome 9222 "chrome.$WITHDB_NETWORK:9222"`
 	two := `read -r _ <` + gates + `/one && echo >` + gates + `/two` + checks +
-		` && test "$KEYCLOAK_TEST_URL" = "https://idp.test.$WITHDB_NETWORK:8443"`
+		` && test "$KEYCLOAK_TEST_URL" = "https://idp.test.$WITHDB_NETWORK:8443"` +
+		` && ! ` + bin + `/service chrome 9222 none 2>` + gates + `/said && grep -q COMPOSE_PROJECT_NAME ` + gates + `/said`
 	name := "withdb-in-a-container-" + strings.ToLower(rand.Text()[:8])
 	var output bytes.Buffer
 	t.Cleanup(func() {
@@ -331,7 +341,7 @@ func TestRunnersInAContainerReachTheirStacksByName(t *testing.T) {
 	container := exec.CommandContext(ctx, "docker", "run", "--rm", "--name", name, "--memory", "512m",
 		"-v", "/var/run/docker.sock:/var/run/docker.sock", "-v", root+":"+root+":ro", "-v", bin+":"+bin+":ro",
 		"-v", temp+":"+temp, "-v", gates+":"+gates, "-w", root, "-e", "TMPDIR="+temp, "-e", "ONE="+one, "-e", "TWO="+two,
-		cliImage(t), "sh", "-c", bin+`/withdb --browser -- sh -c "$ONE" & one=$!; `+
+		cliImage(t), "sh", "-c", bin+`/withdb --browser --compose `+productFile+` -- sh -c "$ONE" & one=$!; `+
 			bin+`/withdb --browser --keycloak -- sh -c "$TWO" & two=$!; `+
 			`wait $one; first=$?; wait $two; second=$?; echo "statuses $first $second"`)
 	container.Stdout, container.Stderr = &output, &output
@@ -386,16 +396,15 @@ type run struct {
 	status  int
 }
 
-// buildRunner builds the module's runner into folder, with env added to the build's environment.
+// buildRunner builds the module's runner, and beside it the check of withdb.Service, into folder, with env added to the build's environment.
 func buildRunner(t *testing.T, folder string, env ...string) string {
 	t.Helper()
-	binary := filepath.Join(folder, "withdb")
-	build := exec.Command("go", "build", "-o", binary, "./internal/selftest/withdb")
+	build := exec.Command("go", "build", "-o", folder, "./internal/selftest/withdb", "./internal/selftest/service")
 	build.Dir, build.Env = "..", append(os.Environ(), env...)
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build the runner: %v\n%s", err, output)
 	}
-	return binary
+	return filepath.Join(folder, "withdb")
 }
 
 // start starts a runner with its folders under temp and the given inherited variables besides the test's own.

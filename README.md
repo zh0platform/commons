@@ -21,6 +21,7 @@ code stays in that project until a second one needs the same.
 | `withdb` | `Run`: starting one run's stack, running the command, removing the stack; the embedded Compose files |
 | `testdb` | the product description (`Product`), provisioning, per-test databases, the restore like infrastructure's, the relay |
 | `nettest` | a loopback port nothing listens on, the test certificate authority |
+| `faultrelay` | a relay between a program and a test system that holds, cuts or loses one stated request or answer, or refuses connections, and records each request's fate |
 | `standin` | an identity provider's keys and key set for tests, and tokens signed with exactly the header the caller states |
 | `keycloak` | where the run's Keycloak is, a client that trusts it, what a realm file declares, the sign-in through its form |
 | `totp` | RFC 6238 codes |
@@ -49,7 +50,7 @@ Compose file may give its `command` list as Chromium flags), all on ephemeral lo
 the run. A runner in a container (`/.dockerenv`) attaches its container to that network once the services are healthy
 and hands out their names there instead: `postgres.<run>` port 5432, `https://idp.test.<run>:8443`, chrome's IPv4
 address on the network with port 9222, and `WITHDB_NETWORK=<run>`; a product's code that reaches one of its own Compose
-services takes its address from `withdb.Address`. The server certificate names `127.0.0.1`, `::1`, `postgres`,
+services takes its address from `withdb.Service`. The server certificate names `127.0.0.1`, `::1`, `postgres`,
 `idp.test` and the product's `Names`, each name also as `<name>.<run>`, never `localhost`. The variables handed to the command and to Compose,
 and the server-flag variable a product's own Compose file may set (`<prefix>PG_FLAGS`), are listed in the `withdb`
 documentation; they carry the product's prefix.
@@ -58,6 +59,59 @@ With a realm folder, the runner opens the login form of each realm its JSON file
 starts, through Keycloak's built-in `account-console` client, which a realm file must leave in place. Keycloak creates
 a realm's missing HMAC or AES key (a realm file that declares key providers without them) on its first use, without a
 lock, and parallel first sign-ins to that realm then lose all logins but one; after the opened form the keys exist.
+
+**A fault at a stated request.** `faultrelay` stands between the program under test and a test system, passes every byte
+on as it came, and breaks one thing at the request a test names: `CloseFirst` (the client's connection closes before
+the target is dialled), `HoldRequest`, `CutBody` (the target gets half of the body), `HoldAnswer` and `CutAnswer`. A hold
+ends by `Deliver`, `Drop`, its client leaving (`UntilClientLeaves`) or the test's end. `Requests` records what became of each
+request: `sent`, then `landed` with the target's status, `lost` before the target had it whole, `cut` when it landed and the
+client did not get the answer, or `unanswered`. All counts only grow, so a wait misses nothing.
+
+```go
+// The second PUT is held; its writer dies; it still lands. The observer writes the test's own trace.
+relay := faultrelay.New(t, storeAddress)
+relay.Observe(func(q faultrelay.Request) error {
+	if q.Method != http.MethodPut || q.Fate == faultrelay.Unanswered {
+		return nil
+	}
+	return trace.Write(q.N, string(q.Fate), q.Status) // sent, landed, lost, cut; an error fails the request
+})
+relay.Arm(faultrelay.Arming{Method: http.MethodPut, Skip: 1, Fault: faultrelay.HoldRequest})
+writer := startWriter(t, relay.Endpoint())
+relay.Await("the second PUT held", func() bool { return relay.Held() == 1 })
+writer.Kill()
+relay.Deliver()
+relay.Await("it landed", func() bool {
+	puts := slices.DeleteFunc(relay.Requests(), func(q faultrelay.Request) bool { return q.Method != http.MethodPut })
+	return puts[1].Fate == faultrelay.Landed && puts[1].Status == http.StatusOK
+})
+
+// In front of a TLS server: bytes only. Its second connection closes at once; then none is accepted for a while.
+raw := faultrelay.NewRaw(t, databaseAddress)
+raw.CloseFrom(2)
+raw.Refuse()
+raw.Resume()
+```
+
+```go
+// Each DELETE after the first is held until its client gives up.
+held, left := relay.Held(), relay.Left()
+relay.Arm(faultrelay.Arming{Method: http.MethodDelete, Skip: 1, Every: true,
+	Fault: faultrelay.HoldRequest, UntilClientLeaves: true})
+cancelled := startDeletion(t, relay.Endpoint())
+relay.Await("a DELETE held", func() bool { return relay.Held() == held+1 })
+cancelled()
+relay.Await("its client gone", func() bool { return relay.Left() == left+1 })
+relay.Deliver() // whatever is held by now goes on, and no later DELETE is held
+
+relay.Arm(faultrelay.Arming{Every: true, Fault: faultrelay.CloseFirst}) // the store is unreachable
+relay.Arm(faultrelay.Arming{})                                          // and back
+
+// One relay behind the other: a marker before the store sees a request, and one before its answer goes back. A marker
+// that cannot be written fails the request.
+recorder := faultrelay.New(t, relay.Address())
+recorder.Observe(func(q faultrelay.Request) error { return markers.Write(q.Method, q.URL.Path, string(q.Fate)) })
+```
 
 **The Linux run before a push** (the arm64 run of a repository whose pull requests run qa on x64 only).
 A repository adds one Makefile target:
@@ -76,7 +130,7 @@ runs `make qa` in it on `linux/arm64`, with the host's Docker socket:
 - **Sibling containers.** withdb's and Compose's services, and images a repository's e2e builds, start beside the qa
   container through the socket. A withdb runner in the qa container attaches it to its run's network and hands out
   the services' names there (above); a product's code that reads one of its own services' addresses takes it from
-  `withdb.Address`.
+  `withdb.Service`.
 - **Host paths.** The checkout, its Git folder (a worktree's too), the run's temporary folder (`TMPDIR`), and the
   workspace file `GOWORK` names with its modules are mounted at their host paths, so a bind mount in a Compose file
   (a folder from `t.TempDir()`, a realm folder) names a path the Docker host has. The host's Go module and build caches
@@ -197,7 +251,9 @@ toolchain (Makefile and `.github/workflows/ci.yml`).
   first sign-ins to a realm, each in its own browser, all succeed, also when its file declares no HMAC or AES key
   provider.
 - **cleanup**: G-8. Tests. A test database and a relay end with the test that made them: the database is dropped and every
-  connection the relay accepted is closed, also one blocked writing to a server that stopped reading.
+  connection the relay accepted is closed, also one blocked writing to a server that stopped reading. A fault relay
+  ends the same way with requests and answers held or under way: every connection is closed, no goroutine is left, and
+  nothing held is sent on.
 - **cleanup**: G-11. Image retention. `sbom-retention` deletes only package versions that no surviving tag reaches and that
   are older than an hour, judged from the listing and tag list the registry gives; any doubt (a read that fails while its tag is present or
   listed again at the end, a malformed manifest, a tag list missing a tag GitHub lists, a listed version without id,
@@ -211,3 +267,9 @@ toolchain (Makefile and `.github/workflows/ci.yml`).
   starts: with fixed arguments, and for `report -base <ref>` only read-only commands, with the ref only after
   `--end-of-options`, that never fetch; Git reads its own metadata and configuration as usual, except that `GIT_CONFIG`
   is not passed on.
+- **ordering**: G-15. Fault relay. An observer (`Relay.Observe`) has returned from a request's `Sent` before the first byte of
+  that request is written to the target, and from its `Landed` before the first byte of the answer is written to the
+  client. Where the relay itself ends a request, the client's connection closes only after the observer returned from the
+  request's last fate. `Requests` shows a fate the observer heard only after it returned. The relay's own `100 Continue`
+  comes before `Sent`. Fates that follow from a connection that already ended (a client that left, `Refuse`, the test's end)
+  are heard after it.

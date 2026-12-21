@@ -97,6 +97,14 @@ guarantee counts as built.
 | TestPatternRejected | cmd/test-map/pattern_test.go | unit | — | — |
 | TestReportLines | cmd/test-map/report_test.go | unit | — | — |
 | TestTheCommandUsesOnlyTheStandardLibraryWritesNothingAndStartsOnlyGit | cmd/test-map/source_test.go | unit | R-1 | G-14 |
+| TestEachPathShowsAtTheTargetTheClientAndTheRecord | faultrelay/faultrelay_test.go | unit | — | — |
+| TestTheNthRequestOfAMethodIsFaultedOnAnyConnection | faultrelay/faultrelay_test.go | unit | — | — |
+| TestAHoldEndsByItsClientLeavingWhenAskedTo | faultrelay/faultrelay_test.go | unit | — | — |
+| TestMessagesGoOnAsReceived | faultrelay/faultrelay_test.go | unit | — | — |
+| TestWhatIsNotCarriedFailsTheTest | faultrelay/faultrelay_test.go | unit | — | — |
+| TestRefuseResumeAndCloseFromInBothModes | faultrelay/faultrelay_test.go | unit | — | — |
+| TestObserverHearsAFateBeforeItsEffects | faultrelay/faultrelay_test.go | unit | — | G-15 |
+| TestAFaultRelayEndsWithItsTest | faultrelay/faultrelay_test.go | unit | — | G-8 |
 | TestSignInThroughTheRealmsForm | keycloak/keycloak_test.go | keycloak | — | — |
 | TestParallelFirstSignInsToARealm | keycloak/keycloak_test.go | keycloak | — | G-7 |
 | TestClosedPortRefusesConnections | nettest/nettest_test.go | unit | — | — |
@@ -145,6 +153,7 @@ guarantee counts as built.
 | TestALeftoverIsNamedWithEveryCommandThatRemovesIt | withdb/withdb_test.go | unit | — | G-1 |
 | TestACallEndsAlthoughAChildHoldsItsOutput | withdb/withdb_test.go | unit | — | — |
 | TestAFormThatBreaksOffIsNotOpened | withdb/withdb_test.go | unit | — | G-7 |
+| TestServiceAnswersOnlyInARunsComposeProject | withdb/withdb_test.go | unit | — | — |
 
 ## Rules
 

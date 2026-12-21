@@ -7,7 +7,7 @@ test_ratio = 2.0
 [defaults]
 base = "origin/main"
 
-# testdb, standin, nettest and the two helper packages stand alone; the runner uses testdb, keycloak and nettest; the
+# testdb, faultrelay, standin, nettest and the two helper packages stand alone; the runner uses testdb, keycloak and nettest; the
 # test product uses testdb, and its runner program withdb.
 [imports]
 only = [

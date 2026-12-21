@@ -256,10 +256,7 @@ func TestACallEndsAlthoughAChildHoldsItsOutput(t *testing.T) {
 	bin := t.TempDir()
 	held := filepath.Join(bin, "held")
 	docker := "#!/bin/sh\ntail -f /dev/null &\necho $! > held\necho said\n" // held: in the call's folder, bin
-	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(docker), 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	dockerIn(t, bin, docker)
 	t.Cleanup(func() {
 		if pid, err := os.ReadFile(held); err == nil {
 			if child, err := strconv.Atoi(strings.TrimSpace(string(pid))); err == nil {
@@ -297,5 +294,57 @@ func TestAFormThatBreaksOffIsNotOpened(t *testing.T) {
 	t.Cleanup(server.Close)
 	if err := withdb.OpenForm(t.Context(), server.Client(), server.URL); err == nil {
 		t.Error("openForm(an answer that breaks off) = nil, want its read error")
+	}
+}
+
+// dockerIn puts a stand-in for docker into folder and the folder first on PATH.
+func dockerIn(t *testing.T, folder, script string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(folder, "docker"), []byte(script), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", folder+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// Service asks Compose for a published address outside a container and answers the service's name in one, only for a
+// command of a run whose product gives Compose files; what Docker says about a failure is in the error.
+func TestServiceAnswersOnlyInARunsComposeProject(t *testing.T) {
+	bin := t.TempDir()
+	docker := "#!/bin/sh\necho \"$SAYS\" >&2\ntest \"$*\" = 'compose port store 9000' && printf \"$ANSWER\" && exit \"$STATUS\"\n"
+	dockerIn(t, bin, docker)
+	ended, end := context.WithCancel(t.Context())
+	end()
+	for name, c := range map[string]struct {
+		ctx                                    context.Context
+		project, network, answer, says, status string
+		want                                   string
+		wrong                                  []string // what the error holds
+	}{
+		"published":                 {project: "shop", answer: `127.0.0.1:49153\n`, status: "0", want: "127.0.0.1:49153"},
+		"in a container":            {project: "shop", network: "shop-1", status: "1", want: "store.shop-1:9000"},
+		"no project":                {answer: "127.0.0.1:49153", status: "0", wrong: []string{"COMPOSE_PROJECT_NAME"}},
+		"no project, in one":        {network: "shop-1", wrong: []string{"COMPOSE_PROJECT_NAME"}},
+		"not published":             {project: "shop", answer: ":0", status: "0", wrong: []string{"store", "9000", `":0"`}},
+		"two addresses":             {project: "shop", answer: `127.0.0.1:1\n127.0.0.1:2`, status: "0", wrong: []string{"127.0.0.1:2"}},
+		"no number":                 {project: "shop", answer: "127.0.0.1:http", status: "0", wrong: []string{"127.0.0.1:http"}},
+		"no such service":           {project: "shop", says: "no such service: store", status: "1", wrong: []string{"store", "9000", "exit status 1", "no such service: store"}},
+		"the caller's context over": {ctx: ended, project: "shop", status: "0", wrong: []string{context.Canceled.Error()}},
+	} {
+		for variable, value := range map[string]string{"COMPOSE_PROJECT_NAME": c.project, "WITHDB_NETWORK": c.network,
+			"ANSWER": c.answer, "SAYS": c.says, "STATUS": c.status} {
+			t.Setenv(variable, value)
+		}
+		if c.ctx == nil {
+			c.ctx = t.Context()
+		}
+		got, err := withdb.Service(c.ctx, "store", "9000")
+		if got != c.want || (err == nil) != (c.wrong == nil) {
+			t.Errorf("%s: %q, %v; want %q", name, got, err, c.want)
+		}
+		for _, want := range c.wrong {
+			if err != nil && !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: the error %q lacks %q", name, err, want)
+			}
+		}
 	}
 }
