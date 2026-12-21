@@ -8,7 +8,7 @@ TAGS := database,stack,keycloak,ghcr
 RUNNER := go run ./internal/selftest/withdb
 COUNT ?= 20
 BASE ?= origin/main
-GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.10.0
+GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.11.0
 # The release binaries scripts/install-release.sh installs, pinned per platform: the canonical platform from uname, the
 # asset name for it and the asset's SHA-256. A bump changes a version and its values together, 7 days after the release.
 PLATFORM := $(shell uname -s | tr '[:upper:]' '[:lower:]')-$(shell uname -m | sed -e 's/^x86_64$$/amd64/' -e 's/^aarch64$$/arm64/')
@@ -76,7 +76,7 @@ flake:
 # Mutation testing on the lines changed since BASE (.gomutants.yml).
 mutate:
 	@test -z "$$(git status --porcelain)" || { echo "make mutate needs a clean tree: commit first"; exit 1; }
-	$(RUNNER) -- go run github.com/gomutants/gomutants@v0.7.3 --workers 2 --changed-since $(BASE) --tags database \
+	$(RUNNER) -- go run github.com/gomutants/gomutants@v0.7.5 --workers 2 --changed-since $(BASE) --tags database \
 		--cache=bin/gomutants-cache.json --output bin/mutation-report.json ./...
 
 lint: check-tools
