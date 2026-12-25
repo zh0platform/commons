@@ -29,6 +29,7 @@ code stays in that project until a second one needs the same.
 | `golive` | the go-live record: one strict JSON file per qualification run of a product or a server, its reader and writer ([golive/README.md](golive/README.md)) |
 | `capacity` | the k6 load harness: `lib` finds how much load one replica carries and writes a hashed record, `Dockerfile` builds its k6 ([capacity/lib/README.md](capacity/lib/README.md)) |
 | `cmd/qa-linux` | the command that runs a repository's `make qa` in a local linux/arm64 container and writes its run record |
+| `cmd/golive` | checks a go-live record, or finishes one from a capacity bundle and the operator's file ([golive/README.md](golive/README.md#the-command)) |
 | `cmd/sbom-retention` | the publish step's command: a CycloneDX SBOM per platform manifest, then the image package's retention ([docs/ci.md](docs/ci.md#publishing-sbom-and-retention)) |
 | `cmd/test-map` | the check of a repository's test map, `TESTS.md`, against its tests: every test has its row at its level, every feature and guarantee is covered ([docs/test-map.md](docs/test-map.md)) |
 

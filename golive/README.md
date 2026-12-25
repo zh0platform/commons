@@ -213,3 +213,79 @@ Each row is planted in `golive_test.go`.
 
 What it cannot see: a dependency nobody listed, a job nobody named, whether the rig's foreign-CPU bound was derived
 properly, and whether the operator's figures are true. It records what the operator states.
+
+## The command
+
+A product runs it from the commons version its `go.mod` requires:
+`go run github.com/zh0platform/commons/cmd/golive check <record>`. `go run` turns every failure into exit 1; a script that
+reads the exits below builds the command first (`go build -o <file> github.com/zh0platform/commons/cmd/golive`).
+
+### `golive check <record>`
+
+One line on standard output naming subject, server and the covered parts, then `not passed: <member path>` for each
+`fired` or `complete` that is `false`; refusals go to standard error. Nothing else of the content is printed, and never
+"passed": bars and breaking point are for the person to judge. A script that gates on it stops at every exit but 0, and 0 says
+"valid, nothing named false", not "qualified".
+
+| Exit | Meaning |
+|---|---|
+| 0 | a valid record without a not-passed line |
+| 1 | not a valid record |
+| 2 | a wrong command line, or a file that cannot be read |
+| 3 | a valid record with not-passed lines |
+
+### `golive fill <operator's file> <bundle folder>`
+
+Writes the finished record to standard output, or nothing: every check runs before the first byte. Exit 0 when it is
+written (whether it passed is `check`'s to say), 1 when refused, 2 as for `check`.
+
+**The operator's file** is a record in which every part measured `rig` is left out, and `bundle` with it, while `covers`
+and `measured` already name the part. It holds everything the bundle does not know: subject, commit, server, level, the
+timings, disk, jobs and faults, and a part measured `edge` whole. So one record can hold an `edge` load beside a `rig`
+cold minute. The file is not a valid record by itself (rows 14, 17 and 20 can refuse it); `fill` makes it one.
+
+**Which source wins.** Nothing is overridden silently:
+
+| Member | Source | When both have it |
+|---|---|---|
+| a part measured `rig`, `bundle` | the bundle only | the operator's file holding one is refused |
+| `commit` | the operator's file | refused unless equal to the bundle's `run commit=` |
+| `server.name` | the operator's file | refused unless equal to the bundle's `run machine=` (`CAPACITY_MACHINE`) |
+| a part measured `edge` | the operator's file only | a bundle with scenarios of that part is refused |
+| everything else | the operator's file only | the bundle's settings, conditions, images and service names are not copied |
+
+**What is taken from the bundle**, per `scenario` line of `record.txt`:
+
+- outcome `held`: a load entry, `rate` = `lower`;
+- outcome `knee`: a load entry, `rate` = `lower`, `breaks.rate` = `upper`, `breaks.cause` = `first_fail`;
+- outcome `cold`: a cold entry, everything from its one `kind=cold` step, which must have passed with the
+  same scenario and rate and 60 seconds: `offered`, the outcomes, `restarted`, and the bars' percentiles without limit or
+  share.
+
+A load entry's bars come from the scenario's passing steps at that rate, warm-up left out (the rule the scenario line and
+`compare.sh` already use): `request` with the limit of the `bar` line's `p99_ms`, and each `bar.<name>` of the script
+with its own limit; per bar the highest p50, p95 and p99 over those steps. `offered`, `seconds` and `lost` are those of
+the step among them with the highest `lost` / `offered`, compared as whole numbers; on a tie the one with more offered,
+then the later one. Milliseconds become microseconds, rounded to the nearest (half up, on the decimal text). A bar whose
+three figures are `none` gets none. A negative figure of a script's own bar (a difference of two requests can be one)
+becomes 0: it lies below what was measurable. `fail_share_ppm` is the `share` those steps were judged by
+(`capacity/lib/README.md`) times one million. `bundle.sha256` is the hash of the `SHA256SUMS` file's bytes; `foreign_cpu_basis` is the
+`bar` line's `basis` as written there.
+
+#### What `fill` refuses
+
+| # | Refused |
+|---|---|
+| F1 | no `record.txt` or no `SHA256SUMS` in the folder; `record.txt` not listed in `SHA256SUMS` |
+| F2 | a listed name other than `./<name>` with no further `/`, or one that is a link |
+| F3 | a listed file missing, or with another hash |
+| F4 | a first line other than `capacity-record version=2` |
+| F5 | not exactly one `run` line, or an incomplete one; `dirty` other than `false`; `overrides` other than `none`; `outcome` other than `baseline` |
+| F6 | the bundle's commit differs from the file's `commit`; its machine differs from `server.name` |
+| F7 | a load step to be read has no `share` (a bundle of a harness before this change), or steps of one scenario differ in it; a cold scenario without exactly one matching step |
+| F8 | a load step's share that is not a whole number of ppm; a load bar's limit that is not a whole number of microseconds; a figure that is neither a number nor, for a bar's three together, `none` |
+| F9 | the bundle's kinds of scenario (load: held or searched; cold) are not exactly the parts measured `rig` |
+| F10 | the operator's file holds a part measured `rig` or `bundle`, or measures no part `rig` |
+
+A finished record that breaks a rule of `check` is not written: the writer refuses it. Files of the folder that
+`SHA256SUMS` does not list are ignored: they are not part of what the hash pins.

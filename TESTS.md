@@ -28,6 +28,9 @@ guarantee counts as built.
 
 | Test | File | Level | Requirements | Guarantees |
 |---|---|---|---|---|
+| TestFillCopiesTheBundlesFigures | cmd/golive/main_test.go | unit | — | — |
+| TestFillRefuses | cmd/golive/main_test.go | unit | — | — |
+| TestCheckExits | cmd/golive/main_test.go | unit | — | — |
 | TestReadRefuses | golive/golive_test.go | unit | — | — |
 | TestReadReportsEveryBrokenRule | golive/golive_test.go | unit | — | — |
 | TestReadAcceptsAndWriteReturnsIt | golive/golive_test.go | unit | — | — |

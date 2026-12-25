@@ -9,6 +9,8 @@ Additive (bff deletes its copy; the agent and core adopt it in their own stories
 
 - `golive`: the go-live record, version 1: what a qualification run measured, in one strict JSON file that every product
   and infra write and read. The format is in `golive/README.md`.
+- `cmd/golive`: `golive check` says whether a file is a valid record and names what did not pass; `golive fill` finishes
+  an operator's record with the load and cold figures of a capacity bundle.
 - `capacity/lib`: bff's k6 load harness (runner, judge, comparison, k6 modules). A product runs it from
   the module folder of the version its `go.mod` requires, its scripts started with `sh`: module files carry no
   executable bit. One addition: a step line also names the fail share it was judged by (`share=`), which a script may
