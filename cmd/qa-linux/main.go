@@ -6,20 +6,26 @@
 // The image must be pinned by digest and carry the Go minor version of go.mod's go line. The command adds the Docker
 // CLI (Dockerfile) and runs qa with the host's Docker socket, so withdb's and Compose's services start beside the qa
 // container, and a repository's own images build through the same socket. A withdb runner in the qa container attaches
-// it to its run's network and hands out its services' addresses by name there (withdb.Address). Paths stay the host's: the checkout, its Git folder, the run's temporary folder (TMPDIR), the
-// workspace file GOWORK names and its modules are mounted where they are on the host, so a bind mount in a Compose file
-// names a path the Docker host has. The host's Go module and build caches and its user cache folder (XDG_CACHE_HOME,
+// it to its run's network and hands out its services' addresses by name there (withdb.Address). Paths stay the host's: the
+// checkout, its Git folder, the workspace file GOWORK names and its modules are mounted where they are on the host, so
+// a bind mount in a Compose file names a path the Docker host has. The temporary folder (TMPDIR) is a volume of the
+// run, removed after it and mounted at its own path on the Docker host, for the same reason: on a folder Docker Desktop
+// shares from macOS, a file opened after another process locked it gets the lock too. The host's Go module and build caches and its user cache folder (XDG_CACHE_HOME,
 // otherwise ~/.cache) are mounted the same way; the repository's bin/ is bin/linux-arm64/ inside, so the host's tools
 // and the container's never replace each other.
 //
+// The qa container gets 4 CPUs and 8 GiB of memory; -cpus and -memory-gib set others. The services beside it have the
+// limits their Compose files give.
+//
 // The record, <UTC time>-<short commit>-qa-linux.txt in the records folder with the output beside it as .log, names
-// the commit, each dirty path with its content, the command, its exit status, go test's counts, the duration and the
-// image; its result is pass only for exit status 0, no failure counted, at least one package tested and a clean tree
+// the commit, each dirty path with its content, the command, the limits, its exit status, go test's counts, the
+// duration and the image; its result is pass only for exit status 0, no failure counted, at least one package tested and a clean tree
 // that stayed as it was until qa ended.
 // The command exits with qa's status, 1 when it could not run qa or write the record, 2 for a usage error.
 package main
 
 import (
+	"crypto/rand"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -31,6 +37,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -46,13 +53,20 @@ var dockerfile string
 func main() {
 	image := flag.String("image", "", "the repository's Go image, pinned by digest (name:tag@sha256:...)")
 	records := flag.String("records", "", "the repository's ignored folder for run records, relative to its top")
+	l := defaults
+	flag.IntVar(&l.cpus, "cpus", l.cpus, "the qa container's CPUs")
+	flag.IntVar(&l.memoryGiB, "memory-gib", l.memoryGiB, "the qa container's memory in GiB")
 	flag.Parse()
 	if *image == "" || *records == "" || flag.NArg() > 0 {
 		fmt.Fprintln(os.Stderr, "qa-linux: give both -image (name:tag@sha256:<digest>) and -records, and no other argument")
 		flag.Usage()
 		os.Exit(2)
 	}
-	status, err := run(*image, *records)
+	if err := l.check(); err != nil {
+		fmt.Fprintln(os.Stderr, "qa-linux:", err)
+		os.Exit(2)
+	}
+	status, err := run(*image, *records, l)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "qa-linux:", err)
 		os.Exit(1)
@@ -61,7 +75,7 @@ func main() {
 }
 
 // run builds the qa image, snapshots the tree, runs qa and writes the record; it answers qa's exit status.
-func run(image, records string) (int, error) {
+func run(image, records string, l limits) (int, error) {
 	if !strings.Contains(image, "@sha256:") {
 		return 0, fmt.Errorf("-image %q is not pinned: give it as name:tag@sha256:<digest>", image)
 	}
@@ -109,17 +123,17 @@ func run(image, records string) (int, error) {
 		}
 		trees = append(trees, t)
 	}
-	temp, err := os.MkdirTemp("", "qa-linux-")
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = os.RemoveAll(temp) }() // a leftover in the system's temporary folder harms no later run
-	args, err := dockerRun(root, temp, imageID, work, modules)
-	if err != nil {
-		return 0, err
-	}
 	folder := filepath.Join(root, records)
 	if err := os.MkdirAll(folder, 0o750); err != nil {
+		return 0, err
+	}
+	temp, err := createVolume()
+	if err != nil {
+		return 0, err
+	}
+	defer temp.remove()
+	args, err := dockerRun(root, imageID, work, modules, temp, l)
+	if err != nil {
 		return 0, err
 	}
 	started := time.Now().UTC()
@@ -139,7 +153,7 @@ func run(image, records string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	r := record{trees: trees, changed: changed, command: strings.Join(qaCommand, " "), image: image, imageID: imageID, goVersion: imageGo,
+	r := record{trees: trees, changed: changed, command: strings.Join(qaCommand, " "), image: image, imageID: imageID, goVersion: imageGo, limits: l,
 		started: started, duration: time.Since(started).Round(time.Second), status: status, log: logFile.Name()}
 	if err := r.write(base + ".txt"); err != nil {
 		return 0, err
@@ -163,9 +177,48 @@ func changedSince(before []tree) (bool, error) {
 	return false, nil
 }
 
-// dockerRun is the docker run command line of the qa container: the socket, the host paths it needs at their own
-// paths, the environment that points Go, Git and withdb at them, and qa.
-func dockerRun(root, temp, imageID, work string, modules []string) ([]string, error) {
+// limits are what the qa container may use of the machine.
+type limits struct{ cpus, memoryGiB int }
+
+var defaults = limits{cpus: 4, memoryGiB: 8}
+
+// check refuses what would not limit: Docker reads 0 as no limit.
+func (l limits) check() error {
+	if l.cpus < 1 || l.memoryGiB < 1 {
+		return fmt.Errorf("-cpus %d and -memory-gib %d: give each as 1 or more", l.cpus, l.memoryGiB)
+	}
+	return nil
+}
+
+func (l limits) String() string { return fmt.Sprintf("%d CPUs, %d GiB memory", l.cpus, l.memoryGiB) }
+
+// volume is a Docker volume and its path on the Docker host.
+type volume struct{ name, path string }
+
+func createVolume() (volume, error) {
+	name := "qa-linux-" + strings.ToLower(rand.Text())
+	if _, err := output("docker", "volume", "create", name); err != nil {
+		return volume{}, err
+	}
+	v := volume{name: name}
+	var err error
+	if v.path, err = output("docker", "volume", "inspect", "--format", "{{.Mountpoint}}", name); err != nil {
+		v.remove()
+		return volume{}, err
+	}
+	return v, nil
+}
+
+// remove says so when the volume stays, as it does while a container that qa left behind holds it.
+func (v volume) remove() {
+	if _, err := output("docker", "volume", "rm", v.name); err != nil {
+		fmt.Fprintln(os.Stderr, "qa-linux: a volume stays behind:", err)
+	}
+}
+
+// dockerRun is the docker run command line of the qa container: its limits, the socket, the host paths it needs and the
+// run's volume at their own paths, the environment that points Go, Git and withdb at them, and qa.
+func dockerRun(root, imageID, work string, modules []string, temp volume, l limits) ([]string, error) {
 	caches, err := output("go", "env", "GOMODCACHE", "GOCACHE")
 	if err != nil {
 		return nil, err
@@ -189,8 +242,8 @@ func dockerRun(root, temp, imageID, work string, modules []string) ([]string, er
 	if err != nil {
 		return nil, err
 	}
-	same := []string{root, gitDir, temp, modCache, buildCache, userCache}
-	env := []string{"TMPDIR=" + temp, "GOMODCACHE=" + modCache, "GOCACHE=" + buildCache, "XDG_CACHE_HOME=" + userCache,
+	same := []string{root, gitDir, modCache, buildCache, userCache}
+	env := []string{"TMPDIR=" + temp.path, "GOMODCACHE=" + modCache, "GOCACHE=" + buildCache, "XDG_CACHE_HOME=" + userCache,
 		"TINI_KILL_PROCESS_GROUP=1",
 		// The checkout belongs to the host's user, the container runs as root: Git would refuse it as dubious.
 		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=safe.directory", "GIT_CONFIG_VALUE_0=*"}
@@ -199,6 +252,7 @@ func dockerRun(root, temp, imageID, work string, modules []string) ([]string, er
 		env = append(env, "GOWORK="+work)
 	}
 	args := []string{"run", "--rm", "--init", "--platform", platform, "--workdir", root,
+		"--cpus", strconv.Itoa(l.cpus), "--memory", strconv.Itoa(l.memoryGiB) + "g", "--volume", temp.name + ":" + temp.path,
 		"--volume", "/var/run/docker.sock:/var/run/docker.sock", "--volume", tools + ":" + filepath.Join(root, "bin")}
 	for _, path := range same {
 		args = append(args, "--volume", path+":"+path)

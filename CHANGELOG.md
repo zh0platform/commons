@@ -3,6 +3,15 @@
 Versions follow semantic versioning. While the module is `v0`, a breaking change to an exported name is a new minor
 version, noted here for its users.
 
+## Unreleased
+
+Changed (no exported name changes; a caller's Makefile target stays as it is):
+
+- `cmd/qa-linux`: `TMPDIR` is a Docker volume of the run instead of a folder shared from the Mac, where a second process
+  got a file lock the first one held.
+- `cmd/qa-linux`: the qa container has limits, 4 CPUs and 8 GiB of memory, set with `-cpus` and `-memory-gib`; the
+  record names them.
+
 ## v0.16.0
 
 Additive (control-plane and agent replace their own relay copies in their migration stories):
