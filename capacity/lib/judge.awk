@@ -1,7 +1,8 @@
 # The judge of one step (run.sh, README.md beside this file). Input: three lines of name=value pairs: the counters
 # before the step, the counters after it, and k6's summary line (with steps.js's bin and lateness floor). Variables:
 # rate, secs, share (the fail share), limit (the rig's CPU limit in percent), foreign (the foreign-CPU bound), roles
-# (service=role:cores ...) and kind. Output: the step's line, ending in verdict=, cause= and saved=.
+# (service=role:cores ...) and kind. Output: the step's line, ending in verdict=, cause= and saved=. A cold step (the
+# first minute after a restart) is measured, not judged: no bar, no fail share and no set-aside apply to it.
 #
 # The set-aside: a generator pause makes k6 send its overdue arrivals at once, and the excess over what the system
 # admits is refused. The step's worst second of refusals (two adjacent half-second bins, by due time) is left out of
@@ -86,12 +87,14 @@ END {
   }
   # Every answer of the system under test reaches the request bar: a script that forgot one cannot hide it.
   if (!cause && answers != v[3, "requests"]) cause = "answers"
+  if (!cause && kind == "cold" && (v[3, "warm.started"] > 0 || v[3, "warm.dropped"] > 0 || v[3, "warm_ms"] > 0)) cause = "warm-up"
   verdict = cause ? "invalid" : ""
 
   # A script that offers more than one kind of arrival counts its offered arrivals itself; one may allow fewer lost.
   offered = v[3, "offered"] != "" ? v[3, "offered"] : rate * secs; failed = v[3, "failed"]; refusals = v[3, "refused"]
   judged_by = share ""
   if (v[3, "share"] != "" && v[3, "share"] < share) { share = v[3, "share"]; judged_by = own_share }
+  if (kind == "cold") judged_by = "none"
   unfinished = offered - v[3, "completed"] - refusals - failed - v[3, "dropped"]; if (unfinished < 0) unfinished = 0
 
   # The span: the second with the most refusals, the earliest on a tie.
@@ -102,7 +105,7 @@ END {
     span_late = refused_late[span] + refused_late[span + 1]
     peak = late[span] > late[span + 1] ? late[span] : late[span + 1]
     after = median(late, span + 2, nb); before = median(late, 0, span)
-    if (kind == "warmup") why = "warmup"
+    if (kind == "warmup" || kind == "cold") why = kind
     else if (v[3, "dropped"] > 0) why = "dropped"
     else if (4 * span_late <= 3 * most) why = "on-time"
     else if (nb - span - 2 < 2 || after >= late_floor || before >= late_floor) why = "clock"
@@ -113,11 +116,14 @@ END {
 
   if (kind == "warmup" && !verdict && (v[3, "completed"] == 0 || failed > 0)) { verdict = "invalid"; cause = "setup" }
   for (s in role) if (!verdict && (role[s] == "generator" || role[s] == "rig") && busy[s] > limit) { verdict = "rig-bound"; cause = s }
-  if (!verdict && (bar = slow_bar(aside)) != "") { verdict = "fail"; cause = bar }
-  if (!verdict && v[3, "over"] != "" && v[3, "over"] != "none") { verdict = "fail"; cause = "bar:" v[3, "over"] }
-  if (!verdict && rest_refused + failed + unfinished > share * rest_offered) { verdict = "fail"; cause = "refused-or-failed" }
+  if (kind != "cold") {
+    if (!verdict && (bar = slow_bar(aside)) != "") { verdict = "fail"; cause = bar }
+    if (!verdict && v[3, "over"] != "" && v[3, "over"] != "none") { verdict = "fail"; cause = "bar:" v[3, "over"] }
+    if (!verdict && rest_refused + failed + unfinished > share * rest_offered) { verdict = "fail"; cause = "refused-or-failed" }
+  }
   # Dropped arrivals are a limit of the generator, unless the answers of the system already failed the bar.
   if (!verdict && v[3, "dropped"] > 0) { verdict = "rig-bound"; cause = "generator" }
+  if (!verdict && kind == "cold" && v[3, "completed"] == 0) { verdict = "fail"; cause = "nothing-completed" }
   if (!verdict) verdict = "pass"
   # Saved: passed only because of the set-aside.
   saved = verdict == "pass" && aside >= 0 ? "yes" : "no" # a span is set aside only when the whole step fails

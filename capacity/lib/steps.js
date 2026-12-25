@@ -10,7 +10,7 @@ import exec from 'k6/execution';
 export const target = __ENV.CAPACITY_TARGET;
 export const rate = Number(__ENV.CAPACITY_RATE);
 export const seconds = Number(__ENV.CAPACITY_SECONDS);
-// The step's kind as the runner names it: warmup, climb, refine, confirm or held.
+// The step's kind as the runner names it: warmup, climb, refine, confirm, held or cold.
 export const kind = __ENV.CAPACITY_KIND;
 const codes = (__ENV.CAPACITY_CODES || '').split(',').filter((code) => code !== '');
 

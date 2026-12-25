@@ -17,15 +17,23 @@ for name in MACHINE TARGET SCENARIOS SERVICES P99_MS FAIL_SHARE FOREIGN_CPU_MAX 
   eval "value=\${CAPACITY_$name:-}"
   [ -n "$value" ] || fail "CAPACITY_$name is not set"
 done
-# One entry of CAPACITY_SCENARIOS: path, start, top and the step's least judged seconds.
+# One entry of CAPACITY_SCENARIOS: path, start, top and the step's least judged seconds, or `cold`: the first minute
+# after CAPACITY_PREPARE restarted a system under test, at one rate and without a ramp.
 fields() {
   old=$IFS IFS=:
   set -- $1
-  IFS=$old path=$1 start=$2 top=$3 seconds=${4:-$STEP}
+  IFS=$old path=$1 start=$2 top=$3 seconds=${4:-$STEP} warm=$WARM cold=false
+  [ "$seconds" != cold ] || cold=true seconds=60 warm=0
 }
 for entry in $CAPACITY_SCENARIOS; do
   fields "$entry"
   [ "$start" -le "$top" ] || fail "$entry: the start rate is above the top"
+  if $cold; then
+    [ "$start" -eq "$top" ] || fail "$entry: a cold entry has one rate"
+    [ "$(for other in $CAPACITY_SCENARIOS; do basename "${other%%:*}" .js; done | grep -cxF "$(basename "$path" .js)")" -eq 1 ] ||
+      fail "$entry: another entry has this cold scenario's name"
+    continue
+  fi
   awk -v r="$start" -v s="$CAPACITY_FAIL_SHARE" -v t="$seconds" 'BEGIN { exit !(r * t * s >= 1) }' ||
     fail "$entry: a step at the start rate offers too few arrivals for the fail share"
 done
@@ -125,7 +133,7 @@ counters() {
       awk -v s="${pair%%=*}" "/^oom_kill / { printf \"oom.%s=%s \", s, \$2 }" "${pair#*=}/memory.events"
       awk -v s="${pair%%=*}" "{ printf \"peak.%s=%s \", s, \$1 }" "${pair#*=}/memory.peak" 2> /dev/null || true
     done' sh $folders 2> /dev/null || true # one argument per service: word splitting intended
-    if [ -n "${CAPACITY_STEP_PROBE:-}" ]; then sh -c "$CAPACITY_STEP_PROBE" | sed 's/^/probe./'; fi
+    if [ -n "${CAPACITY_STEP_PROBE:-}" ] && [ "$kind" != cold ]; then sh -c "$CAPACITY_STEP_PROBE" | sed 's/^/probe./'; fi
   } | tr '\n' ' '
   echo
 }
@@ -136,7 +144,7 @@ n=0
 step() {
   n=$((n + 1))
   before=$(counters)
-  output=$(docker exec -e CAPACITY_TARGET -e CAPACITY_CODES -e CAPACITY_P99_MS -e CAPACITY_RATE="$rate" -e CAPACITY_SECONDS="$1" -e CAPACITY_WARM_SECONDS="$WARM" -e CAPACITY_KIND="$kind" \
+  output=$(docker exec -e CAPACITY_TARGET -e CAPACITY_CODES -e CAPACITY_P99_MS -e CAPACITY_RATE="$rate" -e CAPACITY_SECONDS="$1" -e CAPACITY_WARM_SECONDS="$warm" -e CAPACITY_KIND="$kind" \
     "$generator" k6 run --quiet --no-color --log-output=none "$path" 2> /dev/null || true)
   after=$(counters)
   echo "$output" | sed 1d > "$bundle/step-$n.json"
@@ -146,7 +154,7 @@ step() {
   # The project's own bars over the whole step line (probe deltas included): a missed one fails a step that passed or
   # dropped arrivals; a check that cannot run makes the step invalid.
   case "$(field "$line" verdict):$(field "$line" cause)" in pass:none | rig-bound:generator)
-    if [ -z "${CAPACITY_STEP_CHECK:-}" ]; then :
+    if [ -z "${CAPACITY_STEP_CHECK:-}" ] || [ "$kind" = cold ]; then :
     elif missed=$(echo "scenario=$scenario kind=$kind $line" | sh -c "$CAPACITY_STEP_CHECK"); then
       missed=$(echo "$missed" | tr -c 'A-Za-z0-9_\n' '_' | paste -sd, -)
       [ -z "$missed" ] || line="${line% verdict=*} verdict=fail cause=bar:$missed saved=no"
@@ -154,9 +162,16 @@ step() {
       line="${line% verdict=*} verdict=invalid cause=step-check saved=no"
     fi ;;
   esac
-  put "step scenario=$scenario number=$n kind=$kind rate=$rate seconds=$1 $line"
+  put "step scenario=$scenario number=$n kind=$kind rate=$rate seconds=$1${restarted:+ restarted=$restarted} $line"
   verdict=$(field "$line" verdict) cause=$(field "$line" cause)
   served=$(field "$line" served) p50=$(field "$line" p50) p95=$(field "$line" p95) p99=$(field "$line" p99)
+}
+
+# When Docker last started each system under test; a container that is gone has no time.
+starts() {
+  for entry in $CAPACITY_SERVICES; do
+    [ "${entry#*:}" != sut ] || echo "${entry%%:*}=$(docker inspect --format '{{.State.StartedAt}}' "$(field "$ids" "${entry%%:*}")" 2> /dev/null)"
+  done
 }
 
 # The highest of a list of rates below a limit (0 when none), and the lowest of a list (0 when empty).
@@ -167,17 +182,26 @@ max() { awk -v a="$1" -v b="$2" 'BEGIN { print (a + 0 > b + 0) ? a : b }'; }
 outcomes="" worst=""
 for entry in $CAPACITY_SCENARIOS; do
   fields "$entry"
-  cost=$(($(window "$start") + WARM + STEP_COST - STEP)) # the longest step (its rate is the lowest), drain and reads
-  scenario=$(basename "$path" .js) began=$(now) first=$((n + 1))
+  cost=$(($(window "$start") + warm + STEP_COST - STEP)) # the longest step (its rate is the lowest), drain and reads
+  scenario=$(basename "$path" .js) began=$(now) first=$((n + 1)) restarted=""
+  ! $cold || times=$(starts)
   [ -z "${CAPACITY_PREPARE:-}" ] || sh -c "$CAPACITY_PREPARE \"\$1\"" sh "$scenario" || fail "$scenario: CAPACITY_PREPARE failed"
+  if $cold; then
+    again=$(starts)
+    restarted=$(echo "$again" | grep -vxF "$times" | cut -d= -f1 | paste -sd, -)
+    if [ -z "$restarted" ] || echo "$again" | grep -q '=$'; then fail "$scenario: no service was restarted in place"; fi
+  fi
   deadline=$((began + SCENARIO_SECONDS))
   [ "$deadline" -le $((started + RUN_SECONDS)) ] || deadline=$((started + RUN_SECONDS))
   passes="" fails="" rig="" measured="" confirmed="" outcome="" ceiling=0 first_fail=none hi=0 upper=0 lo=0
-  rate=$start kind=warmup
-  step "$WARMUP"
-  [ "$verdict" != invalid ] || outcome=invalid
-  kind=climb
-  [ "$start" -ne "$top" ] || kind=held # one check at a fixed load
+  rate=$start kind=cold
+  if ! $cold; then
+    kind=warmup
+    step "$WARMUP"
+    [ "$verdict" != invalid ] || outcome=invalid
+    kind=climb
+    [ "$start" -ne "$top" ] || kind=held # one check at a fixed load
+  fi
   while [ -z "$outcome" ]; do
     [ $(($(now) + cost)) -le "$deadline" ] || { outcome=out_of_time; break; }
     step "$(window "$rate")"
@@ -207,11 +231,11 @@ for entry in $CAPACITY_SCENARIOS; do
       rate=$(((lo + upper) / 2)) kind=refine
     fi
   done
-  case $kind:$outcome in held:at_least_top) outcome=held ;; held:below_start) outcome=fail ;; esac
+  case $kind:$outcome in held:at_least_top) outcome=held ;; cold:at_least_top) outcome=cold ;; held:below_start | cold:below_start) outcome=fail ;; esac
   # At the knee's lower bound (a held entry's rate), over every pass there: the lowest served rate and the highest p50,
   # p95 and p99.
   set -- none none none none
-  case $outcome in knee | held) set -- $(echo "$measured" | tr ' ' '\n' | awk -F: -v r="$lo" '$1 == r {
+  case $outcome in knee | held | cold) set -- $(echo "$measured" | tr ' ' '\n' | awk -F: -v r="$lo" '$1 == r {
     if (s == "" || $2 < s) s = $2; if ($3 > m) m = $3; if ($4 > p) p = $4; if ($5 > q) q = $5 } END { print s, m, p, q }') ;;
   esac
   # The upper end only when one was observed: a judged fail or a rate the rig could not offer.
@@ -227,7 +251,7 @@ for entry in $CAPACITY_SCENARIOS; do
     "served=$1 p50=$2 p95=$3 p99=$4 ceiling=$ceiling first_fail=$first_fail steps=$((n - first + 1)) seconds=$(($(now) - began))"
   [ "$outcome" != invalid ] || finish invalid "$scenario:$cause"
   outcomes="$outcomes $scenario=$outcome"
-  case $outcome in knee | held) ;; *) worst=${worst:-$outcome} ;; esac
+  case $outcome in knee | held | cold) ;; *) worst=${worst:-$outcome} ;; esac
 done
 # The project's measurements after the last scenario, while the stack still holds what the run produced.
 if [ -n "${CAPACITY_CLOSING:-}" ]; then

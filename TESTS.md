@@ -35,10 +35,13 @@ guarantee counts as built.
 | TestReadReportsEveryBrokenRule | golive/golive_test.go | unit | — | — |
 | TestReadAcceptsAndWriteReturnsIt | golive/golive_test.go | unit | — | — |
 | TestWriteRefuses | golive/golive_test.go | unit | — | — |
+| TestRunMeasuresTheFirstMinuteAfterARestart | capacity/cold_test.go | stack | — | — |
 | TestGeneratorReadsAStream | capacity/generator_test.go | stack | — | — |
 | TestCompareJudgesTheFirstThreeUsableRuns | capacity/lib/compare_test.go | unit | — | — |
 | TestJudgeSetsAsideOnlyOneGeneratorPause | capacity/lib/judge_test.go | unit | — | — |
 | TestJudgeNamesAP99OverFewValues | capacity/lib/judge_test.go | unit | — | — |
+| TestJudgeMeasuresAColdStep | capacity/lib/judge_test.go | unit | — | — |
+| TestRunRefusesAColdEntry | capacity/lib/run_test.go | unit | — | — |
 | TestJudgePrintsTheShareItJudgedBy | capacity/lib/judge_test.go | unit | — | — |
 | TestCountsReadGoTestsOwnLines | cmd/qa-linux/record_test.go | unit | — | — |
 | TestVerdictIsPassOnlyForACleanGreenRun | cmd/qa-linux/record_test.go | unit | — | — |

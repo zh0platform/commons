@@ -37,7 +37,7 @@ records stay comparable. A product starts them with `sh` from the module folder 
 |---|---|
 | `CAPACITY_MACHINE` | label of the measuring machine |
 | `CAPACITY_TARGET` | base URL of the system under test, as the generator reaches it |
-| `CAPACITY_SCENARIOS` | `path:start:top[:seconds]` per scenario, rates in arrivals per second, seconds per step (20 by default); a start must offer at least 1/`FAIL_SHARE` arrivals in a step; start = top makes the scenario a held check |
+| `CAPACITY_SCENARIOS` | `path:start:top[:seconds]` per scenario, rates in arrivals per second, seconds per step (20 by default); a start must offer at least 1/`FAIL_SHARE` arrivals in a step; start = top makes the scenario a held check, and `path:rate:rate:cold` a cold one (below) |
 | `CAPACITY_SERVICES` | `service:role` each: `sut` (the system under test and the stores it owns), `rig` (stand-ins for what is outside it), one `generator`, one `helper` |
 | `CAPACITY_P99_MS`, `CAPACITY_FAIL_SHARE` | the pass bar: p99 of the answers of the system under test, and the share of offered arrivals that may be refused, fail, drop or stay unfinished |
 | `CAPACITY_FOREIGN_CPU_MAX`, `CAPACITY_FOREIGN_CPU_BASIS` | cores used outside the listed services that make a step invalid, and how that number was derived |
@@ -46,7 +46,7 @@ records stay comparable. A product starts them with `sh` from the module folder 
 | `CAPACITY_OUT` | folder for the bundles |
 | `CAPACITY_CONDITIONS` | optional: a file of `name=value` lines the project measured before the run |
 | `CAPACITY_STEP_PROBE` | optional: a command printing `name=number` counters, read before and after each step |
-| `CAPACITY_PREPARE` | optional: a command run with the scenario's name before its warm-up |
+| `CAPACITY_PREPARE` | optional: a command run with the scenario's name before its warm-up; before a cold scenario it restarts what is to be cold and returns when that is ready |
 | `CAPACITY_STEP_CHECK` | optional: a command reading a step's line (with `scenario=` and `kind=`) that prints the name of a project bar the step missed, or nothing |
 | `CAPACITY_CLOSING` | optional: a command run after the last scenario, its `name=value` output recorded; it prints `over=none`, or `over=<bar>`, which fails the run (outcome `fail`) |
 | `CAPACITY_OVERRIDES` | optional: `NAME=value` pairs applied after the configuration files; any value marks the record a rehearsal |
@@ -86,7 +86,7 @@ before the step (`maxVUs` = `preAllocatedVUs` in `arrivals()`): a due arrival st
 of the system under test shows as drops, never as a late start. The pause it excuses is therefore shorter than the
 quarter second of arrivals the VUs hold. The step line says `span=` (its start in seconds, or `none`, with
 `span.refused`, `span.refused_late` and `span.late`, its largest lateness), `aside=` (the same when set aside, or
-`none`), `aside.why=` (`on-time`, `dropped`, `clock`, `warmup`, `within-share`: the step's losses within its share), `slow.<bar>=` (the percent over each
+`none`), `aside.why=` (`on-time`, `dropped`, `clock`, `warmup`, `cold`, `within-share`: the step's losses within its share), `slow.<bar>=` (the percent over each
 bar outside the span) and `saved=yes` when the step passed only because of it.
 
 A step is **invalid**, and the run stops, when a container was OOM-killed or is gone, a counter cannot be read or
@@ -98,11 +98,23 @@ A **held** scenario (start = top) is one check at a fixed load after its warm-up
 script's own bars, such as no lost arrival through `share`). Its outcome is `held`, otherwise `fail`, `rig_bound`,
 `out_of_time` or `invalid`.
 
+A **cold** scenario (`path:rate:rate:cold`) measures the first minute after a restart: one step of 60 s at one rate,
+without warm-up or ramp, right after `CAPACITY_PREPARE` restarted a `sut` service in place (the same container, as
+`docker compose restart` does). The runner compares Docker's start time of every `sut` container before and after that
+command and stops with exit 2 when none changed or one is gone; `restarted=` names those that changed. The step is
+measured, not judged: no latency bar, fail share (`share=none`), bar of the script's own, set-aside or step check
+applies, and the step probe does not run, since it would delay the minute. What spoils the measurement still makes it
+invalid, also a script that ramps by itself (`warm-up`), and a generator at its limit rig-bound. Its outcome is `cold`,
+otherwise `fail` (nothing completed: `nothing-completed`), `rig_bound`, `out_of_time` or `invalid`. k6's own start, a
+second or two after the command returned, is not measured. Its scenario name is its own: no other entry has it.
+Keep its rate well below the knee, since without the ramp k6 itself drops arrivals at high rates, let the command
+do nothing after readiness, and do not name a cold scenario with `compare.sh -c`.
+
 Scenario outcomes: `knee` (the last pass repeated and passing again, a judged fail above it; a failed repeat becomes
 the first fail and the search goes on below), `below_start`, `at_least_top`, `rig_bound` (no fail below the rate the rig could offer),
 `out_of_time`, `invalid`. Every virtual user (10 + the rate times the seconds an arrival may run, a quarter by default) exists before the step starts; a step with
 dropped arrivals whose own answers passed is rig-bound (`generator`), otherwise it fails. The CPU guard comes first: a
-step in which k6 or a `rig` service passed 80 % of its cores is rig-bound whatever its answers. The run's outcome is `baseline` when every scenario found its knee or held (a held check that fails makes it `fail`, as does a closing bar); `run.sh` then exits 0,
+step in which k6 or a `rig` service passed 80 % of its cores is rig-bound whatever its answers. The run's outcome is `baseline` when every scenario found its knee, held or was measured cold (a held check that fails makes it `fail`, as does a closing bar); `run.sh` then exits 0,
 otherwise 1 (2: configuration error).
 
 ## The record

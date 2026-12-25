@@ -24,6 +24,9 @@ type step struct {
 	answersOff                 int    // answers k6 counted beyond the bins' total
 	shortOver                  bool   // the request bar's over list one bin short
 	uncounted                  bool   // a bar of the script's own with its over list but no count list
+	more                       string // further summary pairs; one given again wins
+	oom                        int    // OOM kills of the app during the step
+	foreignCores               int    // CPU used outside the run
 }
 
 func list(n int, at map[int]int) string {
@@ -88,9 +91,12 @@ func judge(t *testing.T, s step) map[string]string {
 	if s.uncounted {
 		summary += " bar.added=50 bin.added.over=" + list(bins, nil)
 	}
+	if s.more != "" {
+		summary += " " + s.more
+	}
 	input := strings.Join([]string{
 		"uptime=100 busy=1000 cpu.app=0 oom.app=0 cpu.k6=0 oom.k6=0",
-		fmt.Sprintf("uptime=%d busy=%d cpu.app=2000000 oom.app=0 cpu.k6=2000000 oom.k6=0", 100+s.secs+2, 1000+400*(s.secs+2)/100),
+		fmt.Sprintf("uptime=%d busy=%d cpu.app=2000000 oom.app=%d cpu.k6=2000000 oom.k6=0", 100+s.secs+2, 1000+(4+100*s.foreignCores)*(s.secs+2), s.oom),
 		summary,
 	}, "\n") + "\n"
 	kind := s.kind
@@ -214,6 +220,38 @@ func TestJudgePrintsTheShareItJudgedBy(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			if got := judge(t, step{secs: 20, rate: 2000, runShare: c.run, share: c.script}); got["share"] != c.want || got["verdict"] != "pass" {
 				t.Errorf("share=%s verdict=%s, want share=%s verdict=pass", got["share"], got["verdict"], c.want)
+			}
+		})
+	}
+}
+
+// The first minute after a restart is measured, not judged: only what spoils the measurement, a generator at its limit
+// or a system that completed nothing keeps it from passing.
+func TestJudgeMeasuresAColdStep(t *testing.T) {
+	burst := map[int]int{14: 150, 15: 50}
+	for _, c := range []struct {
+		name           string
+		step           step
+		verdict, cause string
+	}{
+		{"slower than its bar", step{slow: map[int]int{3: 401}}, "pass", "none"},
+		{"more lost than the share", step{refused: burst, failed: 100}, "pass", "none"},
+		{"a pause a judged step would set aside", step{refused: burst, refusedLate: burst, late: map[int]int{14: 120}}, "pass", "none"},
+		{"a bar the script names as missed", step{more: "over=chunk"}, "pass", "none"},
+		{"nothing completed", step{more: "completed=0"}, "fail", "nothing-completed"},
+		{"a dropped arrival", step{dropped: 1}, "rig-bound", "generator"},
+		{"an OOM kill", step{oom: 1}, "invalid", "oom:app"},
+		{"CPU outside the run", step{foreignCores: 13}, "invalid", "foreign-cpu"},
+		{"a ramp of the script's own", step{more: "warm.started=1"}, "invalid", "warm-up"},
+		{"a ramp whose arrivals were all dropped", step{more: "warm.dropped=1"}, "invalid", "warm-up"},
+		{"a warm-up without arrivals", step{more: "warm_ms=2000"}, "invalid", "warm-up"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			c.step.secs, c.step.rate, c.step.kind, c.step.share = 60, 2000, "cold", "0"
+			got := judge(t, c.step)
+			if got["verdict"] != c.verdict || got["cause"] != c.cause || got["share"] != "none" || got["aside"] != "none" || got["saved"] != "no" {
+				t.Errorf("verdict=%s cause=%s share=%s aside=%s saved=%s, want %s %s none none no",
+					got["verdict"], got["cause"], got["share"], got["aside"], got["saved"], c.verdict, c.cause)
 			}
 		})
 	}
