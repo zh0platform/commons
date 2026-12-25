@@ -34,6 +34,11 @@ func TestAProductMeetsAFullAndAReadOnlyDisk(t *testing.T) {
 	path := folder(t, base(t), "a volume")
 	must(t, "create", path, "64")
 	allocated(t, path)
+	// The kernel zeroes a table left to it within seconds, and on a loop device that takes its blocks out of the image.
+	groups := sh(t, "dumpe2fs", imageOf(path))
+	if all, zeroed := strings.Count(groups, "\nGroup "), strings.Count(groups, "ITABLE_ZEROED"); all == 0 || zeroed != all {
+		t.Errorf("%d of %d inode tables were written at creation", zeroed, all)
+	}
 	log := filepath.Join(folder(t, path, "product"), "log")
 	held, err := os.OpenFile(log, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {

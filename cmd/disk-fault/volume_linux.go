@@ -139,8 +139,8 @@ func (p place) create(size int64) error {
 		err = syscall.Fallocate(int(image.Fd()), 0, 0, size) // in full, so a full volume takes nothing more from the disk
 	}
 	err = errors.Join(err, image.Close())
-	if err == nil { // discard would give the image's blocks back to the disk
-		err = p.tool(1, "mkfs.ext4", "-q", "-m", "0", "-E", "nodiscard", "-L", label, p.image)
+	if err == nil { // discard, and the kernel's later zeroing of inode tables, would give blocks back to the disk
+		err = p.tool(1, "mkfs.ext4", "-q", "-m", "0", "-E", "nodiscard,lazy_itable_init=0", "-L", label, p.image)
 	}
 	if err == nil {
 		err = p.mount()
