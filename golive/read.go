@@ -8,18 +8,10 @@ import (
 	"fmt"
 	"io"
 	"reflect"
-	"regexp"
-	"strconv"
 	"strings"
 )
 
-const (
-	maxFile   = 1 << 20   // README, rules for every record: at most 1 MiB
-	maxNumber = 1<<53 - 1 // the largest whole number every JSON reader holds exactly
-)
-
-// number is a whole number as the record writes it: no sign, fraction, exponent or leading zero.
-var number = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
+const maxFile = 1 << 20 // README, rules for every record: at most 1 MiB
 
 // Read returns the record in r. The error names every rule it breaks, one line each, or the first fault of a text that
 // is not a record at all.
@@ -61,8 +53,7 @@ func Write(w io.Writer, record *Record) error {
 	return err
 }
 
-// scan finds what decoding would take for a zero: null, and a number not written as README asks. It returns the place
-// of every value in text.
+// scan finds what decoding would take for a zero, null and -0, and returns the place of every value in text.
 func scan(text []byte) (map[string]bool, error) {
 	found := map[string]bool{}
 	in := jsontext.NewDecoder(bytes.NewReader(text))
@@ -79,9 +70,8 @@ func scan(text []byte) (map[string]bool, error) {
 		case 'n':
 			return nil, fmt.Errorf("%s: null is not a value of the format", at)
 		case '0':
-			digits := token.String()
-			if n, err := strconv.ParseInt(digits, 10, 64); !number.MatchString(digits) || err != nil || n > maxNumber {
-				return nil, fmt.Errorf("%s: %s is not a whole number from 0 to %d", at, digits, maxNumber)
+			if token.String() == "-0" {
+				return nil, fmt.Errorf("%s: -0 is not a whole number from 0", at)
 			}
 		}
 	}
@@ -91,7 +81,7 @@ func scan(text []byte) (map[string]bool, error) {
 func place(pointer jsontext.Pointer) string {
 	var at strings.Builder
 	for name := range pointer.Tokens() {
-		if number.MatchString(name) {
+		if name != "" && name[0] <= '9' { // no member's name starts with a digit
 			at.WriteString("[" + name + "]")
 		} else {
 			at.WriteString(member("", name, at.Len() == 0))

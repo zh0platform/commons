@@ -8,6 +8,8 @@ import (
 	"strings"
 )
 
+const maxNumber = 1<<53 - 1 // the largest whole number every JSON reader holds exactly
+
 // The names the format allows (README.md).
 var parts = []string{"load", "cold", "start", "stop", "restore", "deploy", "rollback", "disk", "jobs", "faults"}
 
