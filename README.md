@@ -22,6 +22,7 @@ code stays in that project until a second one needs the same.
 | `testdb` | the product description (`Product`), provisioning, per-test databases, the restore like infrastructure's, the relay |
 | `nettest` | a loopback port nothing listens on, the test certificate authority |
 | `faultrelay` | a relay between a program and a test system that holds, cuts or loses one stated request or answer, or refuses connections, and records each request's fate |
+| `netfault` | the four network faults the products' tests share, put on a Toxiproxy proxy ([Network faults](#network-faults)) |
 | `standin` | an identity provider's keys and key set for tests, and tokens signed with exactly the header the caller states |
 | `keycloak` | where the run's Keycloak is, a client that trusts it, what a realm file declares, the sign-in through its form |
 | `totp` | RFC 6238 codes |
@@ -150,13 +151,30 @@ runs `make qa` in it on `linux/arm64`, with the host's Docker socket:
 To run a product against a commons checkout before a release, set `GOWORK` as below: the record then names each other
 module of the workspace file with its commit and its own clean or dirty tree, and any dirty one keeps it from `pass`.
 
+## Network faults
+
+`netfault.Apply(api, proxy, fault)` puts one fault on a proxy of a Toxiproxy the product's tests run, through
+Toxiproxy's own Go client, and returns its removal. `faultrelay` is for one stated request or answer; this is for the
+whole connection to a dependency.
+
+| Fault | A client sees | After the removal |
+|---|---|---|
+| `Down` | a new connection refused or closed at once; open ones closed | new connections work |
+| `Slow`, with `Delay` | every answer later by the delay | new and open connections work |
+| `Silent` | the connection accepted, the request dropped before the dependency, no answer, no close | connections opened under it are closed; only new ones work |
+| `Cut`, with `Bytes` | the answer ends after that many bytes with a normal close, on each connection | only new connections work |
+
+A fault the proxy already has is an error. After any other error of `Apply` or of the removal the proxy's state is
+unknown: reset it with the client's `ResetState`, which removes the faults of every proxy. A go-live record names
+`down` and `slow` only.
+
 ## Development
 
 `make fix` formats and tidies; `make qa` runs every check: format, vet, lint, `go mod tidy -diff`, the check that no Go,
 YAML, shell, TOML or template file names a product (`make names`), the check that no script, workflow or hook sleeps
 (`make sleeps`), the allow lists and their proof (below), the test map
 (`TESTS.md` against the tests, `make test-map`; the format is in [docs/test-map.md](docs/test-map.md)), the unit,
-database and Keycloak tests on one stack under the module's own runner (`make tests`; `make unit` and `make keycloak`
+database, network-fault and Keycloak tests on one stack under the module's own runner (`make tests`; `make unit` and `make keycloak`
 run them apart), the runner as a real process (`make stack`) and govulncheck (`make vuln`). The tests need Docker;
 `make install-betterleaks` installs the pinned scanner the allow-list check runs. `make flake TESTS=<regexp>` repeats
 tests; `make mutate` runs mutation testing on the lines changed since `origin/main`. `make hooks` turns on the

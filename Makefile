@@ -4,8 +4,9 @@ LINT := bin/golangci-lint
 GO_TEST := go test -count=1 -race -shuffle=on
 # The build tags that together compile every test.
 TAGS := database,stack,keycloak,ghcr
-# The module's own runner, with its test product (internal/selftest).
-RUNNER := go run ./internal/selftest/withdb
+# The module's own runner, with its test product (internal/selftest) and netfault's Toxiproxy: every run of all
+# packages needs both.
+RUNNER := go run ./internal/selftest/withdb --compose netfault/testdata/compose.yaml
 COUNT ?= 20
 BASE ?= origin/main
 GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.11.0

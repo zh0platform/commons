@@ -56,7 +56,7 @@ updates:
         update-types: [minor, patch]
         exclude-patterns: [keycloak/keycloak]
   - package-ecosystem: docker-compose
-    directory: /capacity/testdata
+    directories: [/capacity/testdata, /netfault/testdata]
     schedule:
       interval: weekly
       day: monday

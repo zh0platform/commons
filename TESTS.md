@@ -122,6 +122,7 @@ guarantee counts as built.
 | TestAFaultRelayEndsWithItsTest | faultrelay/faultrelay_test.go | unit | — | G-8 |
 | TestSignInThroughTheRealmsForm | keycloak/keycloak_test.go | keycloak | — | — |
 | TestParallelFirstSignInsToARealm | keycloak/keycloak_test.go | keycloak | — | G-7 |
+| TestEachFaultAsAClientSeesIt | netfault/netfault_test.go | database | — | — |
 | TestClosedPortRefusesConnections | nettest/nettest_test.go | unit | — | — |
 | TestServerCertificateStaysWithinAppleValidityLimit | nettest/nettest_test.go | unit | — | — |
 | TestCheckReportsEveryTrackedDepartureInOrderAndNothingElse | pqtls/check_test.go | unit | — | — |
