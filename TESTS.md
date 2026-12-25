@@ -28,6 +28,21 @@ guarantee counts as built.
 
 | Test | File | Level | Requirements | Guarantees |
 |---|---|---|---|---|
+| TestFillCopiesTheBundlesFigures | cmd/golive/main_test.go | unit | — | — |
+| TestFillRefuses | cmd/golive/main_test.go | unit | — | — |
+| TestCheckExits | cmd/golive/main_test.go | unit | — | — |
+| TestReadRefuses | golive/golive_test.go | unit | — | — |
+| TestReadReportsEveryBrokenRule | golive/golive_test.go | unit | — | — |
+| TestReadAcceptsAndWriteReturnsIt | golive/golive_test.go | unit | — | — |
+| TestWriteRefuses | golive/golive_test.go | unit | — | — |
+| TestRunMeasuresTheFirstMinuteAfterARestart | capacity/cold_test.go | stack | — | — |
+| TestGeneratorReadsAStream | capacity/generator_test.go | stack | — | — |
+| TestCompareJudgesTheFirstThreeUsableRuns | capacity/lib/compare_test.go | unit | — | — |
+| TestJudgeSetsAsideOnlyOneGeneratorPause | capacity/lib/judge_test.go | unit | — | — |
+| TestJudgeNamesAP99OverFewValues | capacity/lib/judge_test.go | unit | — | — |
+| TestJudgeMeasuresAColdStep | capacity/lib/judge_test.go | unit | — | — |
+| TestRunRefusesAnEntry | capacity/lib/run_test.go | unit | — | — |
+| TestJudgePrintsTheShareItJudgedBy | capacity/lib/judge_test.go | unit | — | — |
 | TestCountsReadGoTestsOwnLines | cmd/qa-linux/record_test.go | unit | — | — |
 | TestVerdictIsPassOnlyForACleanGreenRun | cmd/qa-linux/record_test.go | unit | — | — |
 | TestWrittenVerdictIsTheRecordsOwn | cmd/qa-linux/record_test.go | unit | — | — |

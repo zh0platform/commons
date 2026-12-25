@@ -3,6 +3,23 @@
 Versions follow semantic versioning. While the module is `v0`, a breaking change to an exported name is a new minor
 version, noted here for its users.
 
+## Unreleased
+
+Additive (bff deletes its copy; the agent and core adopt it in their own stories):
+
+- `capacity/lib`: a scenario entry `path:rate:rate:cold` measures the first minute after a restart, unjudged. Two
+  entries of one scenario name are refused before the run; `compare.sh` could not tell them apart.
+- `golive`: the go-live record, version 1: what a qualification run measured, in one strict JSON file that every product
+  and infra write and read. The format is in `golive/README.md`.
+- `cmd/golive`: `golive check` says whether a file is a valid record and names what did not pass; `golive fill` finishes
+  an operator's record with the load and cold figures of a capacity bundle.
+- `capacity/lib`: bff's k6 load harness (runner, judge, comparison, k6 modules). A product runs it from
+  the module folder of the version its `go.mod` requires, its scripts started with `sh`: module files carry no
+  executable bit. One addition: a step line also names the fail share it was judged by (`share=`), which a script may
+  lower.
+- `capacity/Dockerfile`: the generator image, k6 with xk6-sse v0.2.1 and the k6 modules at `/capacity/lib`. A product
+  mounts its scenarios at `/capacity/scenarios`; the image fetches no k6 extension at run time.
+
 ## v0.16.0
 
 Additive (control-plane and agent replace their own relay copies in their migration stories):
