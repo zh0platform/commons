@@ -7,9 +7,10 @@ version, noted here for its users.
 
 Additive (bff deletes its copy; the agent and core adopt it in their own stories):
 
-- `capacity/lib`: bff's k6 load harness (runner, judge, comparison, k6 modules), moved unchanged. A product runs it from
+- `capacity/lib`: bff's k6 load harness (runner, judge, comparison, k6 modules). A product runs it from
   the module folder of the version its `go.mod` requires, its scripts started with `sh`: module files carry no
-  executable bit.
+  executable bit. One addition: a step line also names the fail share it was judged by (`share=`), which a script may
+  lower.
 - `capacity/Dockerfile`: the generator image, k6 with xk6-sse v0.2.1 and the k6 modules at `/capacity/lib`. A product
   mounts its scenarios at `/capacity/scenarios`; the image fetches no k6 extension at run time.
 

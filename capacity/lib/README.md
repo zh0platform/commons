@@ -109,7 +109,7 @@ otherwise 1 (2: configuration error).
 
 `<CAPACITY_OUT>/<time>-<commit>/record.txt`, one fact per line, a kind and `name=value` pairs (spaces, `=` and line
 breaks in values become `_`): `run`, `machine`, `image` and `service` per service, `setting`, `condition`, `bar`,
-`shape`, `step` per k6 run (rate, arrivals by outcome and code, latency percentiles, CPU per service, per completed arrival
+`shape`, `step` per k6 run (rate, the fail share it was judged by (`share`), arrivals by outcome and code, latency percentiles, CPU per service, per completed arrival
 (`cpu_us`; `wall` the seconds they cover, k6's start-up and the drain included) and outside, the half-second series (`bin.*`, with `bin_ms` and the lateness floor `late_ms`), the
 scenario's wall-clock start (`start_ms`, to align a trace with the bins), the span and its set-aside,
 probe deltas, verdict and cause), `closing` (the closing command's figures), `scenario` per scenario (outcome, knee bracket with its width and whether the upper end

@@ -14,6 +14,7 @@
 {
   for (i = 1; i <= NF; i++) {
     k = substr($i, 1, index($i, "=") - 1); x = substr($i, index($i, "=") + 1)
+    if (NR == 3 && k == "share") own_share = x # its text: awk would print a small number as 1e-05
     v[NR, k] = x ~ /^-?[0-9]+(\.[0-9]+)?(e-?[0-9]+)?$/ ? x + 0 : x
   }
 }
@@ -89,7 +90,8 @@ END {
 
   # A script that offers more than one kind of arrival counts its offered arrivals itself; one may allow fewer lost.
   offered = v[3, "offered"] != "" ? v[3, "offered"] : rate * secs; failed = v[3, "failed"]; refusals = v[3, "refused"]
-  if (v[3, "share"] != "" && v[3, "share"] < share) share = v[3, "share"]
+  judged_by = share ""
+  if (v[3, "share"] != "" && v[3, "share"] < share) { share = v[3, "share"]; judged_by = own_share }
   unfinished = offered - v[3, "completed"] - refusals - failed - v[3, "dropped"]; if (unfinished < 0) unfinished = 0
 
   # The span: the second with the most refusals, the earliest on a tie.
@@ -139,6 +141,6 @@ END {
     if ((n = kept(b, aside)) < 10000) samples = samples sprintf("%s%s:%d:%d", samples ? "," : "", barname[b], n, n / 100)
   }
   # wall: the interval the CPU figures cover (k6's start-up and the drain included).
-  printf "offered=%d unfinished=%d served=%.1f %s%s wall=%.1f outside=%.2f%s%s verdict=%s cause=%s saved=%s\n", offered,
-    unfinished, v[3, "completed"] / secs, figures, cores, wall, outside, probes, spans " samples=" (samples ? samples : "enough"), verdict, cause ? cause : "none", saved
+  printf "offered=%d share=%s unfinished=%d served=%.1f %s%s wall=%.1f outside=%.2f%s%s verdict=%s cause=%s saved=%s\n", offered,
+    judged_by, unfinished, v[3, "completed"] / secs, figures, cores, wall, outside, probes, spans " samples=" (samples ? samples : "enough"), verdict, cause ? cause : "none", saved
 }

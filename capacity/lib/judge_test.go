@@ -3,6 +3,7 @@
 package lib_test
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -18,6 +19,7 @@ type step struct {
 	refused, refusedLate, late map[int]int
 	slow                       map[int]int // request answers above the bar per bin
 	failed, dropped, completed int
+	runShare                   string // the run's share, "" for 0.001
 	share                      string // the script's own share, "" for none
 	answersOff                 int    // answers k6 counted beyond the bins' total
 	shortOver                  bool   // the request bar's over list one bin short
@@ -96,7 +98,7 @@ func judge(t *testing.T, s step) map[string]string {
 		kind = "climb"
 	}
 	exit, out := script(t, input, "awk", "-v", fmt.Sprintf("rate=%d", s.rate), "-v", fmt.Sprintf("secs=%d", s.secs),
-		"-v", "share=0.001", "-v", "limit=80", "-v", "foreign=12", "-v", "roles=app=sut:1 k6=generator:4", "-v", "kind="+kind,
+		"-v", "share="+cmp.Or(s.runShare, "0.001"), "-v", "limit=80", "-v", "foreign=12", "-v", "roles=app=sut:1 k6=generator:4", "-v", "kind="+kind,
 		"-f", "judge.awk")
 	if exit != 0 {
 		t.Fatalf("awk -f judge.awk: exit %d", exit)
@@ -195,6 +197,23 @@ func TestJudgeNamesAP99OverFewValues(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := judge(t, tt.step); got["verdict"] != tt.verdict || got["samples"] != tt.samples {
 				t.Errorf("judge(%s) = verdict=%s samples=%s, want %s %s", tt.name, got["verdict"], got["samples"], tt.verdict, tt.samples)
+			}
+		})
+	}
+}
+
+// The step line names the fail share the step was judged by, as the text it was given: a record states it.
+func TestJudgePrintsTheShareItJudgedBy(t *testing.T) {
+	for _, c := range []struct{ name, run, script, want string }{
+		{"the run's", "0.001", "", "0.001"},
+		{"a script's lower one", "0.001", "0", "0"},
+		{"never a script's higher one", "0.001", "0.01", "0.001"},
+		{"the run's small one as text", "0.00001", "", "0.00001"},
+		{"a script's small one as text", "0.001", "0.00001", "0.00001"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := judge(t, step{secs: 20, rate: 2000, runShare: c.run, share: c.script}); got["share"] != c.want || got["verdict"] != "pass" {
+				t.Errorf("share=%s verdict=%s, want share=%s verdict=pass", got["share"], got["verdict"], c.want)
 			}
 		})
 	}
