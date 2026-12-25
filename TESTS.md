@@ -28,6 +28,9 @@ guarantee counts as built.
 
 | Test | File | Level | Requirements | Guarantees |
 |---|---|---|---|---|
+| TestCompareJudgesTheFirstThreeUsableRuns | capacity/lib/compare_test.go | unit | — | — |
+| TestJudgeSetsAsideOnlyOneGeneratorPause | capacity/lib/judge_test.go | unit | — | — |
+| TestJudgeNamesAP99OverFewValues | capacity/lib/judge_test.go | unit | — | — |
 | TestCountsReadGoTestsOwnLines | cmd/qa-linux/record_test.go | unit | — | — |
 | TestVerdictIsPassOnlyForACleanGreenRun | cmd/qa-linux/record_test.go | unit | — | — |
 | TestWrittenVerdictIsTheRecordsOwn | cmd/qa-linux/record_test.go | unit | — | — |

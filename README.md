@@ -26,6 +26,7 @@ code stays in that project until a second one needs the same.
 | `keycloak` | where the run's Keycloak is, a client that trusts it, what a realm file declares, the sign-in through its form |
 | `totp` | RFC 6238 codes |
 | `pqtls` | `Check`: a repository's test fails when its tracked files leave Go's post-quantum TLS defaults (a `tlsmlkem` or old `default=go1.N` setting, a `go` line before 1.24, `CurvePreferences`, a `tls.Config` without `MinVersion`, a version other than TLS 1.2 or 1.3) |
+| `capacity/lib` | the k6 load harness: finds how much load one replica carries and writes a hashed record ([capacity/lib/README.md](capacity/lib/README.md)) |
 | `cmd/qa-linux` | the command that runs a repository's `make qa` in a local linux/arm64 container and writes its run record |
 | `cmd/sbom-retention` | the publish step's command: a CycloneDX SBOM per platform manifest, then the image package's retention ([docs/ci.md](docs/ci.md#publishing-sbom-and-retention)) |
 | `cmd/test-map` | the check of a repository's test map, `TESTS.md`, against its tests: every test has its row at its level, every feature and guarantee is covered ([docs/test-map.md](docs/test-map.md)) |

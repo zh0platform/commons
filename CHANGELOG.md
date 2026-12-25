@@ -3,6 +3,14 @@
 Versions follow semantic versioning. While the module is `v0`, a breaking change to an exported name is a new minor
 version, noted here for its users.
 
+## Unreleased
+
+Additive (bff deletes its copy; the agent and core adopt it in their own stories):
+
+- `capacity/lib`: bff's k6 load harness (runner, judge, comparison, k6 modules), moved unchanged. A product runs it from
+  the module folder of the version its `go.mod` requires, its scripts started with `sh`: module files carry no
+  executable bit.
+
 ## v0.16.0
 
 Additive (control-plane and agent replace their own relay copies in their migration stories):
