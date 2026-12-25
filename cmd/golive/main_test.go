@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 
@@ -215,6 +214,7 @@ func TestFillRefuses(t *testing.T) {
 		{"F8", "a share finer than 1 ppm", both, swap("offered=16000 share=0.001", "offered=16000 share=0.0000015"), "share"},
 		{"F8", "a limit finer than 1 us", both, swap("bar.added=50", "bar.added=50.0005"), "bar.added"},
 		{"F8", "a figure that is not a number", both, swap("added_p95=1.5", "added_p95=NaN"), "added_p95"},
+		{"F8", "a figure beyond every record", both, swap("added_p95=1.5", "added_p95=18446744073709560"), "added_p95"},
 		{"F8", "one figure of three none", both, swap("added_p95=1.5", "added_p95=none"), "added"},
 		{"F9", "a cold part the bundle does not have", both, swap(bundleCold, ""), "cold"},
 		{"F9", "a load part the bundle does not have", both, swap(bundleLoad, ""), "load"},
@@ -238,29 +238,24 @@ func TestFillRefuses(t *testing.T) {
 func TestCheckExits(t *testing.T) {
 	folder, _ := bundle(t, bundleHead+bundleLoad+bundleCold+bundleRun)
 	_, passed, _ := fillFrom(t, both, folder)
-	more := func(covers, members string) string {
-		return strings.Replace(strings.Replace(passed, `"stop"`+"\n", `"stop", `+covers+"\n", 1), "\n}\n", ","+members+"}", 1)
-	}
-	failed := more(`"restore", "faults"`, `"restore": {"runs_ms": [1, 1, 1, 1, 5], "unit_ms": 6, "bound_ms": 6, "complete": false},
-		"faults": [{"dependency": "disk", "full": {"alert": "DiskFull", "fired": true}, "read-only": {"alert": "WriteErrors", "fired": false}}]`)
+	_, failed, _ := fillFrom(t, operatorFile(`"load", "cold", "restore", "faults"`, `"load": "rig", "cold": "rig"`,
+		`"restore": {"runs_ms": [1, 1, 1, 1, 5], "unit_ms": 6, "bound_ms": 6, "complete": false},
+		"faults": [{"dependency": "disk", "full": {"alert": "DiskFull", "fired": true}, "read-only": {"alert": "WriteErrors", "fired": false}}],`), folder)
 	for _, c := range []struct {
 		name, text     string
 		exit           int
-		stdout, stderr []string
+		stdout, stderr string
 	}{
-		{"passed", passed, 0, []string{`product "shop" on "cell-1": load, cold, stop`}, nil},
-		{"not passed", failed, 3, []string{`product "shop" on "cell-1": load, cold, stop, restore, faults`, "not passed: restore.complete", "not passed: faults[0].read-only.fired"}, nil},
-		{"not a record", strings.Replace(passed, `"version": 1`, `"version": 2`, 1), 1, nil, []string{"golive: version: 2 is not a version this reader knows (1)"}},
+		{"passed", passed, 0, `product "shop" on "cell-1": load, cold, stop` + "\n", ""},
+		{"not passed", failed, 3, `product "shop" on "cell-1": load, cold, restore, faults, stop` + "\nnot passed: restore.complete\nnot passed: faults[0].read-only.fired\n", ""},
+		{"not a record", strings.Replace(passed, `"version": 1`, `"version": 2`, 1), 1, "", "golive: version: 2 is not a version this reader knows (1)\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "record.json")
 			write(t, file, c.text)
 			exit, out, errs := command(t, "check", file)
-			lines := func(text string) []string {
-				return slices.DeleteFunc(strings.Split(text, "\n"), func(l string) bool { return l == "" })
-			}
-			if exit != c.exit || !slices.Equal(lines(out), c.stdout) || !slices.Equal(lines(errs), c.stderr) {
-				t.Errorf("exit %d, output %q, errors %q; want %d, %q, %q", exit, lines(out), lines(errs), c.exit, c.stdout, c.stderr)
+			if exit != c.exit || out != c.stdout || errs != c.stderr {
+				t.Errorf("exit %d, output %q, errors %q; want %d, %q, %q", exit, out, errs, c.exit, c.stdout, c.stderr)
 			}
 		})
 	}

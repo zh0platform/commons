@@ -74,13 +74,18 @@ type Breaks struct {
 	Cause string `json:"cause"`
 }
 
-// Bar is one latency bar with its p99 limit; its figures are nil together when no value was measured.
+// Figures are a bar's percentiles.
+type Figures struct {
+	P50US int64 `json:"p50_us"`
+	P95US int64 `json:"p95_us"`
+	P99US int64 `json:"p99_us"`
+}
+
+// Bar is one latency bar with its p99 limit; Figures is nil when no value was measured.
 type Bar struct {
 	Name    string `json:"name"`
 	LimitUS int64  `json:"limit_us"`
-	P50US   *int64 `json:"p50_us,omitzero"`
-	P95US   *int64 `json:"p95_us,omitzero"`
-	P99US   *int64 `json:"p99_us,omitzero"`
+	*Figures
 }
 
 // Cold is the first minute of load after a restart.
@@ -98,10 +103,8 @@ type Cold struct {
 
 // ColdBar is a latency bar without a limit: none is applied to a cold minute.
 type ColdBar struct {
-	Name  string `json:"name"`
-	P50US *int64 `json:"p50_us,omitzero"`
-	P95US *int64 `json:"p95_us,omitzero"`
-	P99US *int64 `json:"p99_us,omitzero"`
+	Name string `json:"name"`
+	*Figures
 }
 
 // Timing is every run of one action and the bound a setting takes from them.
@@ -113,10 +116,8 @@ type Timing struct {
 
 // Restore is a Timing that also says whether the restored data was complete.
 type Restore struct {
-	RunsMS   []int64 `json:"runs_ms"`
-	UnitMS   int64   `json:"unit_ms"`
-	BoundMS  int64   `json:"bound_ms"`
-	Complete bool    `json:"complete"`
+	Timing
+	Complete bool `json:"complete"`
 }
 
 // Disk is the data volume's growth; DaysUntilFull is nil without growth.

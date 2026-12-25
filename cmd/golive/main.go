@@ -26,8 +26,8 @@ func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, stdout, stderr io.Writer) int {
 	fail := func(exit int, err error) int {
-		for line := range strings.Lines(err.Error()) {
-			_, _ = fmt.Fprintln(stderr, "golive: "+strings.TrimSuffix(line, "\n"))
+		for line := range strings.SplitSeq(err.Error(), "\n") {
+			_, _ = fmt.Fprintln(stderr, "golive: "+line)
 		}
 		return exit
 	}
@@ -39,19 +39,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(unusable, err)
 	}
-	if !check {
-		record, err := fill(text, args[2])
-		if err != nil {
-			return fail(refused, err)
-		}
-		if err := golive.Write(stdout, record); err != nil {
-			return fail(refused, err)
-		}
-		return done
+	var record *golive.Record
+	if check {
+		record, err = golive.Read(bytes.NewReader(text))
+	} else if record, err = fill(text, args[2]); err == nil {
+		err = golive.Write(stdout, record)
 	}
-	record, err := golive.Read(bytes.NewReader(text))
 	if err != nil {
 		return fail(refused, err)
+	} else if !check {
+		return done
 	}
 	_, _ = fmt.Fprintf(stdout, "%s %q on %q: %s\n", record.Subject.Kind, record.Subject.Name, record.Server.Name, strings.Join(record.Covers, ", "))
 	missed := record.NotPassed()

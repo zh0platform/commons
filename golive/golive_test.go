@@ -2,6 +2,7 @@ package golive_test
 
 import (
 	"bytes"
+	"encoding/json/jsontext"
 	"fmt"
 	"os"
 	"regexp"
@@ -26,9 +27,12 @@ func examples(t *testing.T) (product, server string) {
 	return string(found[0][1]), string(found[1][1])
 }
 
-// change replaces the one occurrence of from.
+// change replaces the one occurrence of from; an empty from changes nothing.
 func change(t *testing.T, text, from, to string) string {
 	t.Helper()
+	if from == "" {
+		return text
+	}
 	if n := strings.Count(text, from); n != 1 {
 		t.Fatalf("%q occurs %d times in the example, want once", from, n)
 	}
@@ -39,7 +43,6 @@ func change(t *testing.T, text, from, to string) string {
 // the error names the member.
 func TestReadRefuses(t *testing.T) {
 	product, server := examples(t)
-	const steady = `"rate": 800, "offered": 16000, "seconds": 20, "lost": 0, "fail_share_ppm": 1000`
 	const cold = `"offered": 3000, "completed": 2950, "refused": 41, "failed": 0, "unfinished": 9`
 	for _, c := range []struct {
 		row            int
@@ -66,7 +69,7 @@ func TestReadRefuses(t *testing.T) {
 		{6, product, `"DatabaseSlow", "fired": true`, `"DatabaseSlow"`, "faults[0].slow.fired"},
 		{6, product, `{"alert": "SignInFailing", "fired": true, "none_expected"`, `{"none_expected"`, "faults[1].restart.alert"},
 		{6, product, "240000,\n              \"complete\": true", `240000`, "restore.complete"},
-		{6, product, steady, strings.Replace(steady, `"lost": 0, `, "", 1), "load[0].lost"},
+		{6, product, `"seconds": 20, "lost": 0`, `"seconds": 20`, "load[0].lost"},
 		{6, product, `, "failed": 0`, ``, "cold[0].failed"},
 		{6, server, `, "growth_bytes_per_day": 0`, ``, "disk.growth_bytes_per_day"},
 		{7, product, `"tenants": 500`, `"tenants": "500"`, "level.tenants"},
@@ -141,10 +144,7 @@ func TestReadRefuses(t *testing.T) {
 		{36, product, `"dependency": "data volume",`, `"dependency": "data volume", "down": {"alert": "x", "fired": true},`, "faults[2]"},
 	} {
 		t.Run(fmt.Sprintf("row %d %s", c.row, c.want), func(t *testing.T) {
-			text := c.text
-			if c.from != "" {
-				text = change(t, text, c.from, c.to)
-			}
+			text := change(t, c.text, c.from, c.to)
 			if _, err := golive.Read(strings.NewReader(text)); err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Errorf("error %v, want one naming %s", err, c.want)
 			}
@@ -192,10 +192,7 @@ func TestReadAcceptsAndWriteReturnsIt(t *testing.T) {
 		{"full within the day", server, `"free_bytes": 150000000000, "growth_bytes_per_day": 0`, `"free_bytes": 1, "growth_bytes_per_day": 2, "days_until_full": 0`, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			text := c.text
-			if c.from != "" {
-				text = change(t, text, c.from, c.to)
-			}
+			text := change(t, c.text, c.from, c.to)
 			record, err := golive.Read(strings.NewReader(text))
 			if err != nil {
 				t.Fatal(err)
@@ -219,7 +216,9 @@ func TestReadAcceptsAndWriteReturnsIt(t *testing.T) {
 
 // squeeze removes the white space outside strings.
 func squeeze(text string) string {
-	return regexp.MustCompile(`("[^"]*")|\s+`).ReplaceAllString(text, "$1")
+	value := jsontext.Value(text)
+	_ = value.Compact() // a text that is not JSON stays as it is and fails the comparison
+	return string(value)
 }
 
 // Write applies Read's rules to a record made in code and writes nothing when one is broken.

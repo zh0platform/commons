@@ -7,11 +7,11 @@ import (
 	"testing"
 )
 
-// An entry no cold minute can be measured by is refused before the runner touches a stack or writes a record.
-func TestRunRefusesAColdEntry(t *testing.T) {
+// Entries that cannot be measured or told apart are refused before the runner touches a stack or writes a record.
+func TestRunRefusesAnEntry(t *testing.T) {
 	for _, c := range []struct{ name, scenarios, want string }{
 		{"two rates", "a.js:50:100:cold", "a.js:50:100:cold: a cold entry has one rate"},
-		{"a judged entry of the same name", "a.js:50:50:cold b/a.js:800:800", "a.js:50:50:cold: another entry has this cold scenario's name"},
+		{"two entries of one name", "a.js:50:50:cold b/a.js:800:800", "two entries have the scenario name a"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			cmd := exec.CommandContext(t.Context(), "sh", "run.sh")

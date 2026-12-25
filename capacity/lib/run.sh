@@ -30,13 +30,14 @@ for entry in $CAPACITY_SCENARIOS; do
   [ "$start" -le "$top" ] || fail "$entry: the start rate is above the top"
   if $cold; then
     [ "$start" -eq "$top" ] || fail "$entry: a cold entry has one rate"
-    [ "$(for other in $CAPACITY_SCENARIOS; do basename "${other%%:*}" .js; done | grep -cxF "$(basename "$path" .js)")" -eq 1 ] ||
-      fail "$entry: another entry has this cold scenario's name"
     continue
   fi
   awk -v r="$start" -v s="$CAPACITY_FAIL_SHARE" -v t="$seconds" 'BEGIN { exit !(r * t * s >= 1) }' ||
     fail "$entry: a step at the start rate offers too few arrivals for the fail share"
 done
+
+twice=$(for entry in $CAPACITY_SCENARIOS; do basename "${entry%%:*}" .js; done | sort | uniq -d)
+[ -z "$twice" ] || fail "two entries have the scenario name" $twice
 
 # A step's judged seconds at a rate: long enough for SAMPLES arrivals (each gives every latency bar a value, so a p99
 # has 100 values beyond it), at most STEP_MAX, at least the entry's seconds.
@@ -58,13 +59,13 @@ mkdir -p "$bundle"
 record="$bundle/record.txt"
 put "capacity-record version=2"
 
-ids="" roles="" sut=""
+ids="" roles="" sut="" suts=""
 for entry in $CAPACITY_SERVICES; do
   service=${entry%%:*} role=${entry#*:}
   container=$(docker compose ps -q "$service")
   [ -n "$container" ] || fail "service $service is not running"
   ids="$ids $service=$container"
-  case $role in helper) helper=$container ;; generator) generator=$container ;; sut) sut=${sut:-$container} ;; esac
+  case $role in helper) helper=$container ;; generator) generator=$container ;; sut) sut=${sut:-$container} suts="$suts $container" ;; esac
 done
 
 # The helper sees every container's cgroup (host cgroup namespace) and the machine's /proc. Each service's folder is
@@ -167,12 +168,9 @@ step() {
   served=$(field "$line" served) p50=$(field "$line" p50) p95=$(field "$line" p95) p99=$(field "$line" p99)
 }
 
-# When Docker last started each system under test; a container that is gone has no time.
-starts() {
-  for entry in $CAPACITY_SERVICES; do
-    [ "${entry#*:}" != sut ] || echo "${entry%%:*}=$(docker inspect --format '{{.State.StartedAt}}' "$(field "$ids" "${entry%%:*}")" 2> /dev/null)"
-  done
-}
+# When Docker last started each system under test; it fails when one of the containers is gone. One call: after the
+# restart its time is lost from the cold minute.
+starts() { docker inspect --format '{{index .Config.Labels "com.docker.compose.service"}}={{.State.StartedAt}}' $suts 2> /dev/null; }
 
 # The highest of a list of rates below a limit (0 when none), and the lowest of a list (0 when empty).
 below() { echo "$1" | tr ' ' '\n' | awk -v l="$2" '$1 != "" && $1 < l && $1 > m { m = $1 } END { print m + 0 }'; }
@@ -184,12 +182,12 @@ for entry in $CAPACITY_SCENARIOS; do
   fields "$entry"
   cost=$(($(window "$start") + warm + STEP_COST - STEP)) # the longest step (its rate is the lowest), drain and reads
   scenario=$(basename "$path" .js) began=$(now) first=$((n + 1)) restarted=""
-  ! $cold || times=$(starts)
+  if $cold; then times=$(starts) || fail "$scenario: a system under test is gone"; fi
   [ -z "${CAPACITY_PREPARE:-}" ] || sh -c "$CAPACITY_PREPARE \"\$1\"" sh "$scenario" || fail "$scenario: CAPACITY_PREPARE failed"
   if $cold; then
-    again=$(starts)
+    again=$(starts) || again=$times
     restarted=$(echo "$again" | grep -vxF "$times" | cut -d= -f1 | paste -sd, -)
-    if [ -z "$restarted" ] || echo "$again" | grep -q '=$'; then fail "$scenario: no service was restarted in place"; fi
+    [ -n "$restarted" ] || fail "$scenario: no service was restarted in place"
   fi
   deadline=$((began + SCENARIO_SECONDS))
   [ "$deadline" -le $((started + RUN_SECONDS)) ] || deadline=$((started + RUN_SECONDS))

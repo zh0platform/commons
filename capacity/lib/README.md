@@ -12,7 +12,7 @@ records stay comparable. A product starts them with `sh` from the module folder 
 ## What the project provides
 
 - **A stack** in its own Compose project, addressed by `COMPOSE_PROJECT_NAME` and `COMPOSE_FILE`: the system under
-  test, the stand-ins it needs, a long-lived **generator** container with k6 (`tail -f /dev/null` as entrypoint; the runner starts
+  test, the stand-ins it needs, a long-lived **generator** container with k6 (`tail -f /dev/null` as entrypoint, with `init: true` so it stops at once; the runner starts
   each step with `exec`) and a long-lived **helper** container with a shell and `awk`, started with `cgroup: host` so
   it reads the other containers' cgroups. Every service except the helper is pinned to its own cores (`cpuset`), has
   no CPU quota (`cpus: 0`), has a memory limit and never restarts.
@@ -37,7 +37,7 @@ records stay comparable. A product starts them with `sh` from the module folder 
 |---|---|
 | `CAPACITY_MACHINE` | label of the measuring machine |
 | `CAPACITY_TARGET` | base URL of the system under test, as the generator reaches it |
-| `CAPACITY_SCENARIOS` | `path:start:top[:seconds]` per scenario, rates in arrivals per second, seconds per step (20 by default); a start must offer at least 1/`FAIL_SHARE` arrivals in a step; start = top makes the scenario a held check, and `path:rate:rate:cold` a cold one (below) |
+| `CAPACITY_SCENARIOS` | `path:start:top[:seconds]` per scenario, each with a file name of its own (it names the scenario), rates in arrivals per second, seconds per step (20 by default); a start must offer at least 1/`FAIL_SHARE` arrivals in a step; start = top makes the scenario a held check, and `path:rate:rate:cold` a cold one (below) |
 | `CAPACITY_SERVICES` | `service:role` each: `sut` (the system under test and the stores it owns), `rig` (stand-ins for what is outside it), one `generator`, one `helper` |
 | `CAPACITY_P99_MS`, `CAPACITY_FAIL_SHARE` | the pass bar: p99 of the answers of the system under test, and the share of offered arrivals that may be refused, fail, drop or stay unfinished |
 | `CAPACITY_FOREIGN_CPU_MAX`, `CAPACITY_FOREIGN_CPU_BASIS` | cores used outside the listed services that make a step invalid, and how that number was derived |
@@ -106,7 +106,7 @@ measured, not judged: no latency bar, fail share (`share=none`), bar of the scri
 applies, and the step probe does not run, since it would delay the minute. What spoils the measurement still makes it
 invalid, also a script that ramps by itself (`warm-up`), and a generator at its limit rig-bound. Its outcome is `cold`,
 otherwise `fail` (nothing completed: `nothing-completed`), `rig_bound`, `out_of_time` or `invalid`. k6's own start, a
-second or two after the command returned, is not measured. Its scenario name is its own: no other entry has it.
+second or two after the command returned, is not measured.
 Keep its rate well below the knee, since without the ramp k6 itself drops arrivals at high rates, let the command
 do nothing after readiness, and do not name a cold scenario with `compare.sh -c`.
 

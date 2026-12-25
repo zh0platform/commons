@@ -34,7 +34,7 @@ func Read(r io.Reader) (*Record, error) {
 		}
 		return nil, err
 	}
-	if err := errors.Join(append(unset(reflect.ValueOf(record).Elem(), "", found), record.faults()...)...); err != nil {
+	if err := errors.Join(record.faults(found)...); err != nil {
 		return nil, err
 	}
 	return record, nil
@@ -42,7 +42,7 @@ func Read(r io.Reader) (*Record, error) {
 
 // Write writes the record to w, or nothing when it breaks a rule Read refuses.
 func Write(w io.Writer, record *Record) error {
-	if err := errors.Join(record.faults()...); err != nil {
+	if err := errors.Join(record.faults(nil)...); err != nil {
 		return err
 	}
 	text, err := json.Marshal(record, jsontext.WithIndent("  "))
@@ -84,49 +84,35 @@ func place(pointer jsontext.Pointer) string {
 		if name != "" && name[0] <= '9' { // no member's name starts with a digit
 			at.WriteString("[" + name + "]")
 		} else {
-			at.WriteString(member("", name, at.Len() == 0))
+			at.WriteString("." + name)
 		}
 	}
-	return at.String()
+	return strings.TrimPrefix(at.String(), ".")
 }
 
-func member(at, name string, first bool) string {
-	if first {
-		return at + name
-	}
-	return at + "." + name
-}
-
-// unset names every required member below value that the text does not have, and every optional text it has empty.
-func unset(value reflect.Value, at string, found map[string]bool) (faults []error) {
-	each(value, at, func(at string, field reflect.Value, optional bool) {
-		if !optional && !found[at] {
-			faults = append(faults, fmt.Errorf("%s: absent", at))
-		} else if optional && found[at] && field.Kind() == reflect.String && field.IsZero() {
-			faults = append(faults, fmt.Errorf("%s: empty", at))
-		}
-	})
-	return faults
-}
-
-// each calls visit for every struct member below value, by the names of the format; optional ones that are absent have
-// their zero value. It does not go into an absent member.
-func each(value reflect.Value, at string, visit func(at string, field reflect.Value, optional bool)) {
-	switch value.Kind() {
-	case reflect.Pointer:
+// each calls visit for value and every value below it, by the names of the format; an embedded struct has the place of
+// the one around it. A nil pointer is not visited, another absent optional member with its zero value.
+func each(value reflect.Value, at string, optional bool, visit func(at string, value reflect.Value, optional bool)) {
+	if value.Kind() == reflect.Pointer {
 		if !value.IsNil() {
-			each(value.Elem(), at, visit)
+			each(value.Elem(), at, optional, visit)
 		}
+		return
+	}
+	visit(at, value, optional)
+	switch value.Kind() {
 	case reflect.Slice:
 		for i := range value.Len() {
-			each(value.Index(i), fmt.Sprintf("%s[%d]", at, i), visit)
+			each(value.Index(i), fmt.Sprintf("%s[%d]", at, i), false, visit)
 		}
 	case reflect.Struct:
 		for i := range value.NumField() {
+			below := at
 			name, options, _ := strings.Cut(value.Type().Field(i).Tag.Get("json"), ",")
-			below := member(at, name, at == "")
-			visit(below, value.Field(i), options != "")
-			each(value.Field(i), below, visit)
+			if name != "" {
+				below = strings.TrimPrefix(at+"."+name, ".")
+			}
+			each(value.Field(i), below, options != "", visit)
 		}
 	}
 }

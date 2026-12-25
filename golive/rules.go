@@ -28,32 +28,31 @@ func (r *rules) must(ok bool, at, format string, args ...any) {
 	}
 }
 
-// once wants every name in a list a single time; at says where the i-th one is.
-func (r *rules) once(names []string, at func(i int) string) {
+// once wants every name in a list a single time; at is the place of one, with %d for its index.
+func (r *rules) once(names []string, at string) {
 	for i, name := range names {
-		r.must(slices.Index(names, name) == i, at(i), "%q is there twice", name)
+		r.must(slices.Index(names, name) == i, fmt.Sprintf(at, i), "%q is there twice", name)
 	}
 }
 
 // NotPassed names each member that says the run did not pass: a restore not complete, an alert that did not fire.
 func (r *Record) NotPassed() []string {
 	var names []string
-	each(reflect.ValueOf(r).Elem(), "", func(at string, field reflect.Value, _ bool) {
-		if field.Kind() == reflect.Bool && !field.Bool() {
+	each(reflect.ValueOf(r), "", false, func(at string, value reflect.Value, _ bool) {
+		if value.Kind() == reflect.Bool && !value.Bool() {
 			names = append(names, at)
 		}
 	})
 	return names
 }
 
-// faults is every rule of README.md, "What `check` refuses", that the record breaks, from row 9 on.
-func (r *Record) faults() []error {
+// faults is every rule of README.md, "What `check` refuses", that a decoded record breaks; found, the places of its
+// text's values, adds what only the text shows: a member that is absent, or an optional text that is empty.
+func (r *Record) faults(found map[string]bool) []error {
 	var bad rules
-	there := r.values(&bad)
+	there := r.values(&bad, found)
 	bad.must(r.Version == 1, "version", "%d is not a version this reader knows (1)", r.Version)
 	bad.must(commit.MatchString(r.Commit), "commit", "not 40 lowercase hex digits")
-	bad.must(len(r.Covers) > 0, "covers", "empty")
-	bad.once(r.Covers, func(int) string { return "covers" })
 	for _, name := range r.Covers {
 		bad.must(slices.Contains(parts, name), "covers", "%q is not a part of the format", name)
 	}
@@ -64,25 +63,11 @@ func (r *Record) faults() []error {
 	}
 	r.head(&bad, there)
 	r.measured(&bad, there)
-	for i := range r.Load {
-		r.Load[i].check(&bad, fmt.Sprintf("load[%d]", i))
-	}
-	for i := range r.Cold {
-		r.Cold[i].check(&bad, fmt.Sprintf("cold[%d]", i))
-	}
-	bad.once(names(r.Load, func(l Load) string { return l.Scenario }), func(i int) string { return fmt.Sprintf("load[%d].scenario", i) })
-	bad.once(names(r.Cold, func(c Cold) string { return c.Scenario }), func(i int) string { return fmt.Sprintf("cold[%d].scenario", i) })
-	bad.once(r.Jobs, func(i int) string { return fmt.Sprintf("jobs[%d]", i) })
-	bad.once(names(r.Faults, func(f FaultSet) string { return f.Dependency }), func(i int) string { return fmt.Sprintf("faults[%d].dependency", i) })
-	r.timings(&bad)
-	if r.Disk != nil {
-		r.Disk.check(&bad)
-	}
-	for i, f := range r.Faults {
-		network := f.Down != nil && f.Slow != nil && f.Restart != nil && f.Full == nil && f.ReadOnly == nil
-		disk := f.Down == nil && f.Slow == nil && f.Restart == nil && f.Full != nil && f.ReadOnly != nil
-		bad.must(network || disk, fmt.Sprintf("faults[%d]", i), "its tests are neither down, slow and restart nor full and read-only")
-	}
+	bad.once(r.Covers, "covers[%d]")
+	bad.once(r.Jobs, "jobs[%d]")
+	bad.once(names(r.Load, func(l Load) string { return l.Scenario }), "load[%d].scenario")
+	bad.once(names(r.Cold, func(c Cold) string { return c.Scenario }), "cold[%d].scenario")
+	bad.once(names(r.Faults, func(f FaultSet) string { return f.Dependency }), "faults[%d].dependency")
 	return bad
 }
 
@@ -94,33 +79,35 @@ func names[T any](list []T, name func(T) string) []string {
 	return all
 }
 
-// values checks what holds for every string and number, and returns the top-level members that are there.
-func (r *Record) values(bad *rules) map[string]bool {
+// values checks what each value must hold by itself, and returns which members are there, by place.
+func (r *Record) values(bad *rules, found map[string]bool) map[string]bool {
 	there := map[string]bool{}
-	text := func(at, value string) { bad.must(strings.TrimSpace(value) != "", at, "empty") }
-	number := func(at string, value int64) {
-		bad.must(value >= 0 && value <= maxNumber, at, "%d is not a whole number from 0 to %d", value, maxNumber)
-	}
-	each(reflect.ValueOf(r).Elem(), "", func(at string, field reflect.Value, optional bool) {
-		there[at] = !field.IsZero()
-		if field.Kind() == reflect.Pointer && field.Type().Elem().Kind() == reflect.Int64 && !field.IsNil() {
-			field = field.Elem()
+	each(reflect.ValueOf(r), "", false, func(at string, value reflect.Value, optional bool) {
+		if found != nil && !optional && !found[at] {
+			bad.must(false, at, "absent")
+			return
 		}
-		switch value := field.Interface().(type) {
+		there[at] = value.Kind() != reflect.Slice || !value.IsNil()
+		if value.Kind() == reflect.Slice {
+			bad.must(value.Len() > 0 || at == "jobs" || optional && value.IsNil(), at, "empty")
+		}
+		switch value := value.Interface().(type) {
 		case string:
-			if !optional || value != "" {
-				text(at, value)
-			}
+			bad.must(strings.TrimSpace(value) != "" || optional && value == "" && !found[at], at, "empty")
 		case int64:
-			number(at, value)
-		case []string:
-			for i := range value {
-				text(fmt.Sprintf("%s[%d]", at, i), value[i])
-			}
-		case []int64:
-			for i := range value {
-				number(fmt.Sprintf("%s[%d]", at, i), value[i])
-			}
+			bad.must(value >= 0 && value <= maxNumber, at, "%d is not a whole number from 0 to %d", value, maxNumber)
+		case Load:
+			value.check(bad, at)
+		case Cold:
+			value.check(bad, at)
+		case Figures:
+			bad.must(value.P50US <= value.P95US && value.P95US <= value.P99US, at, "p50, p95 and p99 are not in rising order")
+		case Timing:
+			value.check(bad, at)
+		case Disk:
+			value.check(bad)
+		case FaultSet:
+			value.check(bad, at)
 		}
 	})
 	return there
@@ -142,9 +129,6 @@ func (r *Record) head(bad *rules, there map[string]bool) {
 		bad.must(r.Level.Tenants > 0, "level.tenants", "0")
 	}
 	bad.must(!there["jobs"] || there["load"], "jobs", "present without load")
-	bad.must(r.Load == nil || len(r.Load) > 0, "load", "empty")
-	bad.must(r.Cold == nil || len(r.Cold) > 0, "cold", "empty")
-	bad.must(r.Faults == nil || len(r.Faults) > 0, "faults", "empty")
 }
 
 // measured checks how load and cold were measured, and the bundle behind a rig's figures.
@@ -179,52 +163,33 @@ func (l Load) check(bad *rules, at string) {
 	if l.Breaks != nil {
 		bad.must(l.Breaks.Rate > l.Rate, at+".breaks.rate", "%d, not above the rate that passed, %d", l.Breaks.Rate, l.Rate)
 	}
-	bars := make([]ColdBar, len(l.Bars))
 	for i, bar := range l.Bars {
 		bad.must(bar.LimitUS > 0, fmt.Sprintf("%s.bars[%d].limit_us", at, i), "0")
-		bars[i] = ColdBar{Name: bar.Name, P50US: bar.P50US, P95US: bar.P95US, P99US: bar.P99US}
 	}
-	checkBars(bad, at, bars)
+	bad.bars(names(l.Bars, func(b Bar) string { return b.Name }), at)
 }
 
 func (c Cold) check(bad *rules, at string) {
 	bad.must(c.Rate > 0, at+".rate", "0")
-	bad.must(len(c.Restarted) > 0, at+".restarted", "empty")
-	bad.once(c.Restarted, func(i int) string { return fmt.Sprintf("%s.restarted[%d]", at, i) })
+	bad.once(c.Restarted, at+".restarted[%d]")
 	bad.must(c.Completed > 0, at+".completed", "0: a failed run, not a record")
 	lost := c.Refused + c.Failed + c.Unfinished
 	bad.must(c.Offered > 0, at+".offered", "0")
 	bad.must(lost <= c.Offered, at+".offered", "%d, below the %d lost", c.Offered, lost)
 	bad.must(c.Completed+lost >= c.Offered, at+".offered", "%d, above the %d with an outcome", c.Offered, c.Completed+lost)
-	checkBars(bad, at, c.Bars)
+	bad.bars(names(c.Bars, func(b ColdBar) string { return b.Name }), at)
 }
 
-// checkBars checks the names and the figures; a limit is the load entry's own.
-func checkBars(bad *rules, at string, bars []ColdBar) {
-	all := names(bars, func(b ColdBar) string { return b.Name })
-	bad.must(slices.Contains(all, "request"), at+".bars", "none is named request")
-	bad.once(all, func(i int) string { return fmt.Sprintf("%s.bars[%d].name", at, i) })
-	for i, b := range bars {
-		none := b.P50US == nil && b.P95US == nil && b.P99US == nil
-		every := b.P50US != nil && b.P95US != nil && b.P99US != nil
-		bad.must(none || every && *b.P50US <= *b.P95US && *b.P95US <= *b.P99US, fmt.Sprintf("%s.bars[%d]", at, i),
-			"p50, p95 and p99 are not in rising order, or only some are there")
-	}
+// bars checks the names of an entry's bars.
+func (r *rules) bars(names []string, at string) {
+	r.must(slices.Contains(names, "request"), at+".bars", "none is named request")
+	r.once(names, at+".bars[%d].name")
 }
 
-func (r *Record) timings(bad *rules) {
-	all := []struct {
-		at     string
-		timing *Timing
-	}{{"start", r.Start}, {"stop", r.Stop}, {"restore", nil}, {"deploy", r.Deploy}, {"rollback", r.Rollback}}
-	if r.Restore != nil {
-		all[2].timing = &Timing{RunsMS: r.Restore.RunsMS, UnitMS: r.Restore.UnitMS, BoundMS: r.Restore.BoundMS}
-	}
-	for _, t := range all {
-		if t.timing != nil {
-			t.timing.check(bad, t.at)
-		}
-	}
+func (f FaultSet) check(bad *rules, at string) {
+	network := f.Down != nil && f.Slow != nil && f.Restart != nil && f.Full == nil && f.ReadOnly == nil
+	disk := f.Down == nil && f.Slow == nil && f.Restart == nil && f.Full != nil && f.ReadOnly != nil
+	bad.must(network || disk, at, "its tests are neither down, slow and restart nor full and read-only")
 }
 
 func (t Timing) check(bad *rules, at string) {

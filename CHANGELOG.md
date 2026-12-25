@@ -7,8 +7,8 @@ version, noted here for its users.
 
 Additive (bff deletes its copy; the agent and core adopt it in their own stories):
 
-- `capacity/lib`: a scenario entry `path:rate:rate:cold` measures the first minute after a restart, unjudged. Without such
-  an entry nothing changes.
+- `capacity/lib`: a scenario entry `path:rate:rate:cold` measures the first minute after a restart, unjudged. Two
+  entries of one scenario name are refused before the run; `compare.sh` could not tell them apart.
 - `golive`: the go-live record, version 1: what a qualification run measured, in one strict JSON file that every product
   and infra write and read. The format is in `golive/README.md`.
 - `cmd/golive`: `golive check` says whether a file is a valid record and names what did not pass; `golive fill` finishes

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -123,7 +122,7 @@ func openBundle(folder string) (lines []line, sums string, err error) {
 		if err != nil {
 			return nil, "", err
 		}
-		if hash(text) != found[1] {
+		if fmt.Sprintf("%x", sha256.Sum256(text)) != found[1] {
 			return nil, "", fmt.Errorf("SHA256SUMS: %s has another hash", found[2])
 		}
 		if found[2] == "record.txt" {
@@ -150,61 +149,50 @@ func openBundle(folder string) (lines []line, sums string, err error) {
 		}
 		lines = append(lines, l)
 	}
-	return lines, hash(list), nil
+	return lines, fmt.Sprintf("%x", sha256.Sum256(list)), nil
 }
 
-func hash(text []byte) string {
-	sum := sha256.Sum256(text)
-	return hex.EncodeToString(sum[:])
+// of is the lines of a kind.
+func of(lines []line, kind string) []line {
+	return slices.DeleteFunc(slices.Clone(lines), func(l line) bool { return l.kind != kind })
 }
 
 // only is the one line of a kind.
 func only(lines []line, kind string) (line, error) {
-	of := slices.DeleteFunc(slices.Clone(lines), func(l line) bool { return l.kind != kind })
-	if len(of) != 1 {
-		return line{}, fmt.Errorf("record.txt: %d %s lines, want one", len(of), kind)
+	found := of(lines, kind)
+	if len(found) != 1 {
+		return line{}, fmt.Errorf("record.txt: %d %s lines, want one", len(found), kind)
 	}
-	return of[0], nil
+	return found[0], nil
 }
 
 // entries turns each scenario line, with its steps, into an entry of load or cold.
 func entries(lines []line, bar line) (load []golive.Load, cold []golive.Cold, err error) {
-	for _, scenario := range lines {
-		if scenario.kind != "scenario" {
-			continue
-		}
-		name, rate := scenario.value["name"], scenario.value["lower"]
-		var steps []line // the passing ones at that rate, without the warm-up
-		coldSteps := 0
-		for _, step := range lines {
-			if step.kind != "step" || step.value["scenario"] != name {
-				continue
-			}
-			if step.value["kind"] == "cold" {
-				coldSteps++
-			}
-			if step.value["kind"] != "warmup" && step.value["verdict"] == "pass" && step.value["rate"] == rate {
-				steps = append(steps, step)
-			}
-		}
-		switch outcome := scenario.value["outcome"]; outcome {
-		case "held", "knee":
-			entry, err := loadEntry(scenario, steps, bar)
-			if err != nil {
-				return nil, nil, fmt.Errorf("scenario %s: %w", name, err)
-			}
+	for _, scenario := range of(lines, "scenario") {
+		name := scenario.value["name"]
+		steps := slices.DeleteFunc(of(lines, "step"), func(step line) bool {
+			return step.value["scenario"] != name || step.value["kind"] == "warmup"
+		})
+		all := len(steps)
+		steps = slices.DeleteFunc(steps, func(step line) bool {
+			return step.value["verdict"] != "pass" || step.value["rate"] != scenario.value["lower"]
+		})
+		switch outcome := scenario.value["outcome"]; {
+		case outcome == "held" || outcome == "knee":
+			var entry golive.Load
+			entry, err = loadEntry(scenario, steps, bar)
 			load = append(load, entry)
-		case "cold":
-			if coldSteps != 1 || len(steps) != 1 || steps[0].value["kind"] != "cold" || steps[0].value["seconds"] != "60" {
-				return nil, nil, fmt.Errorf("scenario %s: not one passing cold step of 60 s at rate %s", name, rate)
-			}
-			entry, err := coldEntry(name, steps[0])
-			if err != nil {
-				return nil, nil, fmt.Errorf("scenario %s: %w", name, err)
-			}
-			cold = append(cold, entry)
+		case outcome != "cold":
+			err = fmt.Errorf("outcome %s in a baseline", outcome)
+		case all != 1 || len(steps) != 1 || steps[0].value["kind"] != "cold" || steps[0].value["seconds"] != "60":
+			err = fmt.Errorf("not one passing cold step of 60 s at rate %s", scenario.value["lower"])
 		default:
-			return nil, nil, fmt.Errorf("scenario %s: outcome %s in a baseline", name, outcome)
+			var entry golive.Cold
+			entry, err = coldEntry(name, steps[0])
+			cold = append(cold, entry)
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("scenario %s: %w", name, err)
 		}
 	}
 	return load, cold, nil
@@ -244,7 +232,7 @@ func loadEntry(scenario line, steps []line, bar line) (golive.Load, error) {
 		if b.Name != "request" {
 			limit = bad.exact(steps[0], "bar."+b.Name, 1000)
 		}
-		entry.Bars = append(entry.Bars, golive.Bar{Name: b.Name, LimitUS: limit, P50US: b.P50US, P95US: b.P95US, P99US: b.P99US})
+		entry.Bars = append(entry.Bars, golive.Bar{Name: b.Name, LimitUS: limit, Figures: b.Figures})
 	}
 	return entry, errors.Join(bad...)
 }
@@ -264,33 +252,35 @@ type errs []error
 
 // bars is the request bar and the script's own ones, each with its highest figures over the steps.
 func (e *errs) bars(steps []line) []golive.ColdBar {
-	all := []golive.ColdBar{{Name: "request"}}
-	prefix := []string{""}
+	bars := []golive.ColdBar{{Name: "request", Figures: e.highest(steps, "")}}
 	for _, name := range steps[0].names {
 		if own, ok := strings.CutPrefix(name, "bar."); ok {
-			all, prefix = append(all, golive.ColdBar{Name: own}), append(prefix, own+"_")
+			bars = append(bars, golive.ColdBar{Name: own, Figures: e.highest(steps, own+"_")})
 		}
 	}
-	for i := range all {
-		for _, step := range steps {
-			figures := []string{step.value[prefix[i]+"p50"], step.value[prefix[i]+"p95"], step.value[prefix[i]+"p99"]}
-			if slices.Equal(figures, []string{"none", "none", "none"}) {
-				continue
-			}
-			for j, to := range []**int64{&all[i].P50US, &all[i].P95US, &all[i].P99US} {
-				if us := e.micros(prefix[i]+[]string{"p50", "p95", "p99"}[j], figures[j]); *to == nil || us > **to {
-					*to = &us
-				}
-			}
+	return bars
+}
+
+// highest is nil when no step has a value.
+func (e *errs) highest(steps []line, prefix string) (high *golive.Figures) {
+	p50, p95, p99 := prefix+"p50", prefix+"p95", prefix+"p99"
+	for _, step := range steps {
+		if step.value[p50] == "none" && step.value[p95] == "none" && step.value[p99] == "none" {
+			continue
 		}
+		high = cmp.Or(high, new(golive.Figures)) // no figure is below 0
+		high.P50US = max(high.P50US, e.micros(step, p50))
+		high.P95US = max(high.P95US, e.micros(step, p95))
+		high.P99US = max(high.P99US, e.micros(step, p99))
 	}
-	return all
+	return high
 }
 
 var decimal = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?(e-?[0-9]+)?$`) // as judge.awk reads a number
 
 // parse is a figure as the exact number its text says.
-func (e *errs) parse(name, text string) *big.Rat {
+func (e *errs) parse(l line, name string) *big.Rat {
+	text := l.value[name]
 	if n, ok := new(big.Rat).SetString(text); ok && decimal.MatchString(text) {
 		return n
 	}
@@ -300,18 +290,21 @@ func (e *errs) parse(name, text string) *big.Rat {
 
 // micros is a latency in milliseconds as whole microseconds, the half rounded up. Below 0 is 0: the difference of two
 // requests, smaller than what was measurable.
-func (e *errs) micros(name, text string) int64 {
-	n := e.parse(name, text)
-	n.Mul(n, big.NewRat(1000, 1)).Add(n, big.NewRat(1, 2))
+func (e *errs) micros(l line, name string) int64 {
+	n := e.parse(l, name)
 	if n.Sign() < 0 {
 		return 0
 	}
-	return new(big.Int).Quo(n.Num(), n.Denom()).Int64()
+	us, err := strconv.ParseInt(n.Mul(n, big.NewRat(1000, 1)).FloatString(0), 10, 64)
+	if err != nil {
+		*e = append(*e, fmt.Errorf("%s=%s: %w", name, l.value[name], err))
+	}
+	return us
 }
 
 // exact is a figure times unit, which must be a whole number.
 func (e *errs) exact(l line, name string, unit int64) int64 {
-	n := e.parse(name, l.value[name])
+	n := e.parse(l, name)
 	if n.Mul(n, big.NewRat(unit, 1)); !n.IsInt() || !n.Num().IsInt64() {
 		*e = append(*e, fmt.Errorf("%s=%s times %d is not a whole number", name, l.value[name], unit))
 		return 0
