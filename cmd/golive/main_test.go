@@ -26,12 +26,12 @@ step scenario=steady number=2 kind=held rate=800 seconds=20 offered=16000 share=
 scenario name=steady outcome=held lower=800 upper=0 upper_kind=none served=800.0 p50=0.7864999 p95=2.5585 p99=7.72249999 first_fail=none steps=2
 step scenario=sign-in number=3 kind=climb rate=400 seconds=100 offered=40000 share=0.001 unfinished=1 served=400 completed=39990 p50=2 p95=30 p99=80 refused=7 failed=2 verdict=pass cause=none saved=no
 step scenario=sign-in number=4 kind=climb rate=421 seconds=25 offered=10525 share=0.001 unfinished=0 served=400 completed=10000 p50=9 p95=90 p99=190 refused=525 failed=0 verdict=fail cause=latency saved=no
-step scenario=sign-in number=5 kind=confirm rate=400 seconds=25 offered=10000 share=0.001 unfinished=0 served=400 completed=9992 p50=3 p95=20 p99=81.0005 refused=8 failed=0 verdict=pass cause=none saved=no
+step scenario=sign-in number=5 kind=confirm rate=400 seconds=25 offered=10000 share=0.001 unfinished=1 served=400 completed=9992 p50=3 p95=20 p99=81.0005 refused=5 failed=2 verdict=pass cause=none saved=no
 scenario name=sign-in outcome=knee lower=400 upper=421 upper_kind=fail served=400 p50=3 p95=30 p99=81.0005 first_fail=latency steps=3
 step scenario=updates number=6 kind=held rate=500 seconds=70 offered=28500 share=0 unfinished=0 served=407 completed=28500 p50=0.877 p95=2.87 p99=4.743 refused=0 failed=0 bar.added=50 added_p50=-0.02 added_p95=1.5 added_p99=2.7 bar.chunk=12.5 chunk_p50=none chunk_p95=none chunk_p99=none verdict=pass cause=none saved=no
 scenario name=updates outcome=held lower=500 upper=0 upper_kind=none served=407 p50=0.877 p95=2.87 p99=4.743 first_fail=none steps=1
 `
-	bundleCold = `step scenario=first-minute number=7 kind=cold rate=50 seconds=60 offered=3000 share=none unfinished=9 served=49 completed=2950 p50=1.21 p95=180.4 p99=912 refused=41 failed=1 bar.chunk=50 chunk_p50=1 chunk_p95=2 chunk_p99=3 restarted=app,store verdict=pass cause=none saved=no
+	bundleCold = `step scenario=first-minute number=7 kind=cold rate=50 seconds=60 offered=3000 share=none unfinished=9 served=49 completed=2950 p50=1.21 p95=180.4 p99=912 refused=41 failed=1 bar.chunk=50 chunk_p50=1 chunk_p95=1 chunk_p99=1 restarted=app,store verdict=pass cause=none saved=no
 scenario name=first-minute outcome=cold lower=50 upper=0 upper_kind=none served=49 p50=1.21 p95=180.4 p99=912 first_fail=none steps=1
 `
 	bundleRun = "run start=1796544182 commit=8c1f0a6d2b9e47305f6a1c3d9e8b7a6f5d4c3b2a dirty=false overrides=none machine=cell-1 outcome=baseline reason=_steady_held seconds=900\n"
@@ -49,7 +49,7 @@ const (
 	{"name": "added", "limit_us": 50000, "p50_us": 0, "p95_us": 1500, "p99_us": 2700}, {"name": "chunk", "limit_us": 12500}]}]`
 	wantCold = `[{"scenario": "first-minute", "rate": 50, "restarted": ["app", "store"], "offered": 3000, "completed": 2950,
 	"refused": 41, "failed": 1, "unfinished": 9, "bars": [{"name": "request", "p50_us": 1210, "p95_us": 180400, "p99_us": 912000},
-	{"name": "chunk", "p50_us": 1000, "p95_us": 2000, "p99_us": 3000}]}]`
+	{"name": "chunk", "p50_us": 1000, "p95_us": 1000, "p99_us": 1000}]}]`
 )
 
 // operator is what a run's operator writes beside the bundle: %s are covers, measured and further members.
@@ -127,6 +127,14 @@ func TestFillCopiesTheBundlesFigures(t *testing.T) {
 			t.Fatalf("exit %d: %s", exit, errs)
 		}
 		same(t, out, operatorFile(`"load", "cold"`, `"load": "rig", "cold": "rig"`, cited(hash)+`"load": `+wantLoad+`, "cold": `+wantCold+`,`))
+	})
+	t.Run("load alone", func(t *testing.T) {
+		folder, hash := bundle(t, bundleHead+bundleLoad+bundleRun)
+		exit, out, errs := fillFrom(t, operatorFile(`"load"`, `"load": "rig"`, ""), folder)
+		if exit != 0 || errs != "" {
+			t.Fatalf("exit %d: %s", exit, errs)
+		}
+		same(t, out, operatorFile(`"load"`, `"load": "rig"`, cited(hash)+`"load": `+wantLoad+`,`))
 	})
 	t.Run("a load through the edge beside a cold minute on the rig", func(t *testing.T) {
 		folder, hash := bundle(t, bundleHead+bundleCold+bundleRun)
@@ -215,7 +223,9 @@ func TestFillRefuses(t *testing.T) {
 		{"F8", "a limit finer than 1 us", both, swap("bar.added=50", "bar.added=50.0005"), "bar.added"},
 		{"F8", "a figure that is not a number", both, swap("added_p95=1.5", "added_p95=NaN"), "added_p95"},
 		{"F8", "a figure beyond every record", both, swap("added_p95=1.5", "added_p95=18446744073709560"), "added_p95"},
-		{"F8", "one figure of three none", both, swap("added_p95=1.5", "added_p95=none"), "added"},
+		{"F8", "a cold figure that is not a number", both, swap("chunk_p50=1 ", "chunk_p50=NaN "), "chunk_p50"},
+		{"F8", "a count that is not a number", both, swap("share=0.001 unfinished=1", "share=0.001 unfinished=none"), "unfinished"},
+		{"F8", "two figures of three none", both, swap("added_p50=-0.02 added_p95=1.5 added_p99=2.7", "added_p50=none added_p95=1.5 added_p99=none"), "added_p50"},
 		{"F9", "a cold part the bundle does not have", both, swap(bundleCold, ""), "cold"},
 		{"F9", "a load part the bundle does not have", both, swap(bundleLoad, ""), "load"},
 		{"F9", "a load the operator measured through the edge", operatorFile(`"load", "cold"`, `"load": "edge", "cold": "rig"`, `"load": `+wantLoad+`,`), good, "load"},
