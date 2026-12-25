@@ -28,6 +28,7 @@ guarantee counts as built.
 
 | Test | File | Level | Requirements | Guarantees |
 |---|---|---|---|---|
+| TestGeneratorReadsAStream | capacity/generator_test.go | stack | — | — |
 | TestCompareJudgesTheFirstThreeUsableRuns | capacity/lib/compare_test.go | unit | — | — |
 | TestJudgeSetsAsideOnlyOneGeneratorPause | capacity/lib/judge_test.go | unit | — | — |
 | TestJudgeNamesAP99OverFewValues | capacity/lib/judge_test.go | unit | — | — |

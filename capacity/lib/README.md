@@ -29,7 +29,8 @@ records stay comparable. A product starts them with `sh` from the module folder 
   script's own pair of scenarios (the `warm` ramp, then `name`; one pair per script, `name` not `warm`): `inFlight` for arrivals allowed longer than a quarter
   second, `warmFor` for a warm-up of its own (0: none), `fn` for a function other than the default; `kind` is the step's kind. `streams.js` holds one server-sent-event stream and measures each
   event's latency from a send time in its data (Unix milliseconds); it needs a k6 built with xk6-sse
-  (`capacity/Dockerfile`).
+  (`capacity/Dockerfile`, built with the module's `capacity` folder as its context; the project mounts its scenarios
+  read-only at `/capacity/scenarios`, where they import `../lib/steps.js`).
 - **The configuration**, as environment variables of `run.sh` (for example a common file and one file per machine):
 
 | Variable | Meaning |
