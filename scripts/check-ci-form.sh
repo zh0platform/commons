@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs the scripts of the CI form (the scope action and the Dependabot group merge) the way GitHub runs a bash step,
-# bash --noprofile --norc -eo pipefail, against a stubbed gh, and checks what each case writes and how it ends.
+# Runs the scripts of the CI form (the scope and night actions and the Dependabot group merge) the way GitHub runs a bash
+# step, bash --noprofile --norc -eo pipefail, against a stubbed gh, and checks what each case writes and how it ends.
 set -uo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -15,7 +15,8 @@ extract() {
 }
 extract .github/actions/scope/action.yml "      " >"$work/scope.sh"
 extract .github/workflows/dependabot-group-merge.yml "        " >"$work/merge.sh"
-for script in scope merge; do
+extract .github/actions/night/action.yml "      " >"$work/night.sh"
+for script in scope merge night; do
   [ -s "$work/$script.sh" ] || { echo "ci form: no run script found for $script: the extraction no longer fits the file"; exit 1; }
 done
 
@@ -23,11 +24,21 @@ done
 # asks without the status), records mergeability reads, merges and dispatches in calls, answers the n-th read with
 # STUB_MERGEABLE's n-th word (MERGEABLE past its end) and ends the n-th merge as STUB_MERGES' n-th word says: 0 (or
 # past its end) merges, modified is GitHub's "Base branch was modified" refusal, any other word another refusal. sleep
-# is a stub that records the poll's pauses.
+# is a stub that records the poll's pauses. For the night action it lists STUB_ARTIFACTS (branch, creation time and
+# commit, as the --jq filter writes them), answers the open survivor issue with STUB_ISSUE, and records the label, the
+# comment (its body in comment.md) and the issue it creates; date tells the Berlin time STUB_CLOCK, du the size
+# STUB_DU, and timeout records its arguments and runs the command without a limit.
 cat >"$work/bin/gh" <<'EOF'
 #!/bin/sh
 case "$*" in
   "api repos/owner/repo --jq"*) echo main ;;
+  "api --paginate repos/owner/repo/actions/artifacts?name=night-complete"*)
+    [ "$STUB_ARTIFACTS" != fail ] || exit 1
+    [ -z "$STUB_ARTIFACTS" ] || printf '%s\n' "$STUB_ARTIFACTS" ;;
+  "label create mutation-survivors"*) echo label >>"$STUB_DIR/calls" ;;
+  "issue list"*) echo "$STUB_ISSUE" ;;
+  "issue comment"*) echo "comment $3" >>"$STUB_DIR/calls"; cp "$5" "$STUB_DIR/comment.md" ;;
+  "issue create"*) echo create >>"$STUB_DIR/calls" ;;
   "pr list"*) printf '%s\n' "$STUB_NUMBERS" ;;
   "pr view"*)
     echo "view $3" >>"$STUB_DIR/calls"
@@ -56,7 +67,10 @@ case "$*" in
 esac
 EOF
 printf '#!/bin/sh\necho "pause $1" >>"$STUB_DIR/calls"\n' >"$work/bin/sleep"
-chmod +x "$work/bin/gh" "$work/bin/sleep"
+printf '#!/bin/sh\necho "$STUB_CLOCK"\n' >"$work/bin/date"
+printf '#!/bin/sh\nprintf "%%s\\t%%s\\n" "$STUB_DU" "$2"\n' >"$work/bin/du"
+printf '#!/bin/sh\necho "timeout $1 $2 $3" >>"$STUB_DIR/calls"\nshift 3\nexec "$@"\n' >"$work/bin/timeout"
+chmod +x "$work/bin/gh" "$work/bin/sleep" "$work/bin/date" "$work/bin/du" "$work/bin/timeout"
 
 failed=0
 # run <script> <VARIABLE=value>... runs a script with the stub's defaults, any of them overridden by the arguments.
@@ -143,5 +157,64 @@ merge "a base-modified refusal twice fails the run" 1 $'view 7\nmerge 7\nview 7\
 merge "another refusal is not retried and fails the run" 1 $'view 7\nmerge 7' STUB_MERGES="refused"
 merge "a failed dispatch fails the run" 1 $'view 7\nmerge 7\ndispatch ci.yml' STUB_DISPATCH=1
 merge "no named check merges nothing" 1 "" CHECKS=$'\n  '
+
+# The night action runs in a repository whose history is c0 (a product file), c1 (the product file changed) and c2 (a
+# test file and a document only, HEAD); off is a commit beside it. The stand-in command records its base.
+repo=$work/repo
+commit() { git -C "$repo" add -A && git -C "$repo" -c user.name=ci -c user.email=ci@example.test -c commit.gpgsign=false \
+  commit -qm "$1" && git -C "$repo" rev-parse HEAD; }
+git init -q "$repo" && mkdir "$repo/internal"
+echo one >"$repo/internal/a.go" && c0=$(commit c0)
+echo two >"$repo/internal/a.go" && c1=$(commit c1)
+git -C "$repo" switch -qc side && echo side >"$repo/internal/b.go" && off=$(commit off) && git -C "$repo" switch -q -
+echo test >"$repo/internal/a_test.go" && echo doc >"$repo/README.md" && commit c2 >/dev/null
+mutate='echo "mutate $BASE" >>"$STUB_DIR/calls"'
+cache=$work/volume/night/owner/repo
+
+# night <case> <wanted status> <wanted output> <wanted calls, one a line> <VARIABLE=value>...: a written state is also
+# the artifact's file.
+night() {
+  local name=$1 want=$2 output=$3 calls=$4 status=0 got
+  shift 4
+  (cd "$repo" && run night EVENT=schedule FIRST_BASE="$c0" PRODUCT=internal COMMAND="$mutate" LIMIT_MINUTES=180 \
+    CACHE_ROOT= MINI_CI_WORK="$work/volume" RUNNER_TEMP="$work/temp" GITHUB_STEP_SUMMARY="$work/summary" \
+    RUN_URL=https://example.test/run STUB_CLOCK=02:00:00 STUB_DU=0 STUB_ARTIFACTS= STUB_ISSUE= "$@") || status=$?
+  got=$(cat "$work/output")
+  [ "$status" = "$want" ] || fail "night, $name: ended with status $status, want $want"
+  [ "$got" = "$output" ] || fail "night, $name: wrote '$got', want '$output'"
+  [ "$(cat "$work/calls")" = "$calls" ] || fail "night, $name: called '$(cat "$work/calls")', want '$calls'"
+  [ -z "$output" ] || [ "state=$(cat "$work/temp/night/state.txt" 2>/dev/null)" = "$output" ] ||
+    fail "night, $name: the artifact's file does not hold its state"
+}
+
+limit=$'timeout -k 60 10800'
+night "the base is the newest night-complete on main, not another branch's" 0 state=complete "$limit"$'\n'"mutate $c0" \
+  STUB_ARTIFACTS="main"$'\t'"2026-12-20T01:00:00Z"$'\t'"$c0"$'\n'"topic"$'\t'"2026-12-24T01:00:00Z"$'\t'"$c1"
+night "no night-complete on main: the first base" 0 state=complete "$limit"$'\n'"mutate $c0" \
+  FIRST_BASE="$c0" STUB_ARTIFACTS="topic"$'\t'"2026-12-24T01:00:00Z"$'\t'"$c1"
+night "a failed artifact list fails the job" 1 "" "" STUB_ARTIFACTS=fail
+night "a base that is not an ancestor of HEAD is refused" 1 "" "" FIRST_BASE="$off"
+night "no product change since the base: complete, nothing mutated" 0 state=complete "" \
+  STUB_ARTIFACTS="main"$'\t'"2026-12-24T01:00:00Z"$'\t'"$c1"
+night "the command stopped at the limit (124): unfinished" 0 state=unfinished "$limit" COMMAND='exit 124'
+night "the command killed after the limit (137): unfinished" 0 state=unfinished "$limit" COMMAND='exit 137'
+night "another exit of the command fails the job" 2 "" "$limit" COMMAND='exit 2'
+night "at 07:30 the limit is 08:00 minus 5 minutes" 0 state=complete $'timeout -k 60 1500\n'"mutate $c0" STUB_CLOCK=07:30:00
+night "at 07:56 nothing is mutated: unfinished" 0 state=unfinished "" STUB_CLOCK=07:56:00
+night "a dispatch's limit is limit-minutes" 0 state=complete $'timeout -k 60 900\n'"mutate $c0" EVENT=workflow_dispatch \
+  LIMIT_MINUTES=15
+mkdir -p "$cache" && echo verdicts >"$cache/old"
+night "a cache over 10 GiB is emptied before the command" 0 state=complete "$limit"$'\n'"cache $cache" \
+  STUB_DU=10485761 COMMAND='echo "cache $CACHE" >>"$STUB_DIR/calls"'
+[ ! -e "$cache/old" ] || fail "night, a cache over 10 GiB: its old file stayed"
+echo verdicts >"$cache/old"
+night "a cache of 10 GiB stays" 0 state=complete "$limit" STUB_DU=10485760 COMMAND=true
+[ -e "$cache/old" ] || fail "night, a cache of 10 GiB: its file was removed"
+survive='echo "internal/a.go:1 survived" >"$SURVIVORS"'
+night "survivors are appended to the open issue" 0 state=complete "$limit"$'\nlabel\ncomment 12' STUB_ISSUE=12 \
+  COMMAND="$survive"
+grep -q "internal/a.go:1 survived" "$work/comment.md" || fail "night, survivors appended: the comment lacks them"
+night "survivors with no open issue create it" 0 state=complete "$limit"$'\nlabel\ncreate' COMMAND="$survive"
+night "an unfinished run reports no survivors" 0 state=unfinished "$limit" COMMAND="$survive; exit 124"
 
 exit "$failed"

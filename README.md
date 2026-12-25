@@ -32,7 +32,8 @@ code stays in that project until a second one needs the same.
 
 The CI form other repositories follow on GitHub (fixed job names, a push to main that repeats nothing its pull request
 tested, one weekly merge of Dependabot's group pull requests), with its shared action `.github/actions/scope` and
-reusable workflow `.github/workflows/dependabot-group-merge.yml`: [docs/ci.md](docs/ci.md). Callers pin both by full
+reusable workflow `.github/workflows/dependabot-group-merge.yml`: [docs/ci.md](docs/ci.md). The night mutation job's
+steps are the action `.github/actions/night` ([its README](.github/actions/night/README.md)). Callers pin each by full
 commit SHA.
 
 ## Using it

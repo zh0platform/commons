@@ -1,0 +1,133 @@
+name: Night
+description: >-
+  Night mutation in the caller's job: mutates the product code changed since the last complete run on main, until the
+  night's limit, keeps the saved verdicts in a cache of the repository's own, appends survivors to the open
+  mutation-survivors issue, and leaves one artifact, night-complete or night-unfinished, kept 90 days.
+
+# The caller checks out the commit with its whole history first (fetch-depth: 0) and runs without a container
+# (README.md beside this file). Its job needs the permissions contents: read, actions: read and issues: write.
+inputs:
+  product:
+    description: >-
+      The product paths, separated by spaces, as git diff takes them ("internal cmd"). A change to them, other than a
+      deletion or a *_test.go file, since the base runs the command.
+    required: true
+  first-base:
+    description: The base commit before any night-complete artifact on main exists (main's head on the install day).
+    required: true
+  command:
+    description: >-
+      The mutate command, run by bash in the checkout with BASE (the base commit), CACHE (the folder for saved verdicts)
+      and SURVIVORS (the file for survivors, one a line). Exit 0 is a complete run.
+    required: false
+    default: make mutate
+  limit-minutes:
+    description: The limit of a run that is not scheduled (a dispatch), in minutes. A scheduled run's limit is the night's.
+    required: false
+    default: "180"
+  cache-root:
+    description: >-
+      The folder holding each repository's cache as <owner>/<repo>, outside mini-ci's cleaned $WORK/cache; empty means
+      $MINI_CI_WORK/night.
+    required: false
+    default: ""
+  token:
+    description: The token for GitHub's API.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  state:
+    description: complete or unfinished; empty when the step failed.
+    value: ${{ steps.night.outputs.state }}
+
+runs:
+  using: composite
+  steps:
+    - id: night
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        GH_REPO: ${{ github.repository }}
+        EVENT: ${{ github.event_name }}
+        SHA: ${{ github.sha }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        PRODUCT: ${{ inputs.product }}
+        FIRST_BASE: ${{ inputs.first-base }}
+        COMMAND: ${{ inputs.command }}
+        LIMIT_MINUTES: ${{ inputs.limit-minutes }}
+        CACHE_ROOT: ${{ inputs.cache-root }}
+      # Bash, not Go: a composite step runs in the caller's job, which may have no Go toolchain; this is glue around git
+      # and gh, and stays so (past that, a Go command in this module).
+      run: |
+        set -uo pipefail
+        night=$RUNNER_TEMP/night
+        mkdir -p "$night" && rm -f "$night"/*
+        survivors=$night/survivors.txt
+        # finish <state> <why> ends the step with its state, the file the artifact uploads.
+        finish() { echo "$2" | tee -a "$GITHUB_STEP_SUMMARY"; echo "$1" >"$night/state.txt"; echo "state=$1" >>"$GITHUB_OUTPUT"; exit 0; }
+        # The limit: a scheduled run ends at 08:00 Europe/Berlin minus 5 minutes or after 3 hours, whichever is first.
+        # Berlin's wall clock is exact here: a daylight-saving change (02:00 or 03:00) is more than 3 hours before 08:00.
+        if [ "$EVENT" = schedule ]; then
+          IFS=: read -r hour minute second <<<"$(TZ=Europe/Berlin date +%H:%M:%S)"
+          left=$((8 * 3600 - 300 - (10#$hour * 3600 + 10#$minute * 60 + 10#$second)))
+          [ "$left" -le 10800 ] || left=10800
+        else
+          [[ "$LIMIT_MINUTES" =~ ^[1-9][0-9]*$ ]] || { echo "::error::limit-minutes is not a whole number of minutes above 0"; exit 1; }
+          left=$((LIMIT_MINUTES * 60))
+        fi
+        # The base: the commit of the newest night-complete artifact of a run on main, else first-base.
+        listed=$(gh api --paginate "repos/$GH_REPO/actions/artifacts?name=night-complete&per_page=100" \
+          --jq '.artifacts[] | [.workflow_run.head_branch, .created_at, .workflow_run.head_sha] | @tsv') ||
+          { echo "::error::the night-complete artifacts could not be listed"; exit 1; }
+        base=$(awk -F '\t' '$1 == "main" { print $2 "\t" $3 }' <<<"$listed" | sort | tail -n 1 | cut -f 2)
+        base=${base:-$FIRST_BASE}
+        git merge-base --is-ancestor "$base" HEAD ||
+          { echo "::error::the base $base is not an ancestor of HEAD (a checkout needs fetch-depth: 0)"; exit 1; }
+        # The change gate: deletions and tests alone mutate nothing.
+        read -r -a paths <<<"$PRODUCT"
+        if git diff --quiet --diff-filter=d "$base" HEAD -- "${paths[@]}" ':!*_test.go'; then
+          finish complete "No product change since $base: nothing to mutate."
+        else
+          status=$?
+          [ "$status" -eq 1 ] || { echo "::error::git diff ended with status $status"; exit 1; }
+        fi
+        [ "$left" -gt 0 ] || finish unfinished "Too close to 08:00 Europe/Berlin to start: nothing mutated."
+        # The cache outlives the job, outside mini-ci's cleaned caches; past 10 GiB it starts again empty.
+        root=${CACHE_ROOT:-${MINI_CI_WORK:-}/night}
+        [[ "$root" == /?* ]] || { echo "::error::cache-root is not an absolute folder (set it, or run on mini-ci)"; exit 1; }
+        cache=$root/$GH_REPO
+        mkdir -p "$cache"
+        if [ "$(du -sk "$cache" | cut -f 1)" -gt $((10 * 1024 * 1024)) ]; then
+          echo "The cache $cache is over 10 GiB: emptied."
+          rm -rf "$cache" && mkdir -p "$cache"
+        fi
+        export BASE=$base CACHE=$cache SURVIVORS=$survivors
+        echo "Mutating since $base, at most $left seconds."
+        if timeout -k 60 "$left" bash -c "$COMMAND"; then status=0; else status=$?; fi
+        case $status in
+          0) ;;
+          124 | 137) finish unfinished "Stopped at the limit of $left seconds: the next run goes on from the saved verdicts." ;;
+          *) echo "::error::the command ended with status $status"; exit "$status" ;;
+        esac
+        # Survivors are appended to the open issue, never replacing what is there; a comment holds at most 65,536
+        # characters, so a longer list is cut there and stays whole in this log.
+        if [ -s "$survivors" ]; then
+          cat "$survivors"
+          gh label create mutation-survivors --force --description "Mutation survivors to judge" >/dev/null
+          { printf '## %s at %s\n\n' "$RUN_URL" "$SHA"; head -c 60000 "$survivors"; } >"$night/comment.md"
+          [ "$(wc -c <"$survivors")" -le 60000 ] || printf '\n\n(cut at 60,000 bytes: the run log has the whole list)\n' >>"$night/comment.md"
+          issue=$(gh issue list --label mutation-survivors --state open --json number --jq '.[0].number // empty')
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body-file "$night/comment.md"
+          else
+            gh issue create --label mutation-survivors --title "Mutation survivors to judge" --body-file "$night/comment.md"
+          fi
+        fi
+        finish complete "Mutated since $base: complete."
+    - if: steps.night.outputs.state != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: night-${{ steps.night.outputs.state }}
+        path: ${{ runner.temp }}/night/state.txt
+        retention-days: 90
