@@ -27,7 +27,8 @@ done
 # is a stub that records the poll's pauses. For the night action it lists STUB_ARTIFACTS (branch, creation time and
 # commit, as the --jq filter writes them), answers the open survivor issue with STUB_ISSUE, and records the label, the
 # comment (its body in comment.md; STUB_COMMENT=fail refuses it) and the issue it creates; date tells the Berlin time
-# STUB_CLOCK, du the size STUB_DU, and timeout records its arguments and runs the command without a limit.
+# STUB_CLOCK, and as +%s the n-th word of STUB_EPOCHS at its n-th call, du the size STUB_DU, and timeout records its
+# arguments and runs the command without a limit.
 cat >"$work/bin/gh" <<'EOF'
 #!/bin/sh
 case "$*" in
@@ -70,7 +71,12 @@ case "$*" in
 esac
 EOF
 printf '#!/bin/sh\necho "pause $1" >>"$STUB_DIR/calls"\n' >"$work/bin/sleep"
-printf '#!/bin/sh\necho "$STUB_CLOCK"\n' >"$work/bin/date"
+cat >"$work/bin/date" <<'EOF'
+#!/bin/sh
+[ "$1" = +%s ] || { echo "$STUB_CLOCK"; exit 0; }
+echo x >>"$STUB_DIR/epochs"
+echo "$STUB_EPOCHS" | awk -v n="$(wc -l <"$STUB_DIR/epochs")" '{ print $n }'
+EOF
 printf '#!/bin/sh\nprintf "%%s\\t%%s\\n" "$STUB_DU" "$2"\n' >"$work/bin/du"
 printf '#!/bin/sh\necho "timeout $1 $2 $3" >>"$STUB_DIR/calls"\nshift 3\nexec "$@"\n' >"$work/bin/timeout"
 chmod +x "$work/bin/gh" "$work/bin/sleep" "$work/bin/date" "$work/bin/du" "$work/bin/timeout"
@@ -179,9 +185,11 @@ cache=$work/volume/night/owner/repo
 night() {
   local name=$1 want=$2 output=$3 calls=$4 status=0 got
   shift 4
+  rm -f "$work/epochs"
   (cd "$repo" && run night EVENT=schedule FIRST_BASE="$c0" PRODUCT=internal COMMAND="$mutate" LIMIT_MINUTES=180 \
     CACHE_ROOT= MINI_CI_WORK="$work/volume" RUNNER_TEMP="$work/temp" GITHUB_STEP_SUMMARY="$work/summary" \
-    RUN_URL=https://example.test/run STUB_CLOCK=02:00:00 STUB_DU=0 STUB_ARTIFACTS= STUB_ISSUE= STUB_COMMENT= "$@") || status=$?
+    RUN_URL=https://example.test/run STUB_CLOCK=02:00:00 STUB_DU=0 STUB_ARTIFACTS= STUB_ISSUE= STUB_COMMENT= GH_TOKEN=token \
+    STUB_EPOCHS="1000 1005" "$@") || status=$?
   got=$(cat "$work/output")
   [ "$status" = "$want" ] || fail "night, $name: ended with status $status, want $want"
   [ "$got" = "$output" ] || fail "night, $name: wrote '$got', want '$output'"
@@ -199,13 +207,25 @@ night "a failed artifact list fails the job" 1 "" "" STUB_ARTIFACTS=fail
 night "a base that is not an ancestor of HEAD is refused" 1 "" "" FIRST_BASE="$off"
 night "no product change since the base: complete, nothing mutated" 0 state=complete "" \
   STUB_ARTIFACTS="main"$'\t'"2026-12-24T01:00:00Z"$'\t'"$c1"
-night "the command stopped at the limit (124): unfinished" 0 state=unfinished "$limit" COMMAND='exit 124'
-night "the command killed after the limit (137): unfinished" 0 state=unfinished "$limit" COMMAND='exit 137'
+hit="1000 11800"
+night "the command stopped at the limit (124): unfinished" 0 state=unfinished "$limit" COMMAND='exit 124' \
+  STUB_EPOCHS="$hit"
+night "the command killed after the limit (137): unfinished" 0 state=unfinished "$limit" COMMAND='exit 137' \
+  STUB_EPOCHS="$hit"
+night "the command's own 124 before the limit fails the job" 124 "" "$limit" COMMAND='exit 124'
+night "the command's own 137 before the limit fails the job" 137 "" "$limit" COMMAND='exit 137'
+night "the command does not see the token" 0 state=complete "$limit" \
+  COMMAND='[ -z "${GH_TOKEN:-}" ] || echo "token seen" >>"$STUB_DIR/calls"'
 night "another exit of the command fails the job" 2 "" "$limit" COMMAND='exit 2'
 night "at 07:30 the limit is 08:00 minus 5 minutes" 0 state=complete $'timeout -k 60 1500\n'"mutate $c0" STUB_CLOCK=07:30:00
 night "at 07:56 nothing is mutated: unfinished" 0 state=unfinished "" STUB_CLOCK=07:56:00
 night "a dispatch's limit is limit-minutes" 0 state=complete $'timeout -k 60 900\n'"mutate $c0" EVENT=workflow_dispatch \
   LIMIT_MINUTES=15
+night "a limit-minutes of 200 is taken" 0 state=complete $'timeout -k 60 12000\n'"mutate $c0" EVENT=workflow_dispatch \
+  LIMIT_MINUTES=200
+night "a limit-minutes above 200 is refused" 1 "" "" EVENT=workflow_dispatch LIMIT_MINUTES=201
+night "no cache-root and no MINI_CI_WORK is refused" 1 "" "" MINI_CI_WORK=
+grep -q "::error::cache-root" "$work/log" || fail "night, no cache-root and no MINI_CI_WORK: not refused by name"
 mkdir -p "$cache" && echo verdicts >"$cache/old"
 night "a cache over 10 GiB is emptied before the command" 0 state=complete "$limit"$'\n'"cache $cache" \
   STUB_DU=10485761 COMMAND='echo "cache $CACHE" >>"$STUB_DIR/calls"'
@@ -220,6 +240,7 @@ grep -q "internal/a.go:1 survived" "$work/comment.md" || fail "night, survivors 
 night "a refused survivor comment fails the job, leaving no state" 1 "" "$limit"$'\nlabel\ncomment 12' STUB_ISSUE=12 \
   STUB_COMMENT=fail COMMAND="$survive"
 night "survivors with no open issue create it" 0 state=complete "$limit"$'\nlabel\ncreate' COMMAND="$survive"
-night "an unfinished run reports no survivors" 0 state=unfinished "$limit" COMMAND="$survive; exit 124"
+night "an unfinished run reports no survivors" 0 state=unfinished "$limit" COMMAND="$survive; exit 124" \
+  STUB_EPOCHS="$hit"
 
 exit "$failed"

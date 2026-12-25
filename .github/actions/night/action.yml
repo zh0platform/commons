@@ -22,7 +22,9 @@ inputs:
     required: false
     default: make mutate
   limit-minutes:
-    description: The limit of a run that is not scheduled (a dispatch), in minutes. A scheduled run's limit is the night's.
+    description: >-
+      The limit of a run that is not scheduled (a dispatch), in minutes, at most 200: inside a caller's job timeout of
+      240, so a run stopped at its limit still leaves its artifact. A scheduled run's limit is the night's.
     required: false
     default: "180"
   cache-root:
@@ -73,7 +75,8 @@ runs:
           left=$((8 * 3600 - 300 - (10#$hour * 3600 + 10#$minute * 60 + 10#$second)))
           [ "$left" -le 10800 ] || left=10800
         else
-          [[ "$LIMIT_MINUTES" =~ ^[1-9][0-9]*$ ]] || { echo "::error::limit-minutes is not a whole number of minutes above 0"; exit 1; }
+          [[ "$LIMIT_MINUTES" =~ ^[1-9][0-9]*$ ]] && [ "$LIMIT_MINUTES" -le 200 ] ||
+            { echo "::error::limit-minutes is not a whole number of minutes from 1 to 200"; exit 1; }
           left=$((LIMIT_MINUTES * 60))
         fi
         # The base: the commit of the newest night-complete artifact of a run on main, else first-base.
@@ -94,8 +97,8 @@ runs:
         fi
         [ "$left" -gt 0 ] || finish unfinished "Too close to 08:00 Europe/Berlin to start: nothing mutated."
         # The cache outlives the job, outside mini-ci's cleaned caches; past 10 GiB it starts again empty.
-        root=${CACHE_ROOT:-${MINI_CI_WORK:-}/night}
-        [[ "$root" == /?* ]] || { echo "::error::cache-root is not an absolute folder (set it, or run on mini-ci)"; exit 1; }
+        root=${CACHE_ROOT:-${MINI_CI_WORK:+$MINI_CI_WORK/night}}
+        [[ "$root" == /?* ]] || { echo "::error::cache-root is empty with no MINI_CI_WORK, or not an absolute folder"; exit 1; }
         cache=$root/$GH_REPO
         mkdir -p "$cache"
         if [ "$(du -sk "$cache" | cut -f 1)" -gt $((10 * 1024 * 1024)) ]; then
@@ -104,12 +107,17 @@ runs:
         fi
         export BASE=$base CACHE=$cache SURVIVORS=$survivors
         echo "Mutating since $base, at most $left seconds."
-        if timeout -k 60 "$left" bash -c "$COMMAND"; then status=0; else status=$?; fi
-        case $status in
-          0) ;;
-          124 | 137) finish unfinished "Stopped at the limit of $left seconds: the next run goes on from the saved verdicts." ;;
-          *) echo "::error::the command ended with status $status"; exit "$status" ;;
-        esac
+        # The command and the code it tests get no token. timeout passes the command's own status on, so a 124 or 137
+        # is the limit only once the limit has passed (an inner timeout or a memory kill before it is a failure).
+        start=$(date +%s)
+        if env -u GH_TOKEN timeout -k 60 "$left" bash -c "$COMMAND"; then status=0; else status=$?; fi
+        elapsed=$(($(date +%s) - start))
+        if [ "$status" -ne 0 ]; then
+          { [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; } && [ "$elapsed" -ge "$left" ] &&
+            finish unfinished "Stopped at the limit of $left seconds: the next run goes on from the saved verdicts."
+          echo "::error::the command ended with status $status after $elapsed of $left seconds"
+          exit "$status"
+        fi
         # Survivors are appended to the open issue, never replacing what is there; a comment holds at most 65,536
         # characters, so a longer list is cut there and stays whole in this log.
         if [ -s "$survivors" ]; then

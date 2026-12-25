@@ -9,8 +9,9 @@ Mutation testing after the merge, on the Mini's night lane, in the caller's own 
 3. runs nothing and leaves `night-complete` when no `product` path changed since the base (deletions and `*_test.go`
    files alone count as no change);
 4. empties the repository's cache, `<cache-root>/<owner>/<repo>`, when it is over 10 GiB, then runs `command` under
-   `timeout -k 60 <limit>` with `BASE`, `CACHE` and `SURVIVORS` set: exit 0 is complete, 124 or 137 (stopped at the
-   limit) unfinished, any other status fails the job and leaves no artifact;
+   `timeout -k 60 <limit>` with `BASE`, `CACHE` and `SURVIVORS` set and without the token: exit 0 is complete, 124 or
+   137 once the limit has passed unfinished, any other status (a 124 or 137 before the limit included) fails the job
+   and leaves no artifact;
 5. on a complete run, appends a non-empty survivor file as a comment to the open issue labelled `mutation-survivors`
    (label and issue created when missing; nothing is replaced);
 6. leaves one artifact, `night-complete` or `night-unfinished`, kept 90 days. The workspace's `red-schedules.py` reads
@@ -21,7 +22,7 @@ Mutation testing after the merge, on the Mini's night lane, in the caller's own 
 | `product` | required | product paths, separated by spaces (`internal cmd`) |
 | `first-base` | required | the base before any `night-complete` on main: main's head on the install day |
 | `command` | `make mutate` | the mutate command, run by bash in the checkout |
-| `limit-minutes` | `180` | a dispatch's limit |
+| `limit-minutes` | `180` | a dispatch's limit, at most 200 (inside the job's timeout of 240) |
 | `cache-root` | `$MINI_CI_WORK/night` | the folder of every repository's cache; never inside mini-ci's cleaned `$WORK/cache` |
 | `token` | `github.token` | the token for GitHub's API |
 
@@ -31,6 +32,8 @@ The output `state` is `complete` or `unfinished`.
 
 - Permissions `contents: read`, `actions: read` (the artifacts) and `issues: write` (the survivor issue).
 - A checkout with the whole history (`fetch-depth: 0`) before the action.
+- One concurrency group for the workflow, never cancelled in progress: night and day runs of one repository share
+  its cache.
 - On a complete run the command writes to `SURVIVORS` every survivor of the base..HEAD range, those whose verdicts it
   read from `CACHE` included: an unfinished run posts none, so a list of only the last run's new verdicts loses some.
 - The job runs **without a container**: a composite step runs where the job runs, and slim images lack the tools. The
@@ -52,6 +55,7 @@ on:
         options: [night-arm64, fallback-arm64]  # fallback-arm64: now, a release day's path
       limit-minutes:
         default: "180"
+concurrency: {group: night, cancel-in-progress: false}  # night and day runs share the repository's cache
 permissions:
   contents: read
 jobs:
