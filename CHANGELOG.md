@@ -11,6 +11,8 @@ Additive (bff deletes its copy; the agent and core adopt it in their own stories
   entries of one scenario name are refused before the run; `compare.sh` could not tell them apart.
 - `golive`: the go-live record, version 1: what a qualification run measured, in one strict JSON file that every product
   and infra write and read. The format is in `golive/README.md`.
+- `cmd/disk-fault`: a small volume that is filled or turned read-only under a running product, and restored (README,
+  "Disk faults"; G-16).
 - `netfault`: the network faults `down`, `slow`, `silent` and `cut` on a Toxiproxy proxy, each with its removal. The
   module's `go` line is now 1.27.0, Toxiproxy's own; a product that does not import `netfault` gets no new requirement.
 - `cmd/golive`: `golive check` says whether a file is a valid record and names what did not pass; `golive fill` finishes

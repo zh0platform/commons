@@ -39,6 +39,8 @@ jobs:
           checks: |
             qa (ubuntu-24.04)
             qa (ubuntu-24.04-arm)
+            disk-fault (ubuntu-24.04)
+            disk-fault (ubuntu-24.04-arm)
           # No job reads it: it runs the action's pull-request path on every pull request, so a pull request that
           # changes no Go file shows "go: unchanged" in the scope job.
           paths: |
@@ -70,3 +72,24 @@ jobs:
       - run: make install-betterleaks
       - name: make qa (format, vet, lint, names, allow lists, test map, tests, the runner as a process, govulncheck)
         run: make qa
+
+  # Its own job, on a machine of its own: the test mounts, unmounts and fills the disk as root (Makefile, disk-fault).
+  disk-fault:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.skip != 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - run: make disk-fault

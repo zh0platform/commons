@@ -3,7 +3,7 @@ GO_TOOLCHAIN := 1.27.5
 LINT := bin/golangci-lint
 GO_TEST := go test -count=1 -race -shuffle=on
 # The build tags that together compile every test.
-TAGS := database,stack,keycloak,ghcr
+TAGS := database,stack,keycloak,ghcr,diskfault
 # The module's own runner, with its test product (internal/selftest) and netfault's Toxiproxy: every run of all
 # packages needs both.
 RUNNER := go run ./internal/selftest/withdb --compose netfault/testdata/compose.yaml
@@ -35,7 +35,7 @@ export GOTOOLCHAIN := local
 export GOFLAGS := -mod=readonly
 
 .NOTPARALLEL:
-.PHONY: qa fix unit stack keycloak ghcr tests flake mutate lint check-tools fmt-check vet tidy-check names sleeps vuln \
+.PHONY: qa fix unit stack keycloak ghcr disk-fault tests flake mutate lint check-tools fmt-check vet tidy-check names sleeps vuln \
 	hooks install-betterleaks install-oras betterleaks-version allowlists allowlists-proof shared-list ci-form test-map secrets-staged secrets-history
 
 qa: check-tools fmt-check vet lint tidy-check names sleeps vuln allowlists allowlists-proof shared-list ci-form test-map tests stack
@@ -66,6 +66,12 @@ ghcr: install-oras
 	@printf '%s' "$${GH_TOKEN:?GH_TOKEN must hold a token that writes the test package}" | \
 		"$(BINDIR)/oras" login ghcr.io -u "$${GITHUB_ACTOR:?GITHUB_ACTOR must name the token's user}" --password-stdin
 	go test -v -count=1 -timeout 5m -tags ghcr -run '^TestRetentionOnGHCR' ./cmd/sbom-retention
+
+# disk-fault on real loop volumes (G-16). It mounts, unmounts and fills the machine's disk as root: only on one that is
+# thrown away, as CI's disk-fault job is.
+disk-fault:
+	go test -c -tags diskfault -o bin/disk-fault.test ./cmd/disk-fault
+	sudo bin/disk-fault.test -test.v -test.shuffle=on -test.timeout 5m
 
 # unit and keycloak on one stack, as make qa runs them.
 tests:

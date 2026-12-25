@@ -6,6 +6,7 @@ run:
     - stack
     - keycloak
     - ghcr
+    - diskfault
 
 linters:
   default: none
@@ -30,7 +31,8 @@ linters:
           msg: a test never skips; missing infrastructure is a setup failure to report
         # The waits no pattern tells from a timeout, each listed with its reason. A poll, for what nothing reports: a
         # test looks again at the database server's lock waits (testdb/testdb.go WaitForLockWait; PostgreSQL's own
-        # isolation tester polls too). Scripts: `make sleeps`.
+        # isolation tester polls too); disk-fault looks again at the kernel's mount options and loop devices
+        # (cmd/disk-fault/volume_linux.go until). Scripts: `make sleeps`.
         - pattern: ^time\.Sleep$
           msg: a sleep stands only in a place .golangci.yml lists with its reason; a test waits for a condition or uses a fake clock (timers, tickers and select timeouts are fine)
         - pattern: ^fmt\.Print(f|ln)?$
@@ -44,17 +46,18 @@ linters:
   exclusions:
     rules:
       # The runner's purpose is to run the product's command and Compose, qa-linux's to run git, go and docker,
-      # sbom-retention's to run oras, trivy and gh on validated arguments, test-map's git.go to run read-only git on a
-      # verified commit and the object ids Git lists; its tests run the runner.
+      # sbom-retention's to run oras, trivy and gh on validated arguments, disk-fault's to run root's own mkfs.ext4,
+      # e2fsck and mount, test-map's git.go to run read-only git on a verified commit and the object ids Git lists; its
+      # tests run the runner.
       - linters:
           - gosec
-        path: (^withdb/|^cmd/qa-linux/|^cmd/sbom-retention/|^cmd/test-map/git\.go$|_test\.go$)
+        path: (^withdb/|^cmd/qa-linux/|^cmd/sbom-retention/|^cmd/disk-fault/|^cmd/test-map/git\.go$|_test\.go$)
         text: (G204|G702)
       # A realm file, qa-linux's go.mod and run log, sbom-retention's SBOM file under RUNNER_TEMP, golive's record and
-      # bundle, and the module's own files are read from paths the test, the product or the command names.
+      # bundle, disk-fault's path, image and kernel files, and the module's own files are read from paths the test, the product or the command names.
       - linters:
           - gosec
-        path: (^keycloak/keycloak\.go$|^cmd/golive/|^cmd/qa-linux/|^cmd/sbom-retention/|_test\.go$)
+        path: (^keycloak/keycloak\.go$|^cmd/golive/|^cmd/disk-fault/|^cmd/qa-linux/|^cmd/sbom-retention/|_test\.go$)
         text: (G304|G703)
       # The withdb tests' stand-ins for docker are commands, so they need their execute bit.
       - linters:
