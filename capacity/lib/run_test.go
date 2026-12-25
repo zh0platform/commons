@@ -16,7 +16,7 @@ func TestRunRefusesAnEntry(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			cmd := exec.CommandContext(t.Context(), "sh", "run.sh")
 			cmd.Env = append(os.Environ(), "CAPACITY_SCENARIOS="+c.scenarios, "CAPACITY_OUT="+t.TempDir(), "CAPACITY_FAIL_SHARE=0.001")
-			for _, name := range strings.Fields("MACHINE TARGET SERVICES P99_MS FOREIGN_CPU_MAX FOREIGN_CPU_BASIS CODES SETTINGS") {
+			for name := range strings.FieldsSeq("MACHINE TARGET SERVICES P99_MS FOREIGN_CPU_MAX FOREIGN_CPU_BASIS CODES SETTINGS") {
 				cmd.Env = append(cmd.Env, "CAPACITY_"+name+"=1")
 			}
 			out, _ := cmd.CombinedOutput()
