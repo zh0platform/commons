@@ -81,6 +81,7 @@ type record struct {
 	command        string
 	image, imageID string
 	goVersion      string
+	limits         limits
 	started        time.Time
 	duration       time.Duration
 	status         int
@@ -141,8 +142,8 @@ func (r *record) write(path string) error {
 	if r.changed {
 		b.WriteString("changed during the run: yes\n")
 	}
-	fmt.Fprintf(&b, "command: %s\nplatform: %s\nimage: %s\nqa image: %s\ngo: %s\nstarted: %s\nduration: %s\n",
-		r.command, platform, r.image, r.imageID, r.goVersion, r.started.Format(time.RFC3339), r.duration)
+	fmt.Fprintf(&b, "command: %s\nplatform: %s\nimage: %s\nqa image: %s\ngo: %s\nlimits: %s\nstarted: %s\nduration: %s\n",
+		r.command, platform, r.image, r.imageID, r.goVersion, r.limits, r.started.Format(time.RFC3339), r.duration)
 	fmt.Fprintf(&b, "exit status: %d\ngo test: %d packages ok, %d failed, %d failing tests\n",
 		r.status, r.counts.passed, r.counts.failed, r.counts.failingTests)
 	fmt.Fprintf(&b, "log: %s, %d bytes, sha256 %s\nresult: %s\n",

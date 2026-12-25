@@ -28,6 +28,8 @@ guarantee counts as built.
 
 | Test | File | Level | Requirements | Guarantees |
 |---|---|---|---|---|
+| TestTheContainerHasItsLimitsAndItsVolume | cmd/qa-linux/main_test.go | unit | — | — |
+| TestLimitsRefuseWhatWouldNotLimit | cmd/qa-linux/main_test.go | unit | — | — |
 | TestCountsReadGoTestsOwnLines | cmd/qa-linux/record_test.go | unit | — | — |
 | TestVerdictIsPassOnlyForACleanGreenRun | cmd/qa-linux/record_test.go | unit | — | — |
 | TestWrittenVerdictIsTheRecordsOwn | cmd/qa-linux/record_test.go | unit | — | — |

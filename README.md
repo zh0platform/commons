@@ -131,14 +131,18 @@ runs `make qa` in it on `linux/arm64`, with the host's Docker socket:
   container through the socket. A withdb runner in the qa container attaches it to its run's network and hands out
   the services' names there (above); a product's code that reads one of its own services' addresses takes it from
   `withdb.Service`.
-- **Host paths.** The checkout, its Git folder (a worktree's too), the run's temporary folder (`TMPDIR`), and the
-  workspace file `GOWORK` names with its modules are mounted at their host paths, so a bind mount in a Compose file
-  (a folder from `t.TempDir()`, a realm folder) names a path the Docker host has. The host's Go module and build caches
+- **Host paths.** The checkout, its Git folder (a worktree's too) and the workspace file `GOWORK` names with its modules
+  are mounted at their host paths, so a bind mount in a Compose file (a realm folder) names a path the Docker host has.
+  The temporary folder (`TMPDIR`) is a Docker volume of the run, removed after it, at its own path on the Docker host:
+  a folder from `t.TempDir()` can be bind-mounted too, and file locks hold there, which they do not on a folder Docker
+  Desktop shares from macOS. The host's Go module and build caches
   and its user cache folder (`XDG_CACHE_HOME`, otherwise `~/.cache`) are mounted the same way; the repository's `bin/`
   is `bin/linux-arm64/` inside, so the host's tools and the container's never replace each other.
+- **Limits.** The qa container gets 4 CPUs and 8 GiB of memory; `-cpus` and `-memory-gib` set others. The services
+  beside it have their own.
 - **Run record.** `<UTC time>-<short commit>-qa-linux.txt` in the records folder, the full output beside it as `.log`:
   the commit, `tree: clean` or each dirty path with its status and blob, the command, the platform, the image and the
-  built image, the Go version, start and duration, the exit status, go test's counts (packages ok and failed, failing
+  built image, the Go version, the limits, start and duration, the exit status, go test's counts (packages ok and failed, failing
   tests) and the log's size and SHA-256. Its `result` is `pass` only for exit status 0 with packages tested, none
   failed, on a clean tree that stayed as it was until qa ended (a commit, edit or rebase during the run keeps it from
   `pass`); otherwise it names each reason. The hand-over cites the record; the command exits with
