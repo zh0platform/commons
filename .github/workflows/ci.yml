@@ -1,7 +1,8 @@
 name: CI
 
-# Every pull request runs qa on both runners at its head: no path filter, so the required checks always report. A
-# push to main whose tree is a merged pull request's head, tested green there, repeats nothing; any other push runs qa.
+# Every pull request runs qa and disk-fault on both runners at its head: no path filter, so the required checks always
+# report. A push to main whose tree is a merged pull request's head, tested green there, repeats nothing; any other push
+# runs both.
 on:
   push:
     branches: [main]
@@ -17,8 +18,8 @@ permissions:
   contents: read
 
 jobs:
-  # skip is true when the pushed tree is exactly a merged pull request's head with qa green there on both runners
-  # (.github/actions/scope, the form other repositories call); the job never fails, and an empty answer runs qa.
+  # skip is true when the pushed tree is exactly a merged pull request's head with qa and disk-fault green there on both
+  # runners (.github/actions/scope, the form other repositories call); the job never fails, and an empty answer runs both.
   scope:
     runs-on: ubuntu-slim
     timeout-minutes: 3

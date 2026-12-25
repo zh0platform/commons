@@ -244,17 +244,16 @@ func TestCreateRefusesAndCleansUp(t *testing.T) {
 		{}, {"create", path}, {"create", path, "63"}, {"create", path, "16385"}, {"create", path, "64M"}, {"fill", path, "64"},
 		{"create", "volume", "64"}, {"empty", path},
 	} {
-		if exit, out, said := start(nil, args...); exit != 2 || out != "" || strings.Count(said, "\n") != 1 {
+		if exit, out, said := start(command(args...)); exit != 2 || out != "" || strings.Count(said, "\n") != 1 {
 			t.Errorf("%q: exit %d, %q, %q, want 2 and one line", args, exit, out, said)
 		}
 	}
 	reachable := filepath.Join(root, "disk-fault")
 	sh(t, "cp", command().Path, reachable)
-	nobody := func(cmd *exec.Cmd) {
-		cmd.Path = reachable
-		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 65534, Gid: 65534}}
-	}
-	if exit, _, said := start(nobody, "create", path, "64"); exit != 1 || !strings.Contains(said, "only as root") {
+	nobody := command("create", path, "64")
+	nobody.Path = reachable
+	nobody.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 65534, Gid: 65534}}
+	if exit, _, said := start(nobody); exit != 1 || !strings.Contains(said, "only as root") {
 		t.Errorf("without root: exit %d, %q", exit, said)
 	}
 	none("a call without root")
@@ -273,11 +272,10 @@ func TestCreateRefusesAndCleansUp(t *testing.T) {
 	}
 
 	// Without this one capability the image is made and formatted, and the mount fails.
-	unable := func(cmd *exec.Cmd) {
-		cmd.Args = append([]string{"setpriv", "--inh-caps=-sys_admin", "--bounding-set=-sys_admin"}, cmd.Args...)
-		cmd.Path = "/usr/bin/setpriv"
-	}
-	if exit, _, said := start(unable, "create", path, "64"); exit != 1 || !strings.Contains(said, "mount:") {
+	unable := command("create", path, "64")
+	unable.Args = append([]string{"setpriv", "--inh-caps=-sys_admin", "--bounding-set=-sys_admin"}, unable.Args...)
+	unable.Path = "/usr/bin/setpriv"
+	if exit, _, said := start(unable); exit != 1 || !strings.Contains(said, "mount:") {
 		t.Errorf("a mount that fails: exit %d, %q", exit, said)
 	}
 	none("a mount that failed")
@@ -310,9 +308,11 @@ func TestCallsGoByTheStateTheyFind(t *testing.T) {
 	must(t, "remove", path)
 	refused(t, "not a volume", "remove", path)
 
-	sh(t, "truncate", "-s", "64M", imageOf(path)) // killed before it was formatted
-	refused(t, "`remove`", "restore", path)
-	must(t, "remove", path)
+	for _, size := range []string{"0", "64M"} { // killed before it had its size, and before it was formatted
+		sh(t, "truncate", "-s", size, imageOf(path))
+		refused(t, "`remove`", "restore", path)
+		must(t, "remove", path)
+	}
 	must(t, "create", path, "64")
 }
 
@@ -343,13 +343,13 @@ func TestOneCallAtATimeHoldsTheVolume(t *testing.T) {
 	if said, err := exec.Command("umount", path).CombinedOutput(); err == nil {
 		t.Errorf("an unmount under a running fill passed: %s", said)
 	}
-	if err := running.Process.Signal(syscall.SIGCONT); err != nil {
+	if err := running.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-ended; err != nil {
-		t.Errorf("the fill: %v", err)
+	if err := <-ended; err == nil {
+		t.Error("the fill ended before it was killed")
 	}
-	must(t, "restore", path)
+	must(t, "restore", path) // from what the killed fill left
 }
 
 // base is a folder of root's that is removed with every volume below it.
@@ -400,10 +400,8 @@ func mountAt(t *testing.T, path string, args ...string) {
 func unmountAt(t *testing.T, path string) {
 	t.Helper()
 	sh(t, "umount", path)
-	for deadline := time.Now().Add(settle); inUse(t, path); {
-		if time.Now().After(deadline) {
-			t.Fatal("the loop device stayed")
-		}
+	if err := (place{image: imageOf(path)}).letGo(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -417,7 +415,7 @@ func inUse(t *testing.T, path string) bool {
 func source(t *testing.T, path string) string {
 	t.Helper()
 	said, err := exec.Command("findmnt", "-rno", "SOURCE", "--mountpoint", path).Output()
-	if exit := new(exec.ExitError); err != nil && !errors.As(err, &exit) {
+	if _, exited := errors.AsType[*exec.ExitError](err); err != nil && !exited {
 		t.Fatal(err)
 	}
 	lines := strings.Fields(string(said))
@@ -442,7 +440,7 @@ func allocated(t *testing.T, path string) {
 // look describes a path: what is mounted there and how, its entries with their content, and its free space.
 func look(t *testing.T, path string) string {
 	t.Helper()
-	sh(t, "sync")
+	sh(t, "sync", "-f", path)
 	var on syscall.Statfs_t
 	if err := syscall.Statfs(path, &on); err != nil {
 		t.Fatal(err)
@@ -485,11 +483,7 @@ func command(args ...string) *exec.Cmd {
 	return cmd
 }
 
-func start(change func(*exec.Cmd), args ...string) (exit int, out, said string) {
-	cmd := command(args...)
-	if change != nil {
-		change(cmd)
-	}
+func start(cmd *exec.Cmd) (exit int, out, said string) {
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); cmd.ProcessState == nil {
@@ -500,14 +494,14 @@ func start(change func(*exec.Cmd), args ...string) (exit int, out, said string) 
 
 func must(t *testing.T, args ...string) {
 	t.Helper()
-	if exit, out, said := start(nil, args...); exit != 0 || said != "" || strings.Count(out, "\n") != 1 {
+	if exit, out, said := start(command(args...)); exit != 0 || said != "" || strings.Count(out, "\n") != 1 {
 		t.Fatalf("%q: exit %d, %q, %q, want 0 and one line", args, exit, out, said)
 	}
 }
 
 func refused(t *testing.T, why string, args ...string) {
 	t.Helper()
-	if exit, out, said := start(nil, args...); exit != 1 || out != "" || strings.Count(said, "\n") != 1 || !strings.Contains(said, why) {
+	if exit, out, said := start(command(args...)); exit != 1 || out != "" || strings.Count(said, "\n") != 1 || !strings.Contains(said, why) {
 		t.Errorf("%q: exit %d, %q, %q, want 1 and one line with %q", args, exit, out, said, why)
 	}
 }

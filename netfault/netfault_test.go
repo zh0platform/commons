@@ -4,7 +4,6 @@ package netfault
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -48,7 +47,7 @@ func TestEachFaultAsAClientSeesIt(t *testing.T) {
 		if said, err := held.read(wide); !ended(err) || len(said) > 0 {
 			t.Errorf("a connection open before: %q, %v, want it closed", said, err)
 		}
-		if said, err := x.fresh(get, wide); !ended(err) || len(said) > 0 {
+		if said, err := x.fresh(wide); !ended(err) || len(said) > 0 {
 			t.Errorf("a new connection: %q, %v, want it refused or closed at once", said, err)
 		}
 		remove()
@@ -58,9 +57,6 @@ func TestEachFaultAsAClientSeesIt(t *testing.T) {
 		held := x.dial(t)
 		held.answers(t, wide)
 		remove := x.apply(t, Fault{Name: Slow, Delay: delay})
-		if said, err := x.fresh(get, short); !errors.Is(err, os.ErrDeadlineExceeded) || len(said) > 0 {
-			t.Errorf("a request with a deadline below the delay: %q, %v, want its deadline", said, err)
-		}
 		// The answer is slowed, not the request: the API has it while the client still waits.
 		slowed, began, arrived := x.dial(t), time.Now(), x.name+"-slow"
 		slowed.send(t, create(arrived))
@@ -72,8 +68,11 @@ func TestEachFaultAsAClientSeesIt(t *testing.T) {
 		if after := time.Since(began); after >= delay {
 			t.Errorf("the request arrived after %v, the delay is %v", after, delay)
 		}
+		if said, err := slowed.read(short); !errors.Is(err, os.ErrDeadlineExceeded) || len(said) > 0 {
+			t.Errorf("with a deadline below the delay: %q, %v, want its deadline", said, err)
+		}
 		if said, err := slowed.read(wide); err != nil || !bytes.HasPrefix(said, []byte("HTTP/1.1 201 ")) {
-			t.Errorf("a request with a longer deadline: %q, %v", said, err)
+			t.Errorf("with a longer deadline: %q, %v", said, err)
 		}
 		if after := time.Since(began); after < delay {
 			t.Errorf("answered after %v, the delay is %v", after, delay)
@@ -187,7 +186,7 @@ func create(name string) string {
 type connection struct{ net.Conn }
 
 func (x system) open() (connection, error) {
-	c, err := (&net.Dialer{Timeout: wide}).DialContext(context.Background(), "tcp", x.address)
+	c, err := net.DialTimeout("tcp", x.address, wide)
 	return connection{c}, err
 }
 
@@ -201,14 +200,14 @@ func (x system) dial(t *testing.T) connection {
 	return c
 }
 
-// fresh sends the request on a connection of its own and reads what comes first.
-func (x system) fresh(request string, within time.Duration) ([]byte, error) {
+// fresh sends a request on a connection of its own and reads what comes first.
+func (x system) fresh(within time.Duration) ([]byte, error) {
 	c, err := x.open()
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = c.Close() }()
-	if _, err := io.WriteString(c, request); err != nil {
+	if _, err := io.WriteString(c, get); err != nil {
 		return nil, err
 	}
 	return c.read(within)

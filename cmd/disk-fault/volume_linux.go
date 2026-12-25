@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -25,7 +26,10 @@ const (
 	settle  = 30 * time.Second      // the kernel's, to show a read-only volume or let a loop device go
 )
 
-var errForeign = errors.New("not a volume of this command")
+var (
+	errForeign   = errors.New("not a volume of this command")
+	errUnmounted = errors.New("its volume is not mounted; `restore` mounts it, `remove` deletes it")
+)
 
 // place is one path and the image that belongs to it.
 type place struct {
@@ -35,10 +39,10 @@ type place struct {
 
 // volume is the command's own volume mounted at a place, its root folder held open.
 type volume struct {
-	root *os.Root
-	loop string // the loop device's name
-	dev  uint64
-	mount
+	root     *os.Root
+	loop     string // the loop device's name
+	dev      uint64
+	readOnly bool
 }
 
 func run(call, path string, mib int64) (string, error) {
@@ -156,25 +160,24 @@ func (p place) fill() error {
 		return err
 	}
 	defer func() { _ = v.root.Close() }()
-	if v.readOnly() {
+	if v.readOnly {
 		return errors.New("the volume is read-only; `restore` it first")
 	}
-	file, err := v.root.OpenFile(filler, os.O_CREATE|os.O_EXCL|os.O_WRONLY|os.O_APPEND, 0o600)
-	if errors.Is(err, fs.ErrExist) {
-		if err := v.ownFiller(v.root.Lstat(filler)); err != nil { // before the open, which would block on a pipe
-			return err
-		}
-		if file, err = v.root.OpenFile(filler, os.O_WRONLY|os.O_APPEND, 0); err == nil {
-			err = v.ownFiller(file.Stat())
-		}
+	flags := os.O_WRONLY | os.O_APPEND
+	info, err := v.root.Lstat(filler) // before the open, which would block on a pipe
+	if errors.Is(err, fs.ErrNotExist) {
+		flags |= os.O_CREATE | os.O_EXCL
+	} else if err := v.ownFiller(info, err); err != nil {
+		return err
 	}
-	if err == nil {
+	file, err := v.root.OpenFile(filler, flags, 0o600)
+	if err != nil {
+		return err
+	}
+	if err = v.ownFiller(file.Stat()); err == nil {
 		err = fillUp(file)
 	}
-	if file != nil {
-		err = errors.Join(err, file.Close())
-	}
-	return err
+	return errors.Join(err, file.Close())
 }
 
 // fillUp writes ever smaller pieces until not one block is left, also of what a sync gives back.
@@ -206,7 +209,7 @@ func (p place) readOnly() error {
 		return err
 	}
 	defer func() { _ = v.root.Close() }()
-	if v.readOnly() {
+	if v.readOnly {
 		return nil
 	}
 	trigger, err := os.OpenFile(filepath.Join("/sys/fs/ext4", v.loop, "trigger_fs_error"), os.O_WRONLY, 0)
@@ -217,92 +220,74 @@ func (p place) readOnly() error {
 	if err = errors.Join(err, trigger.Close()); err != nil {
 		return err
 	}
-	turned, err := until(func() (bool, error) {
+	return until(func() (bool, error) {
 		now, _, err := top(p.path)
-		return now.dev == v.mount.dev && now.readOnly(), err
-	})
-	if err == nil && !turned {
-		err = fmt.Errorf("not read-only after %v, its state is unknown; `restore` continues", settle)
-	}
-	return err
+		return now.readOnly(), err
+	}, fmt.Errorf("not read-only after %v, its state is unknown; `restore` continues", settle))
 }
 
 func (p place) restore() error {
-	_, mounted, err := top(p.path)
-	if err != nil {
-		return err
-	}
-	if mounted {
-		v, err := p.open()
-		if err != nil {
-			return err
-		}
-		recorded, err := os.ReadFile(filepath.Join("/sys/fs/ext4", v.loop, "errors_count"))
-		if err == nil && !v.readOnly() && string(bytes.TrimSpace(recorded)) == "0" {
+	v, err := p.open()
+	switch {
+	case errors.Is(err, errUnmounted):
+		err = errors.Join(p.idle(), p.free())
+	case err == nil:
+		recorded, failed := os.ReadFile(filepath.Join("/sys/fs/ext4", v.loop, "errors_count"))
+		if failed == nil && !v.readOnly && string(bytes.TrimSpace(recorded)) == "0" {
 			return errors.Join(v.empty(), v.root.Close())
 		}
-		if err := errors.Join(err, v.root.Close()); err != nil {
-			return err
+		if err = errors.Join(failed, v.root.Close()); err == nil {
+			err = p.unmount()
 		}
-		if err := p.unmount("`restore`"); err != nil {
-			return err
-		}
-	} else if err := errors.Join(p.idle(), p.free()); err != nil {
+	}
+	if err != nil {
 		return err
 	}
-	if found, err := labelOf(p.image); err != nil {
+	if ours, err := labelled(p.image); err != nil {
 		return err
-	} else if found != label {
+	} else if !ours {
 		return errors.New("its image holds no file system of this command; `remove` deletes it")
 	}
-	if err := p.tool(2, "e2fsck", "-f", "-p", p.image); err != nil { // 1 is a repaired one: the recovered journal
-		return fmt.Errorf("not mounted, its image is kept; `restore` tries again, `remove` deletes it: %w", err)
+	err = p.tool(2, "e2fsck", "-f", "-p", p.image) // 1 is a repaired one: the recovered journal
+	if err == nil {
+		err = p.mount()
 	}
-	if err := p.mount(); err != nil {
-		return fmt.Errorf("not mounted, its image is kept; `restore` tries again, `remove` deletes it: %w", err)
-	}
-	v, err := p.open()
 	if err != nil {
+		return fmt.Errorf("not mounted, its image is kept; `restore` tries again, `remove` deletes it: %w", err)
+	}
+	if v, err = p.open(); err != nil {
 		return err
 	}
 	return errors.Join(v.empty(), v.root.Close())
 }
 
 func (p place) remove() error {
-	_, mounted, err := top(p.path)
-	if err != nil {
-		return err
-	}
-	if !mounted {
-		if err := p.idle(); err != nil {
-			return err
-		}
-		return os.Remove(p.image)
-	}
 	v, err := p.open()
+	if errors.Is(err, errUnmounted) {
+		err = p.idle()
+	} else if err == nil {
+		if err = v.root.Close(); err == nil {
+			err = p.unmount()
+		}
+	}
 	if err != nil {
-		return err
-	}
-	if err := v.root.Close(); err != nil {
-		return err
-	}
-	if err := p.unmount("`remove`"); err != nil {
 		return err
 	}
 	return os.Remove(p.image)
 }
 
-// open finds the command's own volume at the path, or refuses what is there.
+// open finds the command's own volume at the path, or refuses what is there. It alone decides what is the command's.
 func (p place) open() (*volume, error) {
 	at, mounted, err := top(p.path)
 	if err != nil {
 		return nil, err
 	}
 	if !mounted {
-		if p.imageExists() == nil {
-			return nil, errors.New("its volume is not mounted; `restore` mounts it, `remove` deletes it")
+		info, err := os.Lstat(p.image)
+		if err != nil || !info.Mode().IsRegular() {
+			return nil, errForeign
 		}
-		return nil, errForeign
+		return nil, errUnmounted
 	}
 	device := filepath.Join("/sys/dev/block", at.dev)
 	backing, err := os.ReadFile(filepath.Join(device, "loop/backing_file"))
@@ -313,29 +298,28 @@ func (p place) open() (*volume, error) {
 	if err != nil {
 		return nil, err
 	}
-	v := &volume{loop: filepath.Base(name), mount: at}
-	if found, err := labelOf(filepath.Join("/dev", v.loop)); err != nil {
+	v := &volume{loop: filepath.Base(name), readOnly: at.readOnly()}
+	node := filepath.Join("/dev", v.loop)
+	if ours, err := labelled(node); err != nil {
 		return nil, err
-	} else if found != label {
+	} else if !ours {
 		return nil, errForeign
 	}
 	if v.root, err = os.OpenRoot(p.path); err != nil {
 		return nil, err
 	}
 	// The folder now held open is on that device: nothing else is mounted on top.
+	var loop syscall.Stat_t
 	info, err := v.root.Stat(".")
-	if err == nil {
-		stat, ok := info.Sys().(*syscall.Stat_t)
-		if ok {
-			v.dev = uint64(stat.Dev)
-		}
-		if major, minor := v.dev>>8&0xfff|v.dev>>32&^0xfff, v.dev&0xff|v.dev>>12&^0xff; !ok || fmt.Sprintf("%d:%d", major, minor) != at.dev {
+	if err = errors.Join(err, syscall.Stat(node, &loop)); err == nil {
+		if stat, ok := info.Sys().(*syscall.Stat_t); !ok || stat.Dev != loop.Rdev {
 			err = errForeign
 		}
 	}
 	if err != nil {
 		return nil, errors.Join(err, v.root.Close())
 	}
+	v.dev = loop.Rdev
 	return v, nil
 }
 
@@ -357,21 +341,10 @@ func (v *volume) ownFiller(info fs.FileInfo, err error) error {
 		return err
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || info.Mode() != 0o600 || stat.Uid != 0 || stat.Nlink != 1 || uint64(stat.Dev) != v.dev {
+	if !ok || info.Mode() != 0o600 || stat.Uid != 0 || stat.Nlink != 1 || stat.Dev != v.dev {
 		return fmt.Errorf("%s on the volume is not this command's file", filler)
 	}
 	return nil
-}
-
-func (p place) imageExists() error {
-	info, err := os.Lstat(p.image)
-	if errors.Is(err, fs.ErrNotExist) {
-		return errForeign
-	}
-	if err == nil && !info.Mode().IsRegular() {
-		return fmt.Errorf("%s is no regular file", p.image)
-	}
-	return err
 }
 
 // free refuses a path a volume cannot be mounted on without hiding something.
@@ -394,7 +367,7 @@ func (p place) mount() error {
 }
 
 // unmount also waits until the loop device has let the image go. It keeps it while a container still has the volume.
-func (p place) unmount(again string) error {
+func (p place) unmount() error {
 	const noFollow = 8 // UMOUNT_NOFOLLOW
 	err := syscall.Unmount(p.path, noFollow)
 	if errors.Is(err, syscall.EBUSY) {
@@ -403,33 +376,25 @@ func (p place) unmount(again string) error {
 		return err
 	}
 	if err := p.letGo(); err != nil {
-		return fmt.Errorf("unmounted here, but another place still has it, perhaps a container; stop that, then %s again: %w", again, err)
+		return fmt.Errorf("unmounted here, but another place still has it, perhaps a container; stop that, then call again: %w", err)
 	}
 	return nil
 }
 
 func (p place) letGo() error {
-	gone, err := until(func() (bool, error) {
+	return until(func() (bool, error) {
 		held, err := p.held()
 		return !held, err
-	})
-	if err == nil && !gone {
-		err = fmt.Errorf("a loop device still holds %s", p.image)
-	}
-	return err
+	}, fmt.Errorf("a loop device still holds %s", p.image))
 }
 
-// idle refuses an image that is missing or in use.
+// idle refuses an image in use.
 func (p place) idle() error {
-	if err := p.imageExists(); err != nil {
-		return err
+	held, err := p.held()
+	if err == nil && held {
+		err = errors.New("its image is in use by a loop device, mounted at another place perhaps; it is kept")
 	}
-	if held, err := p.held(); err != nil {
-		return err
-	} else if held {
-		return errors.New("its image is in use by a loop device, mounted at another place perhaps; it is kept")
-	}
-	return nil
+	return err
 }
 
 // held says whether a loop device holds the image.
@@ -454,49 +419,47 @@ func (p place) held() (bool, error) {
 func (p place) tool(bad int, name string, args ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), toolCap)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // root's own mkfs.ext4, e2fsck and mount
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "LC_ALL=C"}
 	cmd.ExtraFiles = []*os.File{p.lock} // the lock holds until the last tool has ended
 	said, err := cmd.CombinedOutput()
-	if status := cmd.ProcessState; err != nil && (status == nil || !status.Exited() || status.ExitCode() >= bad) {
+	if status := cmd.ProcessState.ExitCode(); status < 0 || status >= bad {
 		return fmt.Errorf("%s: %w: %s", name, err, said)
 	}
 	return nil
 }
 
-// until looks again until the kernel's state is as wanted, which nothing reports.
-func until(reached func() (bool, error)) (bool, error) {
+// until looks again until the kernel's state is as wanted, which nothing reports; late is its error at the deadline.
+func until(reached func() (bool, error), late error) error {
 	again := time.NewTicker(50 * time.Millisecond)
 	defer again.Stop()
 	end := time.NewTimer(settle)
 	defer end.Stop()
 	for {
 		if ok, err := reached(); ok || err != nil {
-			return ok, err
+			return err
 		}
 		select {
 		case <-again.C:
 		case <-end.C:
-			return false, nil
+			return late
 		}
 	}
 }
 
-// labelOf reads the ext4 label of an image or a device; empty when it holds no ext4 file system.
-func labelOf(path string) (string, error) {
+// labelled says whether an image or a device has the command's label where an ext4 superblock keeps it. An image whose
+// creation was killed may be empty.
+func labelled(path string) (bool, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return "", err
+		return false, err
 	}
 	defer func() { _ = file.Close() }()
-	super := make([]byte, 136) // the superblock's start, at byte 1024
-	if _, err := file.ReadAt(super, 1024); err != nil {
-		return "", err
+	found := make([]byte, 16)
+	if _, err := file.ReadAt(found, 1024+120); err != nil && !errors.Is(err, io.EOF) {
+		return false, err
 	}
-	if super[56] != 0x53 || super[57] != 0xef {
-		return "", nil
-	}
-	return string(bytes.TrimRight(super[120:136], "\x00")), nil
+	return string(bytes.TrimRight(found, "\x00")) == label, nil
 }
 
 // mount is one line of the kernel's mount table.
