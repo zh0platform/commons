@@ -5,6 +5,12 @@ version, noted here for its users.
 
 ## Unreleased
 
+Added (no exported name changes):
+
+- `.github/actions/night`: the night mutation job's steps in the caller's job (the limit, the base from the last
+  `night-complete` on main, the change gate, the mutate command with `BASE`, `CACHE` and `SURVIVORS`, survivors to the
+  open `mutation-survivors` issue, one `night-complete` or `night-unfinished` artifact); its README has a caller.
+
 Changed (no exported name changes; a caller's Makefile target stays as it is):
 
 - `cmd/qa-linux`: `TMPDIR` is a Docker volume of the run instead of a folder shared from the Mac, where a second process
