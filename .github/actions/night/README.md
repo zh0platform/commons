@@ -31,6 +31,8 @@ The output `state` is `complete` or `unfinished`.
 
 - Permissions `contents: read`, `actions: read` (the artifacts) and `issues: write` (the survivor issue).
 - A checkout with the whole history (`fetch-depth: 0`) before the action.
+- On a complete run the command writes to `SURVIVORS` every survivor of the base..HEAD range, those whose verdicts it
+  read from `CACHE` included: an unfinished run posts none, so a list of only the last run's new verdicts loses some.
 - The job runs **without a container**: a composite step runs where the job runs, and slim images lack the tools. The
   job sets up its own language tools (Go; Node and pnpm) itself. The action needs bash, git, gh, GNU coreutils
   (`timeout`, `du`, `sort`, `head`), awk and the time zone data for Europe/Berlin; the night runner image has them.

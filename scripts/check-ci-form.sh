@@ -26,8 +26,8 @@ done
 # past its end) merges, modified is GitHub's "Base branch was modified" refusal, any other word another refusal. sleep
 # is a stub that records the poll's pauses. For the night action it lists STUB_ARTIFACTS (branch, creation time and
 # commit, as the --jq filter writes them), answers the open survivor issue with STUB_ISSUE, and records the label, the
-# comment (its body in comment.md) and the issue it creates; date tells the Berlin time STUB_CLOCK, du the size
-# STUB_DU, and timeout records its arguments and runs the command without a limit.
+# comment (its body in comment.md; STUB_COMMENT=fail refuses it) and the issue it creates; date tells the Berlin time
+# STUB_CLOCK, du the size STUB_DU, and timeout records its arguments and runs the command without a limit.
 cat >"$work/bin/gh" <<'EOF'
 #!/bin/sh
 case "$*" in
@@ -37,7 +37,10 @@ case "$*" in
     [ -z "$STUB_ARTIFACTS" ] || printf '%s\n' "$STUB_ARTIFACTS" ;;
   "label create mutation-survivors"*) echo label >>"$STUB_DIR/calls" ;;
   "issue list"*) echo "$STUB_ISSUE" ;;
-  "issue comment"*) echo "comment $3" >>"$STUB_DIR/calls"; cp "$5" "$STUB_DIR/comment.md" ;;
+  "issue comment"*)
+    echo "comment $3" >>"$STUB_DIR/calls"
+    [ "$STUB_COMMENT" != fail ] || exit 1
+    cp "$5" "$STUB_DIR/comment.md" ;;
   "issue create"*) echo create >>"$STUB_DIR/calls" ;;
   "pr list"*) printf '%s\n' "$STUB_NUMBERS" ;;
   "pr view"*)
@@ -178,7 +181,7 @@ night() {
   shift 4
   (cd "$repo" && run night EVENT=schedule FIRST_BASE="$c0" PRODUCT=internal COMMAND="$mutate" LIMIT_MINUTES=180 \
     CACHE_ROOT= MINI_CI_WORK="$work/volume" RUNNER_TEMP="$work/temp" GITHUB_STEP_SUMMARY="$work/summary" \
-    RUN_URL=https://example.test/run STUB_CLOCK=02:00:00 STUB_DU=0 STUB_ARTIFACTS= STUB_ISSUE= "$@") || status=$?
+    RUN_URL=https://example.test/run STUB_CLOCK=02:00:00 STUB_DU=0 STUB_ARTIFACTS= STUB_ISSUE= STUB_COMMENT= "$@") || status=$?
   got=$(cat "$work/output")
   [ "$status" = "$want" ] || fail "night, $name: ended with status $status, want $want"
   [ "$got" = "$output" ] || fail "night, $name: wrote '$got', want '$output'"
@@ -214,6 +217,8 @@ survive='echo "internal/a.go:1 survived" >"$SURVIVORS"'
 night "survivors are appended to the open issue" 0 state=complete "$limit"$'\nlabel\ncomment 12' STUB_ISSUE=12 \
   COMMAND="$survive"
 grep -q "internal/a.go:1 survived" "$work/comment.md" || fail "night, survivors appended: the comment lacks them"
+night "a refused survivor comment fails the job, leaving no state" 1 "" "$limit"$'\nlabel\ncomment 12' STUB_ISSUE=12 \
+  STUB_COMMENT=fail COMMAND="$survive"
 night "survivors with no open issue create it" 0 state=complete "$limit"$'\nlabel\ncreate' COMMAND="$survive"
 night "an unfinished run reports no survivors" 0 state=unfinished "$limit" COMMAND="$survive; exit 124"
 

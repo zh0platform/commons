@@ -60,7 +60,7 @@ runs:
       # Bash, not Go: a composite step runs in the caller's job, which may have no Go toolchain; this is glue around git
       # and gh, and stays so (past that, a Go command in this module).
       run: |
-        set -uo pipefail
+        set -euo pipefail  # as GitHub starts a bash step; a failed post of survivors must not end in night-complete
         night=$RUNNER_TEMP/night
         mkdir -p "$night" && rm -f "$night"/*
         survivors=$night/survivors.txt
