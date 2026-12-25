@@ -177,27 +177,24 @@ func (p place) fill() error {
 	return err
 }
 
-// fillUp writes until not one block is left, also of what a sync gives back.
+// fillUp writes ever smaller pieces until not one block is left, also of what a sync gives back.
 func fillUp(file *os.File) error {
 	zeros := make([]byte, 1<<20)
+	size, wrote := len(zeros), 0
 	for {
-		wrote := 0
-		for _, size := range []int{1 << 20, 4096, 1024} {
-			for {
-				n, err := file.Write(zeros[:size])
-				wrote += n
-				if errors.Is(err, syscall.ENOSPC) {
-					break
-				} else if err != nil {
-					return err
-				}
-			}
-		}
-		if err := file.Sync(); err != nil {
+		n, err := file.Write(zeros[:size])
+		wrote += n
+		switch {
+		case err == nil:
+		case !errors.Is(err, syscall.ENOSPC):
 			return err
-		}
-		if wrote == 0 {
-			return nil
+		case size > 1024: // ext4's smallest block
+			size /= 4
+		default:
+			if err := file.Sync(); err != nil || wrote == 0 {
+				return err
+			}
+			size, wrote = len(zeros), 0
 		}
 	}
 }
