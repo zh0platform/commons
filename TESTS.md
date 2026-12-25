@@ -28,6 +28,10 @@ guarantee counts as built.
 
 | Test | File | Level | Requirements | Guarantees |
 |---|---|---|---|---|
+| TestReadRefuses | golive/golive_test.go | unit | — | — |
+| TestReadReportsEveryBrokenRule | golive/golive_test.go | unit | — | — |
+| TestReadAcceptsAndWriteReturnsIt | golive/golive_test.go | unit | — | — |
+| TestWriteRefuses | golive/golive_test.go | unit | — | — |
 | TestGeneratorReadsAStream | capacity/generator_test.go | stack | — | — |
 | TestCompareJudgesTheFirstThreeUsableRuns | capacity/lib/compare_test.go | unit | — | — |
 | TestJudgeSetsAsideOnlyOneGeneratorPause | capacity/lib/judge_test.go | unit | — | — |

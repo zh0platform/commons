@@ -26,6 +26,7 @@ code stays in that project until a second one needs the same.
 | `keycloak` | where the run's Keycloak is, a client that trusts it, what a realm file declares, the sign-in through its form |
 | `totp` | RFC 6238 codes |
 | `pqtls` | `Check`: a repository's test fails when its tracked files leave Go's post-quantum TLS defaults (a `tlsmlkem` or old `default=go1.N` setting, a `go` line before 1.24, `CurvePreferences`, a `tls.Config` without `MinVersion`, a version other than TLS 1.2 or 1.3) |
+| `golive` | the go-live record: one strict JSON file per qualification run of a product or a server, its reader and writer ([golive/README.md](golive/README.md)) |
 | `capacity` | the k6 load harness: `lib` finds how much load one replica carries and writes a hashed record, `Dockerfile` builds its k6 ([capacity/lib/README.md](capacity/lib/README.md)) |
 | `cmd/qa-linux` | the command that runs a repository's `make qa` in a local linux/arm64 container and writes its run record |
 | `cmd/sbom-retention` | the publish step's command: a CycloneDX SBOM per platform manifest, then the image package's retention ([docs/ci.md](docs/ci.md#publishing-sbom-and-retention)) |
