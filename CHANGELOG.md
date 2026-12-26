@@ -17,7 +17,7 @@ Additive (bff deletes its copy; the agent and core adopt it in their own stories
   the module folder of the version its `go.mod` requires, its scripts started with `sh`: module files carry no
   executable bit. One addition: a step line also names the fail share it was judged by (`share=`), which a script may
   lower.
-- `capacity/Dockerfile`: the generator image, k6 with xk6-sse v0.2.1 and the k6 modules at `/capacity/lib`. A product
+- `capacity/Dockerfile`: the generator image, k6 with xk6-sse (the commit of its pull request 93 until v0.2.1 is seven days old) and the k6 modules at `/capacity/lib`. A product
   mounts its scenarios at `/capacity/scenarios`; the image fetches no k6 extension at run time.
 
 ## v0.16.0
