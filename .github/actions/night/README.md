@@ -8,7 +8,8 @@ Mutation testing after the merge, on the Mini's night lane, in the caller's own 
    when the base is not an ancestor of HEAD;
 3. runs nothing and leaves `night-complete` when no `product` path changed since the base (deletions and `*_test.go`
    files alone count as no change);
-4. empties the repository's cache, `<cache-root>/<owner>/<repo>`, when it is over 10 GiB, then runs `command` under
+4. locks the repository's cache, `<cache-root>/<owner>/<repo>`, without waiting, and empties it when it is over 10 GiB
+   (a run that finds it locked uses a fresh one in the runner's temporary folder instead), then runs `command` under
    `timeout -k 60 <limit>` with `BASE`, `CACHE` and `SURVIVORS` set and without the token: exit 0 is complete, 124 or
    137 once the limit has passed unfinished, any other status (a 124 or 137 before the limit included) fails the job
    and leaves no artifact;
@@ -32,13 +33,13 @@ The output `state` is `complete` or `unfinished`.
 
 - Permissions `contents: read`, `actions: read` (the artifacts) and `issues: write` (the survivor issue).
 - A checkout with the whole history (`fetch-depth: 0`) before the action.
-- One concurrency group for the workflow, never cancelled in progress: night and day runs of one repository share
-  its cache.
+- No concurrency group: one would hold a by-hand day run behind a night run waiting in the queue for 01:00. The action
+  locks the cache instead; a run that finds it busy mutates with a fresh cache, only slower.
 - On a complete run the command writes to `SURVIVORS` every survivor of the base..HEAD range, those whose verdicts it
   read from `CACHE` included: an unfinished run posts none, so a list of only the last run's new verdicts loses some.
 - The job runs **without a container**: a composite step runs where the job runs, and slim images lack the tools. The
   job sets up its own language tools (Go; Node and pnpm) itself. The action needs bash, git, gh, GNU coreutils
-  (`timeout`, `du`, `sort`, `head`), awk and the time zone data for Europe/Berlin; the night runner image has them.
+  (`timeout`, `du`, `sort`, `head`), `flock`, awk and the time zone data for Europe/Berlin; the night runner image has them.
 - A repository of another organization adds `zh0platform/commons/.github/actions/night@*` to its allowed actions.
 - The by-hand input `runner: fallback-arm64` runs it now on the day runner: a release day's path outside the night,
   which takes no heavy turn.
@@ -55,7 +56,6 @@ on:
         options: [night-arm64, fallback-arm64]  # fallback-arm64: now, a release day's path
       limit-minutes:
         default: "180"
-concurrency: {group: night, cancel-in-progress: false}  # night and day runs share the repository's cache
 permissions:
   contents: read
 jobs:
