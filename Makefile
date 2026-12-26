@@ -49,10 +49,11 @@ fix: check-tools
 unit:
 	$(RUNNER) -- $(GO_TEST) -tags database ./...
 
-# The runner as a real process: it starts runs of its own. Its runs may each take 12 minutes on a cold machine
-# (withdb/stack_test.go, runBound), so the test gets 20, inside the CI job's 30.
+# The runner as a real process, and the load generator's image built and run (./capacity). The runner starts runs of
+# its own, each up to 12 minutes on a cold machine (withdb/stack_test.go, runBound), so the tests get 20, inside the CI
+# job's 30.
 stack:
-	$(GO_TEST) -timeout 20m -tags stack ./withdb
+	$(GO_TEST) -timeout 20m -tags stack ./withdb ./capacity
 
 # The module's Keycloak, started once.
 keycloak:
