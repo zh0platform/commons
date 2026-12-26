@@ -17,8 +17,24 @@ Additive (bff deletes its copy; the agent and core adopt it in their own stories
   the module folder of the version its `go.mod` requires, its scripts started with `sh`: module files carry no
   executable bit. One addition: a step line also names the fail share it was judged by (`share=`), which a script may
   lower.
-- `capacity/Dockerfile`: the generator image, k6 with xk6-sse (the commit of its pull request 93 until v0.2.1 is seven days old) and the k6 modules at `/capacity/lib`. A product
-  mounts its scenarios at `/capacity/scenarios`; the image fetches no k6 extension at run time.
+- `capacity/Dockerfile`: the generator image, k6 with xk6-sse (the commit of its pull request 93 until v0.2.1 is seven
+  days old) and the k6 modules at `/capacity/lib`. A product mounts its scenarios at `/capacity/scenarios`; the image
+  fetches no k6 extension at run time.
+
+Added (no exported name changes):
+
+- `.github/actions/night`: the night mutation job's steps in the caller's job (the limit, the base from the last
+  `night-complete` on main, the change gate, the mutate command with `BASE`, `CACHE` and `SURVIVORS`, survivors to the
+  open `mutation-survivors` issue, one `night-complete` or `night-unfinished` artifact); its README has a caller. The
+  repository's cache is locked without waiting: a run that finds it busy mutates with a fresh cache, so a caller needs
+  no concurrency group (one would hold a by-hand run behind a night run queued until 01:00).
+
+Changed (no exported name changes; a caller's Makefile target stays as it is):
+
+- `cmd/qa-linux`: `TMPDIR` is a Docker volume of the run instead of a folder shared from the Mac, where a second process
+  got a file lock the first one held.
+- `cmd/qa-linux`: the qa container has limits, 4 CPUs and 8 GiB of memory, set with `-cpus` and `-memory-gib`; the
+  record names them.
 
 ## v0.16.0
 

@@ -43,6 +43,8 @@ guarantee counts as built.
 | TestJudgeMeasuresAColdStep | capacity/lib/judge_test.go | unit | — | — |
 | TestRunRefusesAnEntry | capacity/lib/run_test.go | unit | — | — |
 | TestJudgePrintsTheShareItJudgedBy | capacity/lib/judge_test.go | unit | — | — |
+| TestTheContainerHasItsLimitsAndItsVolume | cmd/qa-linux/main_test.go | unit | — | — |
+| TestLimitsRefuseWhatWouldNotLimit | cmd/qa-linux/main_test.go | unit | — | — |
 | TestCountsReadGoTestsOwnLines | cmd/qa-linux/record_test.go | unit | — | — |
 | TestVerdictIsPassOnlyForACleanGreenRun | cmd/qa-linux/record_test.go | unit | — | — |
 | TestWrittenVerdictIsTheRecordsOwn | cmd/qa-linux/record_test.go | unit | — | — |
