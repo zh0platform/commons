@@ -27,8 +27,8 @@ done
 # is a stub that records the poll's pauses. For the night action it lists STUB_ARTIFACTS (branch, creation time and
 # commit, as the --jq filter writes them), answers the open survivor issue with STUB_ISSUE, and records the label, the
 # comment (its body in comment.md; STUB_COMMENT=fail refuses it) and the issue it creates; date tells the Berlin time
-# STUB_CLOCK, and as +%s the n-th word of STUB_EPOCHS at its n-th call, du the size STUB_DU, and timeout records its
-# arguments and runs the command without a limit.
+# STUB_CLOCK, and as +%s the n-th word of STUB_EPOCHS at its n-th call, du the size STUB_DU, flock refuses the lock
+# when STUB_LOCK is busy, and timeout records its arguments and runs the command without a limit.
 cat >"$work/bin/gh" <<'EOF'
 #!/bin/sh
 case "$*" in
@@ -79,7 +79,8 @@ echo "$STUB_EPOCHS" | awk -v n="$(wc -l <"$STUB_DIR/epochs")" '{ print $n }'
 EOF
 printf '#!/bin/sh\nprintf "%%s\\t%%s\\n" "$STUB_DU" "$2"\n' >"$work/bin/du"
 printf '#!/bin/sh\necho "timeout $1 $2 $3" >>"$STUB_DIR/calls"\nshift 3\nexec "$@"\n' >"$work/bin/timeout"
-chmod +x "$work/bin/gh" "$work/bin/sleep" "$work/bin/date" "$work/bin/du" "$work/bin/timeout"
+printf '#!/bin/sh\n[ "$STUB_LOCK" != busy ]\n' >"$work/bin/flock"
+chmod +x "$work/bin/gh" "$work/bin/sleep" "$work/bin/date" "$work/bin/du" "$work/bin/timeout" "$work/bin/flock"
 
 failed=0
 # run <script> <VARIABLE=value>... runs a script with the stub's defaults, any of them overridden by the arguments.
@@ -185,11 +186,12 @@ cache=$work/volume/night/owner/repo
 night() {
   local name=$1 want=$2 output=$3 calls=$4 status=0 got
   shift 4
-  rm -f "$work/epochs"
+  rm -f "$work/epochs" "$cache.lock"
+  : >"$work/summary"
   (cd "$repo" && run night EVENT=schedule FIRST_BASE="$c0" PRODUCT=internal COMMAND="$mutate" LIMIT_MINUTES=180 \
     CACHE_ROOT= MINI_CI_WORK="$work/volume" RUNNER_TEMP="$work/temp" GITHUB_STEP_SUMMARY="$work/summary" \
     RUN_URL=https://example.test/run STUB_CLOCK=02:00:00 STUB_DU=0 STUB_ARTIFACTS= STUB_ISSUE= STUB_COMMENT= GH_TOKEN=token \
-    STUB_EPOCHS="1000 1005" "$@") || status=$?
+    STUB_EPOCHS="1000 1005" STUB_LOCK= "$@") || status=$?
   got=$(cat "$work/output")
   [ "$status" = "$want" ] || fail "night, $name: ended with status $status, want $want"
   [ "$got" = "$output" ] || fail "night, $name: wrote '$got', want '$output'"
@@ -233,6 +235,15 @@ night "a cache over 10 GiB is emptied before the command" 0 state=complete "$lim
 echo verdicts >"$cache/old"
 night "a cache of 10 GiB stays" 0 state=complete "$limit" STUB_DU=10485760 COMMAND=true
 [ -e "$cache/old" ] || fail "night, a cache of 10 GiB: its file was removed"
+night "a free lock gives the repository's cache, locked" 0 state=complete "$limit"$'\n'"cache $cache" \
+  COMMAND='echo "cache $CACHE" >>"$STUB_DIR/calls"'
+[ -e "$cache.lock" ] || fail "night, a free lock: the cache's lock file was not taken"
+night "a busy lock gives a fresh cache under the runner's temporary folder" 0 state=complete "$limit"$'\nfresh' \
+  STUB_LOCK=busy COMMAND='case $CACHE in "$RUNNER_TEMP"/?*) echo fresh >>"$STUB_DIR/calls" ;; esac'
+grep -q "cache busy: mutating with a fresh cache" "$work/summary" || fail "night, a busy lock: the summary does not say so"
+night "a busy lock never empties the cache, even over 10 GiB" 0 state=complete "$limit" STUB_LOCK=busy \
+  STUB_DU=10485761 COMMAND=true
+[ -e "$cache/old" ] || fail "night, a busy lock over 10 GiB: the other run's cache was emptied"
 survive='echo "internal/a.go:1 survived" >"$SURVIVORS"'
 night "survivors are appended to the open issue" 0 state=complete "$limit"$'\nlabel\ncomment 12' STUB_ISSUE=12 \
   COMMAND="$survive"

@@ -9,7 +9,9 @@ Added (no exported name changes):
 
 - `.github/actions/night`: the night mutation job's steps in the caller's job (the limit, the base from the last
   `night-complete` on main, the change gate, the mutate command with `BASE`, `CACHE` and `SURVIVORS`, survivors to the
-  open `mutation-survivors` issue, one `night-complete` or `night-unfinished` artifact); its README has a caller.
+  open `mutation-survivors` issue, one `night-complete` or `night-unfinished` artifact); its README has a caller. The
+  repository's cache is locked without waiting: a run that finds it busy mutates with a fresh cache, so a caller needs
+  no concurrency group (one would hold a by-hand run behind a night run queued until 01:00).
 
 Changed (no exported name changes; a caller's Makefile target stays as it is):
 

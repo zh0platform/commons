@@ -101,9 +101,17 @@ runs:
         [[ "$root" == /?* ]] || { echo "::error::cache-root is empty with no MINI_CI_WORK, or not an absolute folder"; exit 1; }
         cache=$root/$GH_REPO
         mkdir -p "$cache"
-        if [ "$(du -sk "$cache" | cut -f 1)" -gt $((10 * 1024 * 1024)) ]; then
-          echo "The cache $cache is over 10 GiB: emptied."
-          rm -rf "$cache" && mkdir -p "$cache"
+        # One run at a time uses it, without waiting: the lock ends with the step, and a run that finds it held (a
+        # night and a day run of one repository) mutates with a fresh cache, only slower. It is emptied only locked.
+        exec 9>"$cache.lock"
+        if flock -n 9; then
+          if [ "$(du -sk "$cache" | cut -f 1)" -gt $((10 * 1024 * 1024)) ]; then
+            echo "The cache $cache is over 10 GiB: emptied."
+            rm -rf "$cache" && mkdir -p "$cache"
+          fi
+        else
+          echo "Another run holds $cache (cache busy: mutating with a fresh cache, only slower)." | tee -a "$GITHUB_STEP_SUMMARY"
+          cache=$(mktemp -d "$RUNNER_TEMP/night-cache.XXXXXX")
         fi
         export BASE=$base CACHE=$cache SURVIVORS=$survivors
         echo "Mutating since $base, at most $left seconds."
