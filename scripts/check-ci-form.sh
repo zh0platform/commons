@@ -200,27 +200,27 @@ night() {
     fail "night, $name: the artifact's file does not hold its state"
 }
 
-limit=$'timeout -k 60 10800'
-night "the base is the newest night-complete on main, not another branch's" 0 state=complete "$limit"$'\n'"mutate $c0" \
+night "the base is the newest night-complete on main, not another branch's" 0 state=complete "mutate $c0" \
   STUB_ARTIFACTS="main"$'\t'"2026-12-20T01:00:00Z"$'\t'"$c0"$'\n'"topic"$'\t'"2026-12-24T01:00:00Z"$'\t'"$c1"
-night "no night-complete on main: the first base" 0 state=complete "$limit"$'\n'"mutate $c0" \
+night "no night-complete on main: the first base" 0 state=complete "mutate $c0" \
   FIRST_BASE="$c0" STUB_ARTIFACTS="topic"$'\t'"2026-12-24T01:00:00Z"$'\t'"$c1"
 night "a failed artifact list fails the job" 1 "" "" STUB_ARTIFACTS=fail
 night "a base that is not an ancestor of HEAD is refused" 1 "" "" FIRST_BASE="$off"
 night "no product change since the base: complete, nothing mutated" 0 state=complete "" \
   STUB_ARTIFACTS="main"$'\t'"2026-12-24T01:00:00Z"$'\t'"$c1"
-hit="1000 11800"
-night "the command stopped at the limit (124): unfinished" 0 state=unfinished "$limit" COMMAND='exit 124' \
-  STUB_EPOCHS="$hit"
-night "the command killed after the limit (137): unfinished" 0 state=unfinished "$limit" COMMAND='exit 137' \
-  STUB_EPOCHS="$hit"
-night "the command's own 124 before the limit fails the job" 124 "" "$limit" COMMAND='exit 124'
-night "the command's own 137 before the limit fails the job" 137 "" "$limit" COMMAND='exit 137'
-night "the command does not see the token" 0 state=complete "$limit" \
+night "a scheduled run has no limit, also when it starts at 08:56" 0 state=complete "mutate $c0" STUB_CLOCK=08:56:00
+night "a scheduled run's 124 fails the job: no limit stopped it" 124 "" "" COMMAND='exit 124' STUB_EPOCHS="1000 11800"
+night "the command does not see the token" 0 state=complete "" \
   COMMAND='[ -z "${GH_TOKEN:-}" ] || echo "token seen" >>"$STUB_DIR/calls"'
-night "another exit of the command fails the job" 2 "" "$limit" COMMAND='exit 2'
-night "at 07:30 the limit is 08:00 minus 5 minutes" 0 state=complete $'timeout -k 60 1500\n'"mutate $c0" STUB_CLOCK=07:30:00
-night "at 07:56 nothing is mutated: unfinished" 0 state=unfinished "" STUB_CLOCK=07:56:00
+night "another exit of the command fails the job" 2 "" "" COMMAND='exit 2'
+limit=$'timeout -k 60 10800'
+hit="1000 11800"
+night "a dispatch stopped at its limit (124): unfinished" 0 state=unfinished "$limit" COMMAND='exit 124' \
+  STUB_EPOCHS="$hit" EVENT=workflow_dispatch
+night "a dispatch killed after its limit (137): unfinished" 0 state=unfinished "$limit" COMMAND='exit 137' \
+  STUB_EPOCHS="$hit" EVENT=workflow_dispatch
+night "a dispatch's own 124 before its limit fails the job" 124 "" "$limit" COMMAND='exit 124' EVENT=workflow_dispatch
+night "a dispatch's own 137 before its limit fails the job" 137 "" "$limit" COMMAND='exit 137' EVENT=workflow_dispatch
 night "a dispatch's limit is limit-minutes" 0 state=complete $'timeout -k 60 900\n'"mutate $c0" EVENT=workflow_dispatch \
   LIMIT_MINUTES=15
 night "a limit-minutes of 200 is taken" 0 state=complete $'timeout -k 60 12000\n'"mutate $c0" EVENT=workflow_dispatch \
@@ -229,29 +229,29 @@ night "a limit-minutes above 200 is refused" 1 "" "" EVENT=workflow_dispatch LIM
 night "no cache-root and no MINI_CI_WORK is refused" 1 "" "" MINI_CI_WORK=
 grep -q "::error::cache-root" "$work/log" || fail "night, no cache-root and no MINI_CI_WORK: not refused by name"
 mkdir -p "$cache" && echo verdicts >"$cache/old"
-night "a cache over 10 GiB is emptied before the command" 0 state=complete "$limit"$'\n'"cache $cache" \
+night "a cache over 10 GiB is emptied before the command" 0 state=complete "cache $cache" \
   STUB_DU=10485761 COMMAND='echo "cache $CACHE" >>"$STUB_DIR/calls"'
 [ ! -e "$cache/old" ] || fail "night, a cache over 10 GiB: its old file stayed"
 echo verdicts >"$cache/old"
-night "a cache of 10 GiB stays" 0 state=complete "$limit" STUB_DU=10485760 COMMAND=true
+night "a cache of 10 GiB stays" 0 state=complete "" STUB_DU=10485760 COMMAND=true
 [ -e "$cache/old" ] || fail "night, a cache of 10 GiB: its file was removed"
-night "a free lock gives the repository's cache, locked" 0 state=complete "$limit"$'\n'"cache $cache" \
+night "a free lock gives the repository's cache, locked" 0 state=complete "cache $cache" \
   COMMAND='echo "cache $CACHE" >>"$STUB_DIR/calls"'
 [ -e "$cache.lock" ] || fail "night, a free lock: the cache's lock file was not taken"
-night "a busy lock gives a fresh cache under the runner's temporary folder" 0 state=complete "$limit"$'\nfresh' \
+night "a busy lock gives a fresh cache under the runner's temporary folder" 0 state=complete fresh \
   STUB_LOCK=busy COMMAND='case $CACHE in "$RUNNER_TEMP"/?*) echo fresh >>"$STUB_DIR/calls" ;; esac'
 grep -q "cache busy: mutating with a fresh cache" "$work/summary" || fail "night, a busy lock: the summary does not say so"
-night "a busy lock never empties the cache, even over 10 GiB" 0 state=complete "$limit" STUB_LOCK=busy \
+night "a busy lock never empties the cache, even over 10 GiB" 0 state=complete "" STUB_LOCK=busy \
   STUB_DU=10485761 COMMAND=true
 [ -e "$cache/old" ] || fail "night, a busy lock over 10 GiB: the other run's cache was emptied"
 survive='echo "internal/a.go:1 survived" >"$SURVIVORS"'
-night "survivors are appended to the open issue" 0 state=complete "$limit"$'\nlabel\ncomment 12' STUB_ISSUE=12 \
+night "survivors are appended to the open issue" 0 state=complete $'label\ncomment 12' STUB_ISSUE=12 \
   COMMAND="$survive"
 grep -q "internal/a.go:1 survived" "$work/comment.md" || fail "night, survivors appended: the comment lacks them"
-night "a refused survivor comment fails the job, leaving no state" 1 "" "$limit"$'\nlabel\ncomment 12' STUB_ISSUE=12 \
+night "a refused survivor comment fails the job, leaving no state" 1 "" $'label\ncomment 12' STUB_ISSUE=12 \
   STUB_COMMENT=fail COMMAND="$survive"
-night "survivors with no open issue create it" 0 state=complete "$limit"$'\nlabel\ncreate' COMMAND="$survive"
+night "survivors with no open issue create it" 0 state=complete $'label\ncreate' COMMAND="$survive"
 night "an unfinished run reports no survivors" 0 state=unfinished "$limit" COMMAND="$survive; exit 124" \
-  STUB_EPOCHS="$hit"
+  STUB_EPOCHS="$hit" EVENT=workflow_dispatch
 
 exit "$failed"

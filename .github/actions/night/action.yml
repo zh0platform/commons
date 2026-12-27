@@ -1,7 +1,7 @@
 name: Night
 description: >-
   Night mutation in the caller's job: mutates the product code changed since the last complete run on main, until the
-  night's limit, keeps the saved verdicts in a cache of the repository's own, appends survivors to the open
+  command ends (a dispatch: until its limit), keeps the saved verdicts in a cache of the repository's own, appends survivors to the open
   mutation-survivors issue, and leaves one artifact, night-complete or night-unfinished, kept 90 days.
 
 # The caller checks out the commit with its whole history first (fetch-depth: 0) and runs without a container
@@ -24,7 +24,7 @@ inputs:
   limit-minutes:
     description: >-
       The limit of a run that is not scheduled (a dispatch), in minutes, at most 200: inside a caller's job timeout of
-      240, so a run stopped at its limit still leaves its artifact. A scheduled run's limit is the night's.
+      240, so a run stopped at its limit still leaves its artifact. A scheduled run has no limit.
     required: false
     default: "180"
   cache-root:
@@ -68,13 +68,10 @@ runs:
         survivors=$night/survivors.txt
         # finish <state> <why> ends the step with its state, the file the artifact uploads.
         finish() { echo "$2" | tee -a "$GITHUB_STEP_SUMMARY"; echo "$1" >"$night/state.txt"; echo "state=$1" >>"$GITHUB_OUTPUT"; exit 0; }
-        # The limit: a scheduled run ends at 08:00 Europe/Berlin minus 5 minutes or after 3 hours, whichever is first.
-        # Berlin's wall clock is exact here: a daylight-saving change (02:00 or 03:00) is more than 3 hours before 08:00.
-        if [ "$EVENT" = schedule ]; then
-          IFS=: read -r hour minute second <<<"$(TZ=Europe/Berlin date +%H:%M:%S)"
-          left=$((8 * 3600 - 300 - (10#$hour * 3600 + 10#$minute * 60 + 10#$second)))
-          [ "$left" -le 10800 ] || left=10800
-        else
+        # The limit: a scheduled run has none and ends when its command does (the caller's timeout-minutes stops only a
+        # stuck one); a dispatch stops after limit-minutes.
+        left=
+        if [ "$EVENT" != schedule ]; then
           [[ "$LIMIT_MINUTES" =~ ^[1-9][0-9]*$ ]] && [ "$LIMIT_MINUTES" -le 200 ] ||
             { echo "::error::limit-minutes is not a whole number of minutes from 1 to 200"; exit 1; }
           left=$((LIMIT_MINUTES * 60))
@@ -95,7 +92,6 @@ runs:
           status=$?
           [ "$status" -eq 1 ] || { echo "::error::git diff ended with status $status"; exit 1; }
         fi
-        [ "$left" -gt 0 ] || finish unfinished "Too close to 08:00 Europe/Berlin to start: nothing mutated."
         # The cache outlives the job, outside mini-ci's cleaned caches; past 10 GiB it starts again empty.
         root=${CACHE_ROOT:-${MINI_CI_WORK:+$MINI_CI_WORK/night}}
         [[ "$root" == /?* ]] || { echo "::error::cache-root is empty with no MINI_CI_WORK, or not an absolute folder"; exit 1; }
@@ -114,16 +110,18 @@ runs:
           cache=$(mktemp -d "$RUNNER_TEMP/night-cache.XXXXXX")
         fi
         export BASE=$base CACHE=$cache SURVIVORS=$survivors
-        echo "Mutating since $base, at most $left seconds."
+        echo "Mutating since $base${left:+, at most $left seconds}."
         # The command and the code it tests get no token. timeout passes the command's own status on, so a 124 or 137
         # is the limit only once the limit has passed (an inner timeout or a memory kill before it is a failure).
         start=$(date +%s)
-        if env -u GH_TOKEN timeout -k 60 "$left" bash -c "$COMMAND"; then status=0; else status=$?; fi
+        limit=()
+        [ -z "$left" ] || limit=(timeout -k 60 "$left")
+        if env -u GH_TOKEN ${limit[@]+"${limit[@]}"} bash -c "$COMMAND"; then status=0; else status=$?; fi
         elapsed=$(($(date +%s) - start))
         if [ "$status" -ne 0 ]; then
-          { [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; } && [ "$elapsed" -ge "$left" ] &&
+          [ -n "$left" ] && { [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; } && [ "$elapsed" -ge "$left" ] &&
             finish unfinished "Stopped at the limit of $left seconds: the next run goes on from the saved verdicts."
-          echo "::error::the command ended with status $status after $elapsed of $left seconds"
+          echo "::error::the command ended with status $status after $elapsed${left:+ of $left} seconds"
           exit "$status"
         fi
         # Survivors are appended to the open issue, never replacing what is there; a comment holds at most 65,536
