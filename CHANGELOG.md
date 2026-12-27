@@ -5,6 +5,11 @@ version, noted here for its users.
 
 ## Unreleased
 
+Changed (no exported name changes; a caller sets `timeout-minutes: 720` and moves to this commit):
+
+- `.github/actions/night`: a scheduled run has no limit any more and ends when its command does; the caller's
+  `timeout-minutes` stops only a stuck run. A dispatch keeps `limit-minutes`.
+
 Additive (bff deletes its copy; the agent and core adopt it in their own stories):
 
 - `capacity/lib`: a scenario entry `path:rate:rate:cold` measures the first minute after a restart, unjudged. Two

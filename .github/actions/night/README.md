@@ -2,16 +2,16 @@
 
 Mutation testing after the merge, on the Mini's night lane, in the caller's own job. Each run:
 
-1. sets its limit: a scheduled run stops at 08:00 Europe/Berlin minus 5 minutes or after 3 hours, whichever is first; a
-   dispatch after `limit-minutes`;
+1. sets its limit: a scheduled run has none and ends when its command does (the caller's `timeout-minutes` stops only a
+   stuck run); a dispatch stops after `limit-minutes`;
 2. takes as its base the commit of the newest `night-complete` artifact of a run on main, else `first-base`, and fails
    when the base is not an ancestor of HEAD;
 3. runs nothing and leaves `night-complete` when no `product` path changed since the base (deletions and `*_test.go`
    files alone count as no change);
 4. locks the repository's cache, `<cache-root>/<owner>/<repo>`, without waiting, and empties it when it is over 10 GiB
-   (a run that finds it locked uses a fresh one in the runner's temporary folder instead), then runs `command` under
-   `timeout -k 60 <limit>` with `BASE`, `CACHE` and `SURVIVORS` set and without the token: exit 0 is complete, 124 or
-   137 once the limit has passed unfinished, any other status (a 124 or 137 before the limit included) fails the job
+   (a run that finds it locked uses a fresh one in the runner's temporary folder instead), then runs `command`, a
+   dispatch's under `timeout -k 60 <limit>`, with `BASE`, `CACHE` and `SURVIVORS` set and without the token: exit 0 is complete, a dispatch's 124
+   or 137 once its limit has passed unfinished, any other status (a 124 or 137 before the limit included) fails the job
    and leaves no artifact;
 5. on a complete run, appends a non-empty survivor file as a comment to the open issue labelled `mutation-survivors`
    (label and issue created when missing; nothing is replaced);
@@ -23,7 +23,7 @@ Mutation testing after the merge, on the Mini's night lane, in the caller's own 
 | `product` | required | product paths, separated by spaces (`internal cmd`) |
 | `first-base` | required | the base before any `night-complete` on main: main's head on the install day |
 | `command` | `make mutate` | the mutate command, run by bash in the checkout |
-| `limit-minutes` | `180` | a dispatch's limit, at most 200 (inside the job's timeout of 240) |
+| `limit-minutes` | `180` | a dispatch's limit, at most 200 (inside the job's timeout) |
 | `cache-root` | `$MINI_CI_WORK/night` | the folder of every repository's cache; never inside mini-ci's cleaned `$WORK/cache` |
 | `token` | `github.token` | the token for GitHub's API |
 
@@ -62,7 +62,7 @@ jobs:
   mutate:
     if: vars.CI_ARM64_RUNNER == 'fallback-arm64'
     runs-on: [self-hosted, "${{ inputs.runner || 'night-arm64' }}"]
-    timeout-minutes: 240
+    timeout-minutes: 720  # only a stuck run: a scheduled run has no limit of its own
     permissions:
       contents: read
       actions: read
