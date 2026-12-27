@@ -54,7 +54,7 @@ Additive (control-plane and agent replace their own relay copies in their migrat
 
 ## v0.15.1
 
-Changed (no exported name changes; agent takes it in US-67):
+Changed (no exported name changes):
 
 - `pqtls.Check` also reports the name tlsmlkem anywhere in a Go file outside `_test.go` files, strings and comments
   included, such as `os.Setenv("GODEBUG", "tlsmlkem=0")`; `_test.go` files keep their rules. A tree that passed

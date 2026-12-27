@@ -59,7 +59,7 @@ Per scenario a 10 s warm-up (it must complete arrivals without a failure), then 
 until one fails or the top passes, then halving the gap until it is within 5 % or time runs short, then the last pass
 once more. Each step (the warm-up too) first ramps its arrivals from 0 to its rate over 2 s in a k6 scenario of its
 own, `warm`, unjudged: a new k6 process whose VUs all start at once would otherwise drop and get refused arrivals in
-its first half-second on a single slow core (the Ampere, 2026-11-29). The judged scenario starts as the ramp ends, on
+its first half-second on a single slow core (the Ampere). The judged scenario starts as the ramp ends, on
 the same VUs, with its own arrival index, so its timetable does not depend on how many arrivals k6 started in the ramp
 (on the Ampere 3 to 68 fewer than rate x 2 s / 2). A warm-up of 0 starts at the rate, for a step whose onset is the
 point; a script with its own warm-up (the streams open over theirs) reports its own `warm_ms`. The ramp's arrivals,

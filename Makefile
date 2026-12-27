@@ -177,8 +177,8 @@ secrets-staged: allowlists
 	@sh scripts/scan-secrets.sh staged
 
 # The last commit before the secret scans began. Its history was scanned in full before publishing and holds three
-# findings, each a test value (the triage, finding by finding, is in the closure record of the story that set it,
-# 2026-11-24). It never moves forward; only a full re-triage of the history before a new value may change it.
+# findings, each a test value. It never moves forward; only a full re-triage of the history before a new value may
+# change it.
 SCAN_SINCE := f41edaec1cd2751dccb33213c037399630fae6f5
 
 # Scans every commit since SCAN_SINCE that HEAD reaches, as the Secrets workflow does.
