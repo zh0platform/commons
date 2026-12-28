@@ -10,6 +10,7 @@ go database: database
 go keycloak: keycloak
 go stack: stack
 go ghcr: ghcr
+go disk: diskfault
 files script: scripts/check-allowlists.sh
 files script: scripts/check-ci-form.sh
 ```
@@ -23,11 +24,17 @@ guarantee counts as built.
 - **G-4** (critical): the run's passwords and server key stay out of its files, output and server logs.
 - **G-11** (critical): `sbom-retention` deletes only versions no surviving tag reaches, and stops on any doubt.
 - **G-12** (critical): a commit adding a secret fails the Secrets workflow.
+- **G-16** (critical): `disk-fault` touches only a volume it made.
 
 ## Tests
 
 | Test | File | Level | Requirements | Guarantees |
 |---|---|---|---|---|
+| TestAProductMeetsAFullAndAReadOnlyDisk | cmd/disk-fault/disk_test.go | disk | — | — |
+| TestAnythingElseIsRefusedUntouched | cmd/disk-fault/disk_test.go | disk | — | G-16 |
+| TestCreateRefusesAndCleansUp | cmd/disk-fault/disk_test.go | disk | — | — |
+| TestCallsGoByTheStateTheyFind | cmd/disk-fault/disk_test.go | disk | — | — |
+| TestOneCallAtATimeHoldsTheVolume | cmd/disk-fault/disk_test.go | disk | — | — |
 | TestFillCopiesTheBundlesFigures | cmd/golive/main_test.go | unit | — | — |
 | TestFillRefuses | cmd/golive/main_test.go | unit | — | — |
 | TestCheckExits | cmd/golive/main_test.go | unit | — | — |
