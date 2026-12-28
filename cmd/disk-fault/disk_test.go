@@ -36,7 +36,7 @@ func TestAProductMeetsAFullAndAReadOnlyDisk(t *testing.T) {
 	allocated(t, path)
 	// The kernel zeroes a table left to it within seconds, and on a loop device that takes its blocks out of the image.
 	groups := sh(t, "dumpe2fs", imageOf(path))
-	if all, zeroed := strings.Count(groups, "\nGroup "), strings.Count(groups, "ITABLE_ZEROED"); all == 0 || zeroed != all {
+	if all, zeroed := strings.Count(groups, ": (Blocks "), strings.Count(groups, "ITABLE_ZEROED"); all == 0 || zeroed != all {
 		t.Errorf("%d of %d inode tables were written at creation", zeroed, all)
 	}
 	log := filepath.Join(folder(t, path, "product"), "log")
@@ -484,7 +484,7 @@ func sh(t *testing.T, name string, args ...string) string {
 // command is disk-fault with these arguments.
 func command(args ...string) *exec.Cmd {
 	cmd := exec.Command(os.Args[0], args...)
-	cmd.Env = append(os.Environ(), asCommand+"=1")
+	cmd.Env = append(os.Environ(), asCommand+"=1", "GORACE=atexit_sleep_ms=0") // the race detector holds every exit for a second
 	return cmd
 }
 
