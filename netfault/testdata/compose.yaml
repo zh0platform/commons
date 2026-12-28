@@ -1,0 +1,13 @@
+# The Toxiproxy of netfault's test, which the module's own runner starts beside its stack (Makefile, RUNNER): 8474 is
+# its API, 8666 the port the test's proxy listens on.
+services:
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.13.0@sha256:5d3dae09bc185dcc5ff6cf43abf6062a4a720aff0c4306a471e773acdcd107aa
+    mem_limit: 512m
+    cpus: 1
+    ports: ["127.0.0.1::8474", "127.0.0.1::8666"]
+    healthcheck:
+      test: ["CMD", "/toxiproxy-cli", "list"]
+      interval: 1s
+      timeout: 10s
+      retries: 60

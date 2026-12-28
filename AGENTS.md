@@ -19,8 +19,8 @@ Run `make fix`, then `make qa`. New or changed tests must also pass `make flake 
 ## Tests
 
 - Unit tests have no tag. `//go:build database` tests run under the module's own runner (`make unit`) against the test
-  product in `internal/selftest`; `//go:build stack` tests start runners themselves (`make stack`); `//go:build
-  keycloak` tests run with the module's Keycloak (`make keycloak`).
+  product in `internal/selftest` and netfault's Toxiproxy; `//go:build stack` tests start runners themselves (`make
+  stack`); `//go:build keycloak` tests run with the module's Keycloak (`make keycloak`).
 - A test never skips; a missing server is a setup failure. Wait on a condition with a deadline; end everything a test
   starts in its own cleanup.
 - Each guarantee in the README carries its id (`G-n`); `TESTS.md` names the tests that pin it, and `make test-map`

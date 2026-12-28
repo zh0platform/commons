@@ -3,9 +3,11 @@ GO_TOOLCHAIN := 1.27.5
 LINT := bin/golangci-lint
 GO_TEST := go test -count=1 -race -shuffle=on
 # The build tags that together compile every test.
-TAGS := database,stack,keycloak,ghcr
-# The module's own runner, with its test product (internal/selftest).
+TAGS := database,stack,keycloak,ghcr,diskfault
+# The module's own runner, with its test product (internal/selftest); for a run of all packages also with netfault's
+# Toxiproxy.
 RUNNER := go run ./internal/selftest/withdb
+RUNNER_ALL := $(RUNNER) --compose netfault/testdata/compose.yaml
 COUNT ?= 20
 BASE ?= origin/main
 GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.11.0
@@ -34,7 +36,7 @@ export GOTOOLCHAIN := local
 export GOFLAGS := -mod=readonly
 
 .NOTPARALLEL:
-.PHONY: qa fix unit stack keycloak ghcr tests flake mutate lint check-tools fmt-check vet tidy-check names sleeps vuln \
+.PHONY: qa fix unit stack keycloak ghcr disk-fault tests flake mutate lint check-tools fmt-check vet tidy-check names sleeps vuln \
 	hooks install-betterleaks install-oras betterleaks-version allowlists allowlists-proof shared-list ci-form test-map secrets-staged secrets-history
 
 qa: check-tools fmt-check vet lint tidy-check names sleeps vuln allowlists allowlists-proof shared-list ci-form test-map tests stack
@@ -47,7 +49,7 @@ fix: check-tools
 
 # Unit tests and the database tests of testdb, against the test product's own server.
 unit:
-	$(RUNNER) -- $(GO_TEST) -tags database ./...
+	$(RUNNER_ALL) -- $(GO_TEST) -tags database ./...
 
 # The runner as a real process, and the load generator's image built and run (./capacity). The runner starts runs of
 # its own, each up to 12 minutes on a cold machine (withdb/stack_test.go, runBound), so the tests get 20, inside the CI
@@ -66,18 +68,23 @@ ghcr: install-oras
 		"$(BINDIR)/oras" login ghcr.io -u "$${GITHUB_ACTOR:?GITHUB_ACTOR must name the token's user}" --password-stdin
 	go test -v -count=1 -timeout 5m -tags ghcr -run '^TestRetentionOnGHCR' ./cmd/sbom-retention
 
+# disk-fault on real loop volumes (G-16). It mounts, unmounts and fills the machine's disk as root: only on one that is
+# thrown away, as CI's disk-fault job is.
+disk-fault:
+	$(GO_TEST) -v -timeout 5m -exec sudo -tags diskfault ./cmd/disk-fault
+
 # unit and keycloak on one stack, as make qa runs them.
 tests:
-	$(RUNNER) --keycloak -- $(GO_TEST) -tags database,keycloak ./...
+	$(RUNNER_ALL) --keycloak -- $(GO_TEST) -tags database,keycloak ./...
 
 flake:
 	@if [ -z "$(TESTS)" ]; then echo "usage: make flake TESTS='<regexp>' [COUNT=20]"; exit 2; fi
-	$(RUNNER) -- $(GO_TEST) -count=$(COUNT) -tags database -run '$(TESTS)' ./...
+	$(RUNNER_ALL) -- $(GO_TEST) -count=$(COUNT) -tags database -run '$(TESTS)' ./...
 
 # Mutation testing on the lines changed since BASE (.gomutants.yml).
 mutate:
 	@test -z "$$(git status --porcelain)" || { echo "make mutate needs a clean tree: commit first"; exit 1; }
-	$(RUNNER) -- go run github.com/gomutants/gomutants@v0.7.5 --workers 2 --changed-since $(BASE) --tags database \
+	$(RUNNER_ALL) -- go run github.com/gomutants/gomutants@v0.7.5 --workers 2 --changed-since $(BASE) --tags database \
 		--cache=bin/gomutants-cache.json --output bin/mutation-report.json ./...
 
 lint: check-tools

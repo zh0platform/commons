@@ -22,6 +22,7 @@ code stays in that project until a second one needs the same.
 | `testdb` | the product description (`Product`), provisioning, per-test databases, the restore like infrastructure's, the relay |
 | `nettest` | a loopback port nothing listens on, the test certificate authority |
 | `faultrelay` | a relay between a program and a test system that holds, cuts or loses one stated request or answer, or refuses connections, and records each request's fate |
+| `netfault` | the four network faults the products' tests share, put on a Toxiproxy proxy ([Network faults](#network-faults)) |
 | `standin` | an identity provider's keys and key set for tests, and tokens signed with exactly the header the caller states |
 | `keycloak` | where the run's Keycloak is, a client that trusts it, what a realm file declares, the sign-in through its form |
 | `totp` | RFC 6238 codes |
@@ -30,6 +31,7 @@ code stays in that project until a second one needs the same.
 | `capacity` | the k6 load harness: `lib` finds how much load one replica carries and writes a hashed record, `Dockerfile` builds its k6 ([capacity/lib/README.md](capacity/lib/README.md)) |
 | `cmd/qa-linux` | the command that runs a repository's `make qa` in a local linux/arm64 container and writes its run record |
 | `cmd/golive` | checks a go-live record, or finishes one from a capacity bundle and the operator's file ([golive/README.md](golive/README.md#the-command)) |
+| `cmd/disk-fault` | a small volume that a test fills or turns read-only under a running product, as root on Linux ([Disk faults](#disk-faults)) |
 | `cmd/sbom-retention` | the publish step's command: a CycloneDX SBOM per platform manifest, then the image package's retention ([docs/ci.md](docs/ci.md#publishing-sbom-and-retention)) |
 | `cmd/test-map` | the check of a repository's test map, `TESTS.md`, against its tests: every test has its row at its level, every feature and guarantee is covered ([docs/test-map.md](docs/test-map.md)) |
 
@@ -155,19 +157,67 @@ runs `make qa` in it on `linux/arm64`, with the host's Docker socket:
 To run a product against a commons checkout before a release, set `GOWORK` as below: the record then names each other
 module of the workspace file with its commit and its own clean or dirty tree, and any dirty one keeps it from `pass`.
 
+## Disk faults
+
+`disk-fault` gives a product a disk that can be full or read-only while the product runs. It needs root, Linux with ext4's
+`trigger_fs_error`, and `mkfs.ext4`, `e2fsck` and `mount`; it acts only on volumes it made (G-16).
+
+| Call | Does |
+|---|---|
+| `disk-fault create <path> <MiB>` | makes a volume of 64 to 16,384 MiB and mounts it at an empty folder; its whole size, with 1 GiB beside it, must be free in `/var/lib/disk-fault`, on ext4 or xfs |
+| `disk-fault fill <path>` | fills it to the last block; again: fills what was freed |
+| `disk-fault read-only <path>` | makes the file system read-only as after a disk error |
+| `disk-fault restore <path>` | removes the filler; a read-only volume it also unmounts, checks and mounts again, so **stop the product first** |
+| `disk-fault remove <path>` | unmounts the volume and **deletes it with everything on it**; the folder stays |
+
+Exit 0: done. Exit 1: refused or failed, with one line that names the reason and, where a call can go on, which. Exit 2:
+the command line is wrong. One call runs at a time. The path and every folder above it must be root's, and nobody else
+may write to them.
+
+What the product meets:
+
+- Full: a new file can be created, its first write fails with `ENOSPC`. A file open since before takes one more write
+  when that still fits its last block. The machine's own disk does not get fuller: the size was set aside at creation.
+- Read-only: `write` and `fsync` on an open file fail with `EROFS`, as does opening one for writing; reads succeed. The
+  mount options then say `emergency_ro`, not `ro`.
+- After `restore` the data from before the fault is there.
+- The volume's root holds `lost+found` and the filler, so the product's data belongs in a folder below it.
+
+A container that has the volume keeps it in use after `restore` or `remove` unmounted it on the host: the call then says
+so and keeps the data; stop the container and call again. Another root process that mounts or swaps files while a
+call runs is not defended against.
+
+## Network faults
+
+`netfault.Apply(api, proxy, fault)` puts one fault on a proxy of a Toxiproxy the product's tests run, through
+Toxiproxy's own Go client, and returns its removal. `faultrelay` is for one stated request or answer; this is for the
+whole connection to a dependency.
+
+| Fault | A client sees | After the removal |
+|---|---|---|
+| `Down` | a new connection refused or closed at once; open ones closed | new connections work |
+| `Slow`, with `Delay` | every answer later by the delay | new and open connections work |
+| `Silent` | the connection accepted, the request dropped before the dependency, no answer, no close | connections opened under it are closed; only new ones work |
+| `Cut`, with `Bytes` | the answer ends after that many bytes with a normal close, on each connection | only new connections work |
+
+A fault the proxy already has is an error. After any other error of `Apply` or of the removal the proxy's state is
+unknown: reset it with the client's `ResetState`, which removes the faults of every proxy. A go-live record names
+`down` and `slow` only.
+
 ## Development
 
 `make fix` formats and tidies; `make qa` runs every check: format, vet, lint, `go mod tidy -diff`, the check that no Go,
 YAML, shell, TOML or template file names a product (`make names`), the check that no script, workflow or hook sleeps
 (`make sleeps`), the allow lists and their proof (below), the test map
 (`TESTS.md` against the tests, `make test-map`; the format is in [docs/test-map.md](docs/test-map.md)), the unit,
-database and Keycloak tests on one stack under the module's own runner (`make tests`; `make unit` and `make keycloak`
+database, network-fault and Keycloak tests on one stack under the module's own runner (`make tests`; `make unit` and `make keycloak`
 run them apart), the runner as a real process (`make stack`) and govulncheck (`make vuln`). The tests need Docker;
 `make install-betterleaks` installs the pinned scanner the allow-list check runs. `make flake TESTS=<regexp>` repeats
 tests; `make mutate` runs mutation testing on the lines changed since `origin/main`. `make hooks` turns on the
 pre-commit hook, which scans what is staged for secrets and runs the fast checks.
 
 **CI** runs on every push to main and every pull request: `qa` on `ubuntu-24.04` and `ubuntu-24.04-arm`, and the
+disk command as root on both (`make disk-fault`, only there: it mounts and unmounts, and fills the disk), and the
 Secrets scan of every commit since `SCAN_SINCE` (Makefile) on a full clone. A finding prints its rule, file:line and
 commit, never the value.
 
@@ -282,3 +332,7 @@ toolchain (Makefile and `.github/workflows/ci.yml`) and the load generator's ima
   request's last fate. `Requests` shows a fate the observer heard only after it returned. The relay's own `100 Continue`
   comes before `Sent`. Fates that follow from a connection that already ended (a client that left, `Refuse`, the test's end)
   are heard after it.
+- **trust**: G-16. Disk fault's reach. `disk-fault` fills, makes read-only, unmounts and deletes only a volume it made: a
+  loop-mounted ext4 file system labelled `disk-fault` whose image is the command's own file for that path. Any other
+  path (a folder, a real disk, a loop volume made by hand, with or without the label) is refused before anything on it
+  is touched.
