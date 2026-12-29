@@ -372,3 +372,18 @@ func TestNewMigratedMigratesOncePerProgram(t *testing.T) {
 		t.Errorf("second database: migration step ran %d times, %d rows of the first test's; want 0, 0", runs, rows)
 	}
 }
+
+// Another test program of the run, such as one a mutation tool starts for each mutant, finds the run's migrated
+// template on the server and migrates nothing.
+func TestNewMigratedInAnotherProgramMigratesNothing(t *testing.T) {
+	p := product(t)
+	step, runs := p.Migrate, 0
+	p.Migrate = func(tb testing.TB, d *testdb.Database) { runs++; step(tb, d) }
+	testdb.NewMigrated(t, p)
+	testdb.ForgetMigratedTemplates()
+	runs = 0
+	testdb.NewMigrated(t, p)
+	if runs != 0 {
+		t.Errorf("the migration step ran %d times in the second program; want 0", runs)
+	}
+}

@@ -80,6 +80,8 @@ const (
 	admin = Administrator
 	// cloneLock serializes CREATE DATABASE … TEMPLATE, which fails while another copy of the template runs.
 	cloneLock = 7_150_001
+	// migrateLock lets one test program of a run make a template's migrated copy while the others wait for it.
+	migrateLock = 7_150_002
 )
 
 // Server is where the run's PostgreSQL listens and its two passwords: the administrator's and the logins'.
@@ -185,10 +187,10 @@ func New(t testing.TB, p Product) *Database {
 	return newNamed(t, p, "test_")
 }
 
-// NewMigrated is New with the product's migration step applied. The step runs once per test program and template:
-// every later test clones its result, which is faster than migrating each time. A clone does not carry the database's
-// own settings (ALTER DATABASE … SET); a step that sets them, like a test of the migrations themselves, takes New and
-// calls Migrate.
+// NewMigrated is New with the product's migration step applied. The step runs once per run and template: the first
+// test program that needs it migrates one database and makes it the run's migrated template, and every later test, in
+// any program of the run, clones it. A clone does not carry the database's own settings (ALTER DATABASE … SET); a
+// step that sets them, like a test of the migrations themselves, takes New and calls Migrate.
 func NewMigrated(t testing.TB, p Product) *Database {
 	t.Helper()
 	migrated := p
@@ -196,41 +198,56 @@ func NewMigrated(t testing.TB, p Product) *Database {
 	return New(t, migrated)
 }
 
-// migratedTemplates holds each template's migrated copy, made by the first test of the program that needs it.
+// migratedTemplates holds the migrated templates this program has seen on the server.
 var migratedTemplates struct {
 	lock  sync.Mutex
 	names map[string]string
 }
 
-// migratedTemplate returns p's migrated template and makes it on the first call. It is not dropped: it goes with the
-// run's server, like the template it is cloned from.
+// migratedTemplate returns p's migrated template on the run's server, and makes it when no program has. It is not
+// dropped: it goes with the run's server, like the template it is cloned from.
 func migratedTemplate(t testing.TB, p Product) string {
 	t.Helper()
 	migratedTemplates.lock.Lock()
 	defer migratedTemplates.lock.Unlock()
-	if name, ok := migratedTemplates.names[p.Template]; ok {
+	name := p.Template + "_migrated"
+	if migratedTemplates.names[p.Template] == name {
 		return name
 	}
-	source := New(t, p)
-	source.Migrate(t)
-	name := "migrated_" + strings.TrimPrefix(source.Name, "test_")
-	// Copied from the server's own database, since a template takes no connection while it is copied: the migration
-	// step's connections to the source, which only this call uses, end first.
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	s, err := p.server()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	conn, err := connect(ctx, source.server, admin, source.server.AdminPassword, "postgres")
+	conn, err := connect(ctx, s, admin, s.AdminPassword, "postgres")
 	if err != nil {
 		t.Fatalf("test database server: %v", err)
 	}
 	defer func() { _ = conn.Close(ctx) }()
-	for _, statement := range []string{
-		"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '" + source.Name + "' AND pid <> pg_backend_pid()",
-		"SELECT pg_advisory_lock(" + strconv.Itoa(cloneLock) + ")",
-		"CREATE DATABASE " + name + " TEMPLATE " + source.Name,
-		"SELECT pg_advisory_unlock(" + strconv.Itoa(cloneLock) + ")",
-	} {
-		if _, err := conn.Exec(ctx, statement); err != nil {
-			t.Fatalf("make the migrated template: %v", err)
+	// One program of the run makes it; the others wait here, then find it.
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock("+strconv.Itoa(migrateLock)+")"); err != nil {
+		t.Fatalf("make the migrated template: %v", err)
+	}
+	defer func() { _, _ = conn.Exec(ctx, "SELECT pg_advisory_unlock("+strconv.Itoa(migrateLock)+")") }()
+	var made bool
+	if err := conn.QueryRow(ctx, "SELECT EXISTS (SELECT FROM pg_database WHERE datname = $1)", name).Scan(&made); err != nil {
+		t.Fatalf("make the migrated template: %v", err)
+	}
+	if !made {
+		source := New(t, p)
+		source.Migrate(t)
+		// A template takes no connection while it is copied: the migration step's connections to the source, which
+		// only this call uses, end first.
+		for _, statement := range []string{
+			"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '" + source.Name + "' AND pid <> pg_backend_pid()",
+			"SELECT pg_advisory_lock(" + strconv.Itoa(cloneLock) + ")",
+			"CREATE DATABASE " + name + " TEMPLATE " + source.Name,
+			"SELECT pg_advisory_unlock(" + strconv.Itoa(cloneLock) + ")",
+		} {
+			if _, err := conn.Exec(ctx, statement); err != nil {
+				t.Fatalf("make the migrated template: %v", err)
+			}
 		}
 	}
 	if migratedTemplates.names == nil {
