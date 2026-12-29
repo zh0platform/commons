@@ -192,9 +192,9 @@ func New(t testing.TB, p Product) *Database {
 // NewMigrated is New with the product's migration step applied. The step runs once per test binary and template: the
 // binary's first test migrates one database and keeps a copy on the run's server, and every later test of that binary,
 // in this process or another, clones the copy. A mutated binary migrates with its own code, so no mutant reads another's
-// schema. A clone carries the schema and its objects with their grants, not the database's own settings or grants
-// (ALTER DATABASE, GRANT … ON DATABASE); a step that sets those, like a test of the migrations themselves, takes New and
-// calls Migrate.
+// schema. A clone carries the schema and its objects with their grants and statistics, not the database's own settings
+// or grants (ALTER DATABASE, GRANT … ON DATABASE), nor when its tables were last analyzed or its activity counters; a
+// test that reads those, like a test of the migrations themselves, takes New and calls Migrate.
 func NewMigrated(t testing.TB, p Product) *Database {
 	t.Helper()
 	migrated := p
