@@ -3,7 +3,7 @@
 Mutation testing after the merge, on the Mini's night lane, in the caller's own job. Each run:
 
 1. sets its limit: a scheduled run has none and ends when its command does (the caller's `timeout-minutes` stops only a
-   stuck run); a dispatch stops after `limit-minutes`;
+   stuck run); a dispatch stops after `limit-minutes` (none with `none`);
 2. takes as its base the commit of the newest `night-complete` artifact of a run on main, else `first-base`, and fails
    when the base is not an ancestor of HEAD;
 3. runs nothing and leaves `night-complete` when no `product` path changed since the base (deletions and `*_test.go`
@@ -23,7 +23,7 @@ Mutation testing after the merge, on the Mini's night lane, in the caller's own 
 | `product` | required | product paths, separated by spaces (`internal cmd`) |
 | `first-base` | required | the base before any `night-complete` on main: main's head on the install day |
 | `command` | `make mutate` | the mutate command, run by bash in the checkout |
-| `limit-minutes` | `180` | a dispatch's limit, at most 200 (inside the job's timeout) |
+| `limit-minutes` | `180` | a dispatch's limit, at most 200 (inside the job's timeout); `none` runs it to its end as a scheduled run |
 | `cache-root` | `$MINI_CI_WORK/night` | the folder of every repository's cache; never inside mini-ci's cleaned `$WORK/cache` |
 | `token` | `github.token` | the token for GitHub's API |
 

@@ -24,7 +24,8 @@ inputs:
   limit-minutes:
     description: >-
       The limit of a run that is not scheduled (a dispatch), in minutes, at most 200: inside a caller's job timeout of
-      240, so a run stopped at its limit still leaves its artifact. A scheduled run has no limit.
+      240, so a run stopped at its limit still leaves its artifact. A scheduled run has no limit, nor has a dispatch
+      with none, for a caller whose job timeout is a scheduled run's.
     required: false
     default: "180"
   cache-root:
@@ -68,10 +69,10 @@ runs:
         survivors=$night/survivors.txt
         # finish <state> <why> ends the step with its state, the file the artifact uploads.
         finish() { echo "$2" | tee -a "$GITHUB_STEP_SUMMARY"; echo "$1" >"$night/state.txt"; echo "state=$1" >>"$GITHUB_OUTPUT"; exit 0; }
-        # The limit: a scheduled run has none and ends when its command does (the caller's timeout-minutes stops only a
-        # stuck one); a dispatch stops after limit-minutes.
+        # The limit: a scheduled run, and a dispatch with limit-minutes none, has none and ends when its command does (the
+        # caller's timeout-minutes stops only a stuck one); any other dispatch stops after limit-minutes.
         left=
-        if [ "$EVENT" != schedule ]; then
+        if [ "$EVENT" != schedule ] && [ "$LIMIT_MINUTES" != none ]; then
           [[ "$LIMIT_MINUTES" =~ ^[1-9][0-9]*$ ]] && [ "$LIMIT_MINUTES" -le 200 ] ||
             { echo "::error::limit-minutes is not a whole number of minutes from 1 to 200"; exit 1; }
           left=$((LIMIT_MINUTES * 60))

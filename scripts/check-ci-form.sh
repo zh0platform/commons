@@ -226,6 +226,8 @@ night "a dispatch's limit is limit-minutes" 0 state=complete $'timeout -k 60 900
 night "a limit-minutes of 200 is taken" 0 state=complete $'timeout -k 60 12000\n'"mutate $c0" EVENT=workflow_dispatch \
   LIMIT_MINUTES=200
 night "a limit-minutes above 200 is refused" 1 "" "" EVENT=workflow_dispatch LIMIT_MINUTES=201
+night "a limit-minutes of none runs a dispatch to its end, as a schedule" 0 state=complete "mutate $c0" \
+  EVENT=workflow_dispatch LIMIT_MINUTES=none
 night "no cache-root and no MINI_CI_WORK is refused" 1 "" "" MINI_CI_WORK=
 grep -q "::error::cache-root" "$work/log" || fail "night, no cache-root and no MINI_CI_WORK: not refused by name"
 mkdir -p "$cache" && echo verdicts >"$cache/old"

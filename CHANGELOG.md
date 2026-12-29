@@ -9,6 +9,8 @@ Changed (no exported name changes; a caller sets `timeout-minutes: 720` and move
 
 - `.github/actions/night`: a scheduled run has no limit any more and ends when its command does; the caller's
   `timeout-minutes` stops only a stuck run. A dispatch keeps `limit-minutes`.
+- `.github/actions/night`: `limit-minutes: none` runs a dispatch to its end as a scheduled run (for a caller whose job
+  timeout is a scheduled run's); any other value keeps the limit of 1 to 200 minutes.
 
 Additive (bff deletes its copy; the agent and core adopt it in their own stories):
 
