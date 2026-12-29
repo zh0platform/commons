@@ -376,16 +376,12 @@ func TestNewMigratedMigratesOncePerProgram(t *testing.T) {
 }
 
 // Another process of the same test binary, as a mutation tool starts for each test set, finds the binary's migrated
-// copy and migrates nothing, and its clone holds the migrated schema. Making a copy drops those of ended programs.
+// copy and migrates nothing, and its clone holds the migrated schema. Looking for a copy drops those no process uses.
 func TestNewMigratedInAnotherProcessOfTheBinaryMigratesNothing(t *testing.T) {
 	p := product(t)
 	step, runs := p.Migrate, 0
 	p.Migrate = func(tb testing.TB, d *testdb.Database) { runs++; step(tb, d) }
-	ended := exec.Command("true")
-	if err := ended.Run(); err != nil {
-		t.Fatal(err)
-	}
-	stale := fmt.Sprintf("migrated_000000000000_00000000_%d", ended.Process.Pid)
+	stale := "migrated_000000000000_00000000"
 	admin := testdb.New(t, p).Admin(t)
 	if _, err := admin.Exec(context.Background(), "CREATE DATABASE "+stale); err != nil {
 		t.Fatal(err)

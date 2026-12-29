@@ -18,7 +18,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -84,6 +83,8 @@ const (
 	cloneLock = 7_150_001
 	// migrateLock lets one test program of a run make a template's migrated copy while the others wait for it.
 	migrateLock = 7_150_002
+	// copyInUse, with the copy's name hashed, is held shared by every process that uses a migrated copy, until it ends.
+	copyInUse = 7_150_003
 )
 
 // Server is where the run's PostgreSQL listens and its two passwords: the administrator's and the logins'.
@@ -202,10 +203,12 @@ func NewMigrated(t testing.TB, p Product) *Database {
 	return New(t, migrated)
 }
 
-// migratedTemplates holds the copies this process has found or made, by template.
+// migratedTemplates holds the copies this process has found or made, by template, and per server the connection that
+// marks them in use until the process ends.
 var migratedTemplates struct {
-	lock  sync.Mutex
-	names map[string]string
+	lock    sync.Mutex
+	names   map[string]string
+	holders map[Server]*pgx.Conn
 }
 
 // testBinary names the running test binary by its content: the same build finds the same copy.
@@ -222,12 +225,13 @@ var testBinary = sync.OnceValues(func() (string, error) {
 	return hex.EncodeToString(sum[:6]), nil
 })
 
-// copyName is the migrated copy's name: "migrated_", the binary, the template's own hash and the process that made it;
-// under PostgreSQL's 63 bytes whatever the template is called.
-var copyName = regexp.MustCompile(`^migrated_([0-9a-f]{12})_([0-9a-f]{8})_([0-9]+)$`)
+// copyName is the migrated copy's name: "migrated_", the binary and the template's own hash; under PostgreSQL's 63 bytes
+// whatever the template is called.
+var copyName = regexp.MustCompile(`^migrated_[0-9a-f]{12}_[0-9a-f]{8}$`)
 
-// migratedTemplate returns p's migrated copy for this binary, and makes it when none is on the server. Making one drops
-// the copies of other binaries whose process has ended, so a mutation run leaves one per binary still running.
+// migratedTemplate returns p's migrated copy for this binary, and makes it when none is on the server. Every process
+// that uses a copy marks it in use until it ends, whichever process made it; looking for one drops the copies no running
+// process uses, so a mutation run leaves those of the binaries still running.
 func migratedTemplate(t testing.TB, p Product) string {
 	t.Helper()
 	migratedTemplates.lock.Lock()
@@ -240,7 +244,7 @@ func migratedTemplate(t testing.TB, p Product) string {
 		t.Fatalf("name the test binary: %v", err)
 	}
 	sum := sha256.Sum256([]byte(p.Template))
-	prefix := "migrated_" + build + "_" + hex.EncodeToString(sum[:4]) + "_"
+	name := "migrated_" + build + "_" + hex.EncodeToString(sum[:4])
 	s, err := p.server()
 	if err != nil {
 		t.Fatal(err)
@@ -265,18 +269,15 @@ func migratedTemplate(t testing.TB, p Product) string {
 	if err != nil {
 		t.Fatalf("make the migrated template: %v", err)
 	}
-	name := ""
+	found := false
 	for _, existing := range names {
-		if strings.HasPrefix(existing, prefix) {
-			name = existing
-		} else if m := copyName.FindStringSubmatch(existing); m != nil && !alive(m[3]) {
-			if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+existing+" WITH (FORCE)"); err != nil {
-				t.Fatalf("drop the migrated template of an ended program: %v", err)
-			}
+		if existing == name {
+			found = true
+		} else if copyName.MatchString(existing) {
+			dropUnused(ctx, t, conn, existing)
 		}
 	}
-	if name == "" {
-		name = prefix + strconv.Itoa(os.Getpid())
+	if !found {
 		source := New(t, p)
 		source.Migrate(t)
 		if t.Failed() {
@@ -297,6 +298,21 @@ func migratedTemplate(t testing.TB, p Product) string {
 			}
 		}
 	}
+	// Taken before migrateLock is released, so no sweep runs between finding the copy and marking it in use.
+	holder := migratedTemplates.holders[s]
+	if holder == nil {
+		// Never closed: the server ends its session, and so its marks, when this process ends.
+		if holder, err = connect(ctx, s, admin, s.AdminPassword, "postgres"); err != nil {
+			t.Fatalf("test database server: %v", err)
+		}
+		if migratedTemplates.holders == nil {
+			migratedTemplates.holders = map[Server]*pgx.Conn{}
+		}
+		migratedTemplates.holders[s] = holder
+	}
+	if _, err := holder.Exec(ctx, "SELECT pg_advisory_lock_shared($1, hashtext($2))", copyInUse, name); err != nil {
+		t.Fatalf("mark the migrated template in use: %v", err)
+	}
 	if migratedTemplates.names == nil {
 		migratedTemplates.names = map[string]string{}
 	}
@@ -304,14 +320,20 @@ func migratedTemplate(t testing.TB, p Product) string {
 	return name
 }
 
-// alive reports whether the process with this id still runs on this machine, where the test programs run.
-func alive(pid string) bool {
-	id, err := strconv.Atoi(pid)
-	if err != nil {
-		return false
+// dropUnused drops a migrated copy that no running process uses. A hash shared with a copy in use only keeps it longer.
+func dropUnused(ctx context.Context, t testing.TB, conn *pgx.Conn, name string) {
+	t.Helper()
+	var unused bool
+	if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1, hashtext($2))", copyInUse, name).Scan(&unused); err != nil {
+		t.Fatalf("drop an unused migrated template: %v", err)
 	}
-	process, err := os.FindProcess(id)
-	return err == nil && process.Signal(syscall.Signal(0)) == nil
+	if !unused {
+		return
+	}
+	defer func() { _, _ = conn.Exec(ctx, "SELECT pg_advisory_unlock($1, hashtext($2))", copyInUse, name) }()
+	if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)"); err != nil {
+		t.Fatalf("drop an unused migrated template: %v", err)
+	}
 }
 
 // Migrate applies the product's migration step to this database.
