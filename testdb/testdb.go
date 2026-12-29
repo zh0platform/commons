@@ -186,8 +186,9 @@ func New(t testing.TB, p Product) *Database {
 }
 
 // NewMigrated is New with the product's migration step applied. The step runs once per test program and template:
-// every later test clones its result, which is faster than migrating each time. A test of the migrations themselves
-// takes New and calls Migrate.
+// every later test clones its result, which is faster than migrating each time. A clone does not carry the database's
+// own settings (ALTER DATABASE … SET); a step that sets them, like a test of the migrations themselves, takes New and
+// calls Migrate.
 func NewMigrated(t testing.TB, p Product) *Database {
 	t.Helper()
 	migrated := p
