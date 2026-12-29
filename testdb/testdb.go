@@ -285,7 +285,9 @@ func migratedTemplate(t testing.TB, p Product) string {
 		// A template takes no connection while it is copied: the migration step's connections to the source, which
 		// only this call uses, end first. The copy takes no connection at all: tests clone it and never use it.
 		for _, statement := range []string{
-			"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '" + source.Name + "' AND pid <> pg_backend_pid()",
+			"ALTER DATABASE " + source.Name + " ALLOW_CONNECTIONS false",
+			// With a timeout, pg_terminate_backend waits until the connection has ended.
+			"SELECT pg_terminate_backend(pid, 60000) FROM pg_stat_activity WHERE datname = '" + source.Name + "' AND pid <> pg_backend_pid()",
 			"SELECT pg_advisory_lock(" + strconv.Itoa(cloneLock) + ")",
 			"CREATE DATABASE " + name + " TEMPLATE " + source.Name + " ALLOW_CONNECTIONS false",
 			"SELECT pg_advisory_unlock(" + strconv.Itoa(cloneLock) + ")",
