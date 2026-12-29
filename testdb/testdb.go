@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -184,12 +185,58 @@ func New(t testing.TB, p Product) *Database {
 	return newNamed(t, p, "test_")
 }
 
-// NewMigrated is New with the product's migration step applied.
+// NewMigrated is New with the product's migration step applied. The step runs once per test program and template:
+// every later test clones its result, which is faster than migrating each time. A test of the migrations themselves
+// takes New and calls Migrate.
 func NewMigrated(t testing.TB, p Product) *Database {
 	t.Helper()
-	database := New(t, p)
-	database.Migrate(t)
-	return database
+	migrated := p
+	migrated.Template = migratedTemplate(t, p)
+	return New(t, migrated)
+}
+
+// migratedTemplates holds each template's migrated copy, made by the first test of the program that needs it.
+var migratedTemplates struct {
+	lock  sync.Mutex
+	names map[string]string
+}
+
+// migratedTemplate returns p's migrated template and makes it on the first call. It is not dropped: it goes with the
+// run's server, like the template it is cloned from.
+func migratedTemplate(t testing.TB, p Product) string {
+	t.Helper()
+	migratedTemplates.lock.Lock()
+	defer migratedTemplates.lock.Unlock()
+	if name, ok := migratedTemplates.names[p.Template]; ok {
+		return name
+	}
+	source := New(t, p)
+	source.Migrate(t)
+	name := "migrated_" + strings.TrimPrefix(source.Name, "test_")
+	// Copied from the server's own database, since a template takes no connection while it is copied: the migration
+	// step's connections to the source, which only this call uses, end first.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	conn, err := connect(ctx, source.server, admin, source.server.AdminPassword, "postgres")
+	if err != nil {
+		t.Fatalf("test database server: %v", err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	for _, statement := range []string{
+		"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '" + source.Name + "' AND pid <> pg_backend_pid()",
+		"SELECT pg_advisory_lock(" + strconv.Itoa(cloneLock) + ")",
+		"CREATE DATABASE " + name + " TEMPLATE " + source.Name,
+		"SELECT pg_advisory_unlock(" + strconv.Itoa(cloneLock) + ")",
+	} {
+		if _, err := conn.Exec(ctx, statement); err != nil {
+			t.Fatalf("make the migrated template: %v", err)
+		}
+	}
+	if migratedTemplates.names == nil {
+		migratedTemplates.names = map[string]string{}
+	}
+	migratedTemplates.names[p.Template] = name
+	return name
 }
 
 // Migrate applies the product's migration step to this database.

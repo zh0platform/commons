@@ -349,3 +349,26 @@ func assertClosed(t *testing.T, conn net.Conn) {
 		t.Errorf("read from the relay = %v, want its end (EOF or reset): the relay kept the connection open", err)
 	}
 }
+
+// NewMigrated runs the migration step once per test program: a later test clones its result, and each clone is the
+// test's own, still there after another test's database is dropped.
+func TestNewMigratedMigratesOncePerProgram(t *testing.T) {
+	p := product(t)
+	step, runs := p.Migrate, 0
+	p.Migrate = func(tb testing.TB, d *testdb.Database) { runs++; step(tb, d) }
+	t.Run("first", func(t *testing.T) {
+		database := testdb.NewMigrated(t, p)
+		if _, err := database.Admin(t).Exec(context.Background(), "INSERT INTO shop.marker VALUES (1)"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	runs = 0
+	database := testdb.NewMigrated(t, p)
+	var rows int
+	if err := database.Admin(t).QueryRow(context.Background(), "SELECT count(*) FROM shop.marker").Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if runs != 0 || rows != 0 {
+		t.Errorf("second database: migration step ran %d times, %d rows of the first test's; want 0, 0", runs, rows)
+	}
+}
