@@ -164,6 +164,9 @@ guarantee counts as built.
 | TestRelayCountsCommitsThenStallsWhenArmed | testdb/testdb_database_test.go | database | — | — |
 | TestWaitForLockWaitSeesAWaitingConnection | testdb/testdb_database_test.go | database | — | — |
 | TestTemplateDatabaseIsTheRunsTemplate | testdb/testdb_database_test.go | database | — | — |
+| TestNewMigratedMigratesOncePerProgram | testdb/testdb_database_test.go | database | — | — |
+| TestNewMigratedInAnotherProcessOfTheBinaryMigratesNothing | testdb/testdb_database_test.go | database | — | — |
+| TestNewMigratedKeepsNoCopyOfAFailedMigration | testdb/testdb_database_test.go | database | — | — |
 | TestCodeMatchesTheRFCVectors | totp/totp_test.go | unit | — | — |
 | TestCheckNamesTheFieldThatCannotBuildAStack | withdb/product_test.go | unit | — | — |
 | TestRunnerRemovesWhatItStartedAndNothingElse | withdb/stack_test.go | stack | — | G-1, G-2, G-3, G-4 |

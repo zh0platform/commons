@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -349,3 +351,98 @@ func assertClosed(t *testing.T, conn net.Conn) {
 		t.Errorf("read from the relay = %v, want its end (EOF or reset): the relay kept the connection open", err)
 	}
 }
+
+// NewMigrated runs the migration step once per test program: a later test clones its result, and each clone is the
+// test's own, still there after another test's database is dropped.
+func TestNewMigratedMigratesOncePerProgram(t *testing.T) {
+	p := product(t)
+	step, runs := p.Migrate, 0
+	p.Migrate = func(tb testing.TB, d *testdb.Database) { runs++; step(tb, d) }
+	t.Run("first", func(t *testing.T) {
+		database := testdb.NewMigrated(t, p)
+		if _, err := database.Admin(t).Exec(context.Background(), "INSERT INTO shop.marker VALUES (1)"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	runs = 0
+	database := testdb.NewMigrated(t, p)
+	var rows int
+	if err := database.Admin(t).QueryRow(context.Background(), "SELECT count(*) FROM shop.marker").Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if runs != 0 || rows != 0 {
+		t.Errorf("second database: migration step ran %d times, %d rows of the first test's; want 0, 0", runs, rows)
+	}
+}
+
+// Another process of the same test binary, as a mutation tool starts for each test set, finds the binary's migrated
+// copy and migrates nothing, and its clone holds the migrated schema. Making a copy drops those of ended programs.
+func TestNewMigratedInAnotherProcessOfTheBinaryMigratesNothing(t *testing.T) {
+	p := product(t)
+	step, runs := p.Migrate, 0
+	p.Migrate = func(tb testing.TB, d *testdb.Database) { runs++; step(tb, d) }
+	ended := exec.Command("true")
+	if err := ended.Run(); err != nil {
+		t.Fatal(err)
+	}
+	stale := fmt.Sprintf("migrated_000000000000_00000000_%d", ended.Process.Pid)
+	admin := testdb.New(t, p).Admin(t)
+	if _, err := admin.Exec(context.Background(), "CREATE DATABASE "+stale); err != nil {
+		t.Fatal(err)
+	}
+	testdb.ForgetMigratedTemplates()
+	testdb.NewMigrated(t, p)
+	testdb.ForgetMigratedTemplates()
+	runs = 0
+	database := testdb.NewMigrated(t, p)
+	var migrated, staleLeft bool
+	if err := database.Admin(t).QueryRow(context.Background(), `SELECT to_regclass('shop.marker') IS NOT NULL,
+		EXISTS (SELECT FROM pg_database WHERE datname = $1)`, stale).Scan(&migrated, &staleLeft); err != nil {
+		t.Fatal(err)
+	}
+	if runs != 0 || !migrated || staleLeft {
+		t.Errorf("second process: migration step ran %d times, clone migrated %v, ended program's copy left %v; want 0, true, false",
+			runs, migrated, staleLeft)
+	}
+}
+
+// A migration step that reports an error without stopping keeps no copy: the next test migrates again.
+func TestNewMigratedKeepsNoCopyOfAFailedMigration(t *testing.T) {
+	p := product(t)
+	step := p.Migrate
+	p.Migrate = func(tb testing.TB, d *testdb.Database) { step(tb, d); tb.Error("planted") }
+	testdb.ForgetMigratedTemplates()
+	// A build id of its own each time, so no earlier run of this test left a copy under it.
+	testdb.SetTestBinary(t, fmt.Sprintf("%012x", time.Now().UnixNano()&0xffffffffffff))
+	if !failsWithin(t, func(tb testing.TB) { testdb.NewMigrated(tb, p) }) {
+		t.Fatal("NewMigrated passed after a failed migration step")
+	}
+	runs := 0
+	p.Migrate = func(tb testing.TB, d *testdb.Database) { runs++; step(tb, d) }
+	testdb.ForgetMigratedTemplates()
+	testdb.NewMigrated(t, p)
+	if runs != 1 {
+		t.Errorf("after the failed step the migration ran %d times; want 1 (no copy of the failed one)", runs)
+	}
+}
+
+// failsWithin runs body with a test that records a failure instead of failing t, and reports whether it failed.
+func failsWithin(t *testing.T, body func(testing.TB)) bool {
+	r := &recorder{TB: t}
+	done := make(chan struct{})
+	go func() { defer close(done); body(r) }()
+	<-done
+	return r.failed
+}
+
+// recorder is t, but a failure is only recorded; Fatal ends the body's goroutine as it would end a test.
+type recorder struct {
+	testing.TB
+	failed bool
+}
+
+func (r *recorder) Error(...any)          { r.failed = true }
+func (r *recorder) Errorf(string, ...any) { r.failed = true }
+func (r *recorder) Fatal(...any)          { r.failed = true; runtime.Goexit() }
+func (r *recorder) Fatalf(string, ...any) { r.failed = true; runtime.Goexit() }
+func (r *recorder) Failed() bool          { return r.failed }

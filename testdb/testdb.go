@@ -6,6 +6,7 @@ package testdb
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
@@ -16,6 +17,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -79,6 +82,8 @@ const (
 	admin = Administrator
 	// cloneLock serializes CREATE DATABASE … TEMPLATE, which fails while another copy of the template runs.
 	cloneLock = 7_150_001
+	// migrateLock lets one test program of a run make a template's migrated copy while the others wait for it.
+	migrateLock = 7_150_002
 )
 
 // Server is where the run's PostgreSQL listens and its two passwords: the administrator's and the logins'.
@@ -184,12 +189,129 @@ func New(t testing.TB, p Product) *Database {
 	return newNamed(t, p, "test_")
 }
 
-// NewMigrated is New with the product's migration step applied.
+// NewMigrated is New with the product's migration step applied. The step runs once per test binary and template: the
+// binary's first test migrates one database and keeps a copy on the run's server, and every later test of that binary,
+// in this process or another, clones the copy. A mutated binary migrates with its own code, so no mutant reads another's
+// schema. A clone carries the schema and its objects with their grants, not the database's own settings or grants
+// (ALTER DATABASE, GRANT … ON DATABASE); a step that sets those, like a test of the migrations themselves, takes New and
+// calls Migrate.
 func NewMigrated(t testing.TB, p Product) *Database {
 	t.Helper()
-	database := New(t, p)
-	database.Migrate(t)
-	return database
+	migrated := p
+	migrated.Template = migratedTemplate(t, p)
+	return New(t, migrated)
+}
+
+// migratedTemplates holds the copies this process has found or made, by template.
+var migratedTemplates struct {
+	lock  sync.Mutex
+	names map[string]string
+}
+
+// testBinary names the running test binary by its content: the same build finds the same copy.
+var testBinary = sync.OnceValues(func() (string, error) {
+	path, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	content, err := os.ReadFile(path) //nolint:gosec // the running test binary itself
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(content)
+	return hex.EncodeToString(sum[:6]), nil
+})
+
+// copyName is the migrated copy's name: "migrated_", the binary, the template's own hash and the process that made it;
+// under PostgreSQL's 63 bytes whatever the template is called.
+var copyName = regexp.MustCompile(`^migrated_([0-9a-f]{12})_([0-9a-f]{8})_([0-9]+)$`)
+
+// migratedTemplate returns p's migrated copy for this binary, and makes it when none is on the server. Making one drops
+// the copies of other binaries whose process has ended, so a mutation run leaves one per binary still running.
+func migratedTemplate(t testing.TB, p Product) string {
+	t.Helper()
+	migratedTemplates.lock.Lock()
+	defer migratedTemplates.lock.Unlock()
+	if name, ok := migratedTemplates.names[p.Template]; ok {
+		return name
+	}
+	build, err := testBinary()
+	if err != nil {
+		t.Fatalf("name the test binary: %v", err)
+	}
+	sum := sha256.Sum256([]byte(p.Template))
+	prefix := "migrated_" + build + "_" + hex.EncodeToString(sum[:4]) + "_"
+	s, err := p.server()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	conn, err := connect(ctx, s, admin, s.AdminPassword, "postgres")
+	if err != nil {
+		t.Fatalf("test database server: %v", err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	// One process of a binary makes the copy; the others wait here, then find it.
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock("+strconv.Itoa(migrateLock)+")"); err != nil {
+		t.Fatalf("make the migrated template: %v", err)
+	}
+	defer func() { _, _ = conn.Exec(ctx, "SELECT pg_advisory_unlock("+strconv.Itoa(migrateLock)+")") }()
+	rows, err := conn.Query(ctx, "SELECT datname FROM pg_database WHERE datname LIKE 'migrated\\_%'")
+	if err != nil {
+		t.Fatalf("make the migrated template: %v", err)
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatalf("make the migrated template: %v", err)
+	}
+	name := ""
+	for _, existing := range names {
+		if strings.HasPrefix(existing, prefix) {
+			name = existing
+		} else if m := copyName.FindStringSubmatch(existing); m != nil && !alive(m[3]) {
+			if _, err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+existing+" WITH (FORCE)"); err != nil {
+				t.Fatalf("drop the migrated template of an ended program: %v", err)
+			}
+		}
+	}
+	if name == "" {
+		name = prefix + strconv.Itoa(os.Getpid())
+		source := New(t, p)
+		source.Migrate(t)
+		if t.Failed() {
+			t.Fatal("the migration step failed, so no migrated template is kept")
+		}
+		// A template takes no connection while it is copied: the migration step's connections to the source, which
+		// only this call uses, end first. The copy takes no connection at all: tests clone it and never use it.
+		for _, statement := range []string{
+			"ALTER DATABASE " + source.Name + " ALLOW_CONNECTIONS false",
+			// With a timeout, pg_terminate_backend waits until the connection has ended.
+			"SELECT pg_terminate_backend(pid, 60000) FROM pg_stat_activity WHERE datname = '" + source.Name + "' AND pid <> pg_backend_pid()",
+			"SELECT pg_advisory_lock(" + strconv.Itoa(cloneLock) + ")",
+			"CREATE DATABASE " + name + " TEMPLATE " + source.Name + " ALLOW_CONNECTIONS false",
+			"SELECT pg_advisory_unlock(" + strconv.Itoa(cloneLock) + ")",
+		} {
+			if _, err := conn.Exec(ctx, statement); err != nil {
+				t.Fatalf("make the migrated template: %v", err)
+			}
+		}
+	}
+	if migratedTemplates.names == nil {
+		migratedTemplates.names = map[string]string{}
+	}
+	migratedTemplates.names[p.Template] = name
+	return name
+}
+
+// alive reports whether the process with this id still runs on this machine, where the test programs run.
+func alive(pid string) bool {
+	id, err := strconv.Atoi(pid)
+	if err != nil {
+		return false
+	}
+	process, err := os.FindProcess(id)
+	return err == nil && process.Signal(syscall.Signal(0)) == nil
 }
 
 // Migrate applies the product's migration step to this database.
