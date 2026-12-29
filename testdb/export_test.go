@@ -15,6 +15,13 @@ func ForgetMigratedTemplates() {
 	migratedTemplates.names = nil
 }
 
+// MigratedTemplate is the migrated copy this program uses for template, "" before it has one.
+func MigratedTemplate(template string) string {
+	migratedTemplates.lock.Lock()
+	defer migratedTemplates.lock.Unlock()
+	return migratedTemplates.names[template]
+}
+
 // SetTestBinary makes this program name its build id, as a differently built binary would, until t ends.
 func SetTestBinary(t testing.TB, id string) {
 	saved := testBinary

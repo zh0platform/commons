@@ -376,16 +376,12 @@ func TestNewMigratedMigratesOncePerProgram(t *testing.T) {
 }
 
 // Another process of the same test binary, as a mutation tool starts for each test set, finds the binary's migrated
-// copy and migrates nothing, and its clone holds the migrated schema. Making a copy drops those of ended programs.
+// copy and migrates nothing, and its clone holds the migrated schema. Looking for a copy drops those no process uses.
 func TestNewMigratedInAnotherProcessOfTheBinaryMigratesNothing(t *testing.T) {
 	p := product(t)
 	step, runs := p.Migrate, 0
 	p.Migrate = func(tb testing.TB, d *testdb.Database) { runs++; step(tb, d) }
-	ended := exec.Command("true")
-	if err := ended.Run(); err != nil {
-		t.Fatal(err)
-	}
-	stale := fmt.Sprintf("migrated_000000000000_00000000_%d", ended.Process.Pid)
+	stale := "migrated_000000000000_00000000"
 	admin := testdb.New(t, p).Admin(t)
 	if _, err := admin.Exec(context.Background(), "CREATE DATABASE "+stale); err != nil {
 		t.Fatal(err)
@@ -403,6 +399,39 @@ func TestNewMigratedInAnotherProcessOfTheBinaryMigratesNothing(t *testing.T) {
 	if runs != 0 || !migrated || staleLeft {
 		t.Errorf("second process: migration step ran %d times, clone migrated %v, ended program's copy left %v; want 0, true, false",
 			runs, migrated, staleLeft)
+	}
+}
+
+// A copy that a running process of its binary uses outlives another binary's sweep, also when the process that made it
+// has ended: a mutation tool starts the same binary again and again beside other binaries.
+func TestNewMigratedKeepsTheCopyARunningProcessUses(t *testing.T) {
+	p := product(t)
+	ctx := context.Background()
+	admin := testdb.New(t, p).Admin(t)
+	t.Cleanup(testdb.ForgetMigratedTemplates)
+	testdb.ForgetMigratedTemplates()
+	testdb.NewMigrated(t, p)
+	if _, err := admin.Exec(ctx, "DROP DATABASE "+testdb.MigratedTemplate(p.Template)+" WITH (FORCE)"); err != nil {
+		t.Fatal(err)
+	}
+	maker := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestNewMigratedMigratesOncePerProgram$", "-test.count=1")
+	if out, err := maker.CombinedOutput(); err != nil {
+		t.Fatalf("the process that makes the copy: %v\n%s", err, out)
+	}
+	testdb.ForgetMigratedTemplates()
+	testdb.NewMigrated(t, p)
+	used := testdb.MigratedTemplate(p.Template)
+	t.Run("another binary", func(t *testing.T) {
+		testdb.SetTestBinary(t, fmt.Sprintf("%012x", time.Now().UnixNano()&0xffffffffffff))
+		testdb.ForgetMigratedTemplates()
+		testdb.NewMigrated(t, p)
+	})
+	var left bool
+	if err := admin.QueryRow(ctx, "SELECT EXISTS (SELECT FROM pg_database WHERE datname = $1)", used).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if !left {
+		t.Errorf("another binary's sweep dropped %s, the copy this process uses", used)
 	}
 }
 
