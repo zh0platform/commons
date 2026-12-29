@@ -167,6 +167,7 @@ guarantee counts as built.
 | TestNewMigratedMigratesOncePerProgram | testdb/testdb_database_test.go | database | — | — |
 | TestNewMigratedInAnotherProcessOfTheBinaryMigratesNothing | testdb/testdb_database_test.go | database | — | — |
 | TestNewMigratedKeepsNoCopyOfAFailedMigration | testdb/testdb_database_test.go | database | — | — |
+| TestNewMigratedKeepsTheCopyARunningProcessUses | testdb/testdb_database_test.go | database | — | — |
 | TestCodeMatchesTheRFCVectors | totp/totp_test.go | unit | — | — |
 | TestCheckNamesTheFieldThatCannotBuildAStack | withdb/product_test.go | unit | — | — |
 | TestRunnerRemovesWhatItStartedAndNothingElse | withdb/stack_test.go | stack | — | G-1, G-2, G-3, G-4 |
